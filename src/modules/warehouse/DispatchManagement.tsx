@@ -152,10 +152,21 @@ export default function DispatchManagement() {
       const enrichedData = data.map((r: any) => {
         const fromWh = whsAll.find((w: any) => String(w.id) === String(r.fromWarehouseId));
         const toWh = whsAll.find((w: any) => String(w.id) === String(r.toWarehouseId));
+        const enrichedItems = (r.items || []).map((item: any) => {
+          const product = products.find((p: any) => String(p.id) === String(item.productId) || p.name === item.product?.name || p.code === item.product?.code);
+          const batch = batches.find((b: any) => String(b.id) === String(item.batchId) || b.batchNo === item.batch?.batchNumber || b.batchNumber === item.batch?.batchNumber);
+          return {
+            ...item,
+            productName: item.product?.name || product?.name || item.productName || (item.productId ? `Product ${item.productId}` : 'Medicine'),
+            batchNo: item.batch?.batchNumber || batch?.batchNo || batch?.batchNumber || item.batchNo || (item.batchId ? `Batch ${item.batchId}` : '-'),
+            quantity: Number(item.quantity) || 0,
+          };
+        });
         return {
           ...r,
           fromWarehouseName: fromWh ? fromWh.name : `Warehouse ${r.fromWarehouseId}`,
-          toWarehouseName: toWh ? toWh.name : `Warehouse ${r.toWarehouseId}`
+          toWarehouseName: toWh ? toWh.name : `Warehouse ${r.toWarehouseId}`,
+          items: enrichedItems,
         };
       });
       setAllTransfers(enrichedData);
@@ -242,18 +253,28 @@ export default function DispatchManagement() {
       setNewWarehouse(record.fromWarehouseName);
       setDestinationWarehouse(record.toWarehouseName);
 
-      const sourceInv = inventoryService.getByWarehouse(String(record.fromWarehouseId));
-      setAvailableInventory(sourceInv);
-      
-      if (sourceInv.length === 1) {
-        setNewProducts([{
-          productName: sourceInv[0].productName,
-          batchNo: sourceInv[0].batchNo,
-          availableQty: sourceInv[0].availableQty,
-          dispatchQty: sourceInv[0].availableQty,
-        }]);
+      const mappedProducts = (record.items || []).map((item: any) => ({
+        productName: item.productName || item.product?.name || `Product ${item.productId}`,
+        batchNo: item.batchNo || item.batch?.batchNumber || `Batch ${item.batchId}`,
+        availableQty: Number(item.quantity) || 0,
+        dispatchQty: Number(item.quantity) || 0,
+      }));
+
+      if (mappedProducts.length > 0) {
+        setNewProducts(mappedProducts);
       } else {
-        setNewProducts([]);
+        const sourceInv = inventoryService.getByWarehouse(String(record.fromWarehouseId));
+        setAvailableInventory(sourceInv);
+        if (sourceInv.length === 1) {
+          setNewProducts([{
+            productName: sourceInv[0].productName,
+            batchNo: sourceInv[0].batchNo,
+            availableQty: sourceInv[0].availableQty,
+            dispatchQty: sourceInv[0].availableQty,
+          }]);
+        } else {
+          setNewProducts([]);
+        }
       }
     } else if (dispatchType === 'Distributor Order') {
       setReferenceSearch(record.orderNo);
@@ -620,11 +641,15 @@ export default function DispatchManagement() {
       createdDate: formatDate(new Date().toISOString().split('T')[0])
     };
 
-    const wh = warehouses.find((w: any) => w.name === newWarehouse);
-    if (wh) {
-      newProducts.forEach(p => {
-        inventoryService.updateAvailableQty(p.batchNo, wh.id, -p.dispatchQty).catch(() => {});
-      });
+    if (dispatchType !== 'Warehouse Transfer') {
+      const wh = warehouses.find((w: any) => w.name === newWarehouse);
+      if (wh) {
+        newProducts.forEach(p => {
+          inventoryService.updateAvailableQty(p.batchNo, wh.id, -p.dispatchQty).catch(() => {});
+        });
+      }
+    } else if (selectedReference?.id) {
+      warehouseTransferService.updateStatus(String(selectedReference.id), 'In Transit').catch(() => {});
     }
 
     transportChallanService.createDispatch(newDispatchObj)
@@ -908,19 +933,38 @@ export default function DispatchManagement() {
                       <div className="fixed inset-0 z-10" onClick={() => setShowReferenceDropdown(false)} />
                       <div className="absolute z-20 w-full mt-1 bg-white border border-slate-200 rounded-lg shadow-lg max-h-60 flex flex-col overflow-y-auto p-1">
                         {allTransfers
-                          .filter(t => !['Dispatched', 'Completed', 'Cancelled'].includes(t.status))
-                          .filter(t => (t.transferNo || '').toLowerCase().includes(referenceSearch.toLowerCase()))
+                          .filter(t => 
+                            (t.transferNo || '').toLowerCase().includes(referenceSearch.toLowerCase()) ||
+                            (t.fromWarehouseName || '').toLowerCase().includes(referenceSearch.toLowerCase()) ||
+                            (t.toWarehouseName || '').toLowerCase().includes(referenceSearch.toLowerCase())
+                          )
                           .map((record) => (
                             <div
                               key={record.id}
-                              className="px-3 py-2 text-sm hover:bg-slate-50 cursor-pointer rounded text-slate-700"
+                              className="px-3 py-2 text-sm hover:bg-slate-50 cursor-pointer rounded text-slate-700 flex items-center justify-between"
                               onClick={() => handleReferenceSelect(record)}
                             >
-                              <span className="font-medium text-slate-900">{record.transferNo}</span> - {record.fromWarehouseName} to {record.toWarehouseName}
+                              <div>
+                                <span className="font-medium text-slate-900">{record.transferNo}</span> - {record.fromWarehouseName} to {record.toWarehouseName}
+                                <span className="text-xs text-slate-500 block">Date: {formatDate(record.date)} • {record.totalQuantity || record.itemsCount || 0} units</span>
+                              </div>
+                              <span className={`text-xs px-2 py-0.5 rounded-full font-medium ml-2 shrink-0 ${
+                                record.status === 'Completed' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' :
+                                record.status === 'In Transit' ? 'bg-blue-50 text-blue-700 border border-blue-200' :
+                                record.status === 'Dispatched' ? 'bg-purple-50 text-purple-700 border border-purple-200' :
+                                record.status === 'Cancelled' ? 'bg-rose-50 text-rose-700 border border-rose-200' :
+                                'bg-amber-50 text-amber-700 border border-amber-200'
+                              }`}>
+                                {record.status || 'Active'}
+                              </span>
                             </div>
                           ))}
-                        {allTransfers.filter(t => !['Dispatched', 'Completed', 'Cancelled'].includes(t.status)).filter(t => (t.transferNo || '').toLowerCase().includes(referenceSearch.toLowerCase())).length === 0 && (
-                          <div className="px-3 py-2 text-sm text-slate-500 italic">No eligible transfers found</div>
+                        {allTransfers.filter(t => 
+                          (t.transferNo || '').toLowerCase().includes(referenceSearch.toLowerCase()) ||
+                          (t.fromWarehouseName || '').toLowerCase().includes(referenceSearch.toLowerCase()) ||
+                          (t.toWarehouseName || '').toLowerCase().includes(referenceSearch.toLowerCase())
+                        ).length === 0 && (
+                          <div className="px-3 py-2 text-sm text-slate-500 italic">No transfers found</div>
                         )}
                       </div>
                     </>
@@ -1111,7 +1155,7 @@ export default function DispatchManagement() {
                         <tr className="bg-slate-50 border-b border-slate-200">
                           <th className="py-2 px-3 font-semibold text-slate-600">Product</th>
                           <th className="py-2 px-3 font-semibold text-slate-600">Batch No (FEFO)</th>
-                          <th className="py-2 px-3 font-semibold text-slate-600 text-right">Available Qty</th>
+                          <th className="py-2 px-3 font-semibold text-slate-600 text-right">{dispatchType === 'Warehouse Transfer' ? 'Transfer Qty' : 'Available Qty'}</th>
                           <th className="py-2 px-3 font-semibold text-slate-600 text-right w-40">Dispatch Qty *</th>
                           <th className="py-2 px-3 font-semibold text-slate-600 w-16"></th>
                         </tr>
@@ -1145,7 +1189,7 @@ export default function DispatchManagement() {
                             </td>
                           </tr>
                         ))}
-                        {selectedReference && dispatchType === 'Warehouse Transfer' && availableInventory.length > 1 && (
+                        {selectedReference && dispatchType === 'Warehouse Transfer' && newProducts.length === 0 && availableInventory.length > 0 && (
                           <tr className="border-b border-slate-100 last:border-0 bg-slate-50/50">
                             <td className="py-2 px-3">
                               <select 
