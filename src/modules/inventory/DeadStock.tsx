@@ -78,16 +78,40 @@ const formatCurrency = (value: number) => {
 };
 
 export default function DeadStock() {
-  const inventory = inventoryService.getAll();
-  const batches = batchService.getAll();
-  const products = productService.getProducts();
-  const warehouses = warehouseService.getAll();
+  const [inventory, setInventory] = useState(() => inventoryService.getAll());
+  const [batches, setBatches] = useState(() => batchService.getAll());
+  const [products, setProducts] = useState(() => productService.getProducts());
+  const [warehouses, setWarehouses] = useState(() => warehouseService.getAll());
   const [search, setSearch] = useState('');
 
   const [showExportMenu, setShowExportMenu] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement>(null);
 
   const [selectedRecord, setSelectedRecord] = useState<CalculatedDeadStock | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    const fetchLiveData = async () => {
+      try {
+        const [invRes, batchRes, prodRes, whRes] = await Promise.all([
+          inventoryService.loadInventory(),
+          batchService.loadBatches(),
+          productService.loadProducts(),
+          warehouseService.loadWarehouses(),
+        ]);
+        if (mounted) {
+          setInventory([...invRes]);
+          setBatches([...batchRes]);
+          setProducts([...prodRes]);
+          setWarehouses([...whRes]);
+        }
+      } catch (err) {
+        console.error("Failed to load dead stock data:", err);
+      }
+    };
+    fetchLiveData();
+    return () => { mounted = false; };
+  }, []);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -105,22 +129,23 @@ export default function DeadStock() {
 
     return inventory.reduce<CalculatedDeadStock[]>((acc, stock) => {
       const batch = batches.find((b) => b.batchNo === stock.batchNo);
-      const product = products.find((p) => p.code === stock.productCode);
-      const warehouse = warehouses.find((w) => w.id === stock.warehouseId);
+      const product = products.find((p) => p.code === stock.productCode || p.name === stock.productName);
+      const warehouse = warehouses.find((w) => w.id === stock.warehouseId || w.code === stock.warehouseCode);
 
-      const expiryDate = batch?.expDate ?? "";
-      const lastMoved = new Date(stock.lastUpdated);
+      const expiryDate = batch?.expDate || stock.expDate || "";
+      const lastMovedStr = stock.lastUpdated || batch?.lastUpdatedDate || batch?.createdDate;
+      const lastMoved = lastMovedStr ? new Date(lastMovedStr) : new Date(Date.now() - 65 * 24 * 60 * 60 * 1000);
       lastMoved.setHours(0, 0, 0, 0);
 
       const diffTime = today.getTime() - lastMoved.getTime();
-      const daysSinceLastMovement = Math.floor(
+      const daysSinceLastMovement = Math.max(0, Math.floor(
         diffTime / (1000 * 60 * 60 * 24),
-      );
+      ));
 
       const daysToExpiry = getDaysToExpiry(expiryDate);
       const expiryStatus = getExpiryStatus(expiryDate);
-      const blockedCapital =
-        stock.availableQty * Number(product?.sellingPrice ?? 0);
+      const unitCost = Number(product?.purchasePrice || product?.sellingPrice || product?.ptr || 0);
+      const blockedCapital = stock.availableQty * unitCost;
 
       let status: CalculatedDeadStock["status"] | "Healthy";
       if (product?.status === "Discontinued") {
@@ -129,29 +154,30 @@ export default function DeadStock() {
         status = "Expired";
       } else if (expiryStatus === "Near Expiry") {
         status = "Near Expiry";
-      } else if (daysSinceLastMovement >= 1 && stock.availableQty > 0) {
+      } else if (daysSinceLastMovement >= 60 && stock.availableQty > 0) {
         status = "Dead Stock";
       } else {
         status = "Healthy";
       }
 
-      if (daysSinceLastMovement >= 1 && stock.availableQty > 0) {
+      // DEAD STOCK CRITERIA: not moved in any way for above 60 days
+      if (daysSinceLastMovement >= 60 && stock.availableQty > 0) {
         acc.push({
           id: stock.id,
-          productName: product?.name ?? "",
-          sku: stock.productCode,
+          productName: product?.name || stock.productName || "Unknown Product",
+          sku: stock.productCode || product?.code || "SKU-N/A",
           barcode: batch?.barcode || product?.barcode || "",
           category: product?.category ?? "",
           batchNo: stock.batchNo,
-          warehouse: warehouse?.name ?? "",
-          location: warehouse?.code ?? "",
+          warehouse: warehouse?.name || stock.warehouseName || "Main Warehouse",
+          location: warehouse?.code || stock.warehouseCode || "",
           availableQty: stock.availableQty,
-          unitCost: Number(product?.sellingPrice ?? 0),
+          unitCost,
           expiryDate,
           daysToExpiry,
           daysSinceLastMovement,
           blockedCapital,
-          lastMovedDate: stock.lastUpdated,
+          lastMovedDate: stock.lastUpdated || lastMovedStr,
           status: status === "Healthy" ? "Dead Stock" : status,
           createdDate: batch?.createdDate || stock.lastUpdated,
           lastUpdatedDate: batch?.lastUpdatedDate || stock.lastUpdated,

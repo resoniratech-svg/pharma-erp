@@ -59,9 +59,9 @@ const formatDate = (dateString: string | undefined) => {
 };
 
 export default function LowStockAlerts() {
-  const inventory = inventoryService.getAll();
-  const products = productService.getProducts();
-  const warehouses = warehouseService.getAll();
+  const [inventory, setInventory] = useState(() => inventoryService.getAll());
+  const [products, setProducts] = useState(() => productService.getProducts());
+  const [warehouses, setWarehouses] = useState(() => warehouseService.getAll());
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
 
@@ -75,6 +75,28 @@ export default function LowStockAlerts() {
   const [poForm, setPoForm] = useState({ purchaseQty: '', expectedDate: '', remarks: '' });
   
   useEffect(() => {
+    let mounted = true;
+    const fetchLiveData = async () => {
+      try {
+        const [invRes, prodRes, whRes] = await Promise.all([
+          inventoryService.loadInventory(),
+          productService.loadProducts(),
+          warehouseService.loadWarehouses(),
+        ]);
+        if (mounted) {
+          setInventory([...invRes]);
+          setProducts([...prodRes]);
+          setWarehouses([...whRes]);
+        }
+      } catch (err) {
+        console.error("Failed to load low stock data:", err);
+      }
+    };
+    fetchLiveData();
+    return () => { mounted = false; };
+  }, []);
+
+  useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (exportMenuRef.current && !exportMenuRef.current.contains(event.target as Node)) {
         setShowExportMenu(false);
@@ -87,10 +109,10 @@ export default function LowStockAlerts() {
   const calculatedData: CalculatedLowStock[] = useMemo(() => {
     return inventory
       .map((stock) => {
-        const product = products.find((p) => p.code === stock.productCode);
-        const warehouse = warehouses.find((w) => w.id === stock.warehouseId);
+        const product = products.find((p) => p.code === stock.productCode || p.name === stock.productName);
+        const warehouse = warehouses.find((w) => w.id === stock.warehouseId || w.code === stock.warehouseCode);
 
-        const reorderLevel = Number(product?.reorderLevel ?? 0);
+        const reorderLevel = Number(product?.reorderLevel || product?.minStock || 50);
         const currentStock = stock.availableQty;
         const criticalLevel = Math.floor(reorderLevel * 0.5);
         const suggestedQty = Math.max(reorderLevel - currentStock, 0);
@@ -106,11 +128,11 @@ export default function LowStockAlerts() {
 
         return {
           id: stock.id,
-          productName: product?.name ?? "",
-          sku: stock.productCode,
+          productName: product?.name || stock.productName || "Unknown Product",
+          sku: stock.productCode || product?.code || "SKU-N/A",
           category: product?.category ?? "",
-          warehouse: warehouse?.name ?? "",
-          location: warehouse?.code ?? "",
+          warehouse: warehouse?.name || stock.warehouseName || "Main Warehouse",
+          location: warehouse?.code || stock.warehouseCode || "",
           currentStock,
           reorderLevel,
           criticalLevel,

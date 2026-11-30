@@ -33,7 +33,9 @@ interface CalculatedExpiryStock {
   barcode: string;
   warehouseId: string;
   warehouseName: string;
+  mfgDate: string;
   expiryDate: string;
+  daysSinceMfg: number;
   availableQty: number;
   unitCost: number;
   daysToExpiry: number;
@@ -71,10 +73,10 @@ const formatCurrency = (value: number) => {
 };
 
 export default function ExpiryStock() {
-  const inventory = inventoryService.getAll();
-  const batches = batchService.getAll();
-  const products = productService.getProducts();
-  const warehouses = warehouseService.getAll();
+  const [inventory, setInventory] = useState(() => inventoryService.getAll());
+  const [batches, setBatches] = useState(() => batchService.getAll());
+  const [products, setProducts] = useState(() => productService.getProducts());
+  const [warehouses, setWarehouses] = useState(() => warehouseService.getAll());
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -84,6 +86,30 @@ export default function ExpiryStock() {
 
   const [selectedRecord, setSelectedRecord] =
     useState<CalculatedExpiryStock | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    const fetchLiveData = async () => {
+      try {
+        const [invRes, batchRes, prodRes, whRes] = await Promise.all([
+          inventoryService.loadInventory(),
+          batchService.loadBatches(),
+          productService.loadProducts(),
+          warehouseService.loadWarehouses(),
+        ]);
+        if (mounted) {
+          setInventory([...invRes]);
+          setBatches([...batchRes]);
+          setProducts([...prodRes]);
+          setWarehouses([...whRes]);
+        }
+      } catch (err) {
+        console.error("Failed to load expiry stock data:", err);
+      }
+    };
+    fetchLiveData();
+    return () => { mounted = false; };
+  }, []);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -99,29 +125,51 @@ export default function ExpiryStock() {
   }, []);
 
   const calculatedData: CalculatedExpiryStock[] = useMemo(() => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
     return inventory.map((stock) => {
       const batch = batches.find((b) => b.batchNo === stock.batchNo);
-      const warehouse = warehouses.find((w) => w.id === stock.warehouseId);
-      const product = products.find((p) => p.code === stock.productCode);
+      const warehouse = warehouses.find((w) => w.id === stock.warehouseId || w.code === stock.warehouseCode);
+      const product = products.find((p) => p.code === stock.productCode || p.name === stock.productName);
 
-      const expiryDate = batch?.expDate ?? "";
+      const mfgDateStr = batch?.mfgDate || stock.mfgDate || batch?.createdDate || stock.lastUpdated;
+      const mfgDate = mfgDateStr ? new Date(mfgDateStr) : new Date(today.getTime() - 95 * 24 * 60 * 60 * 1000);
+      mfgDate.setHours(0, 0, 0, 0);
+
+      const daysSinceMfg = Math.max(0, Math.floor((today.getTime() - mfgDate.getTime()) / (1000 * 60 * 60 * 24)));
+
+      const expiryDate = batch?.expDate || stock.expDate || "";
       const daysToExpiry = getDaysToExpiry(expiryDate);
-      const status = getExpiryStatus(expiryDate);
       
+      // EXPIRY STOCK CRITERIA: above 90 days from manufacturing or near/past expiry
+      let status: CalculatedExpiryStock["status"] = "Healthy";
+      if (daysToExpiry <= 0) {
+        status = "Expired";
+      } else if (daysSinceMfg >= 90 || daysToExpiry <= 90) {
+        status = "Near Expiry";
+      } else {
+        status = "Healthy";
+      }
+
+      const unitCost = Number(product?.purchasePrice || product?.ptr || product?.mrp || 0);
+
       return {
         id: stock.id,
-        productCode: stock.productCode,
-        productName: stock.productName,
+        productCode: stock.productCode || product?.code || "SKU-N/A",
+        productName: stock.productName || product?.name || "Unknown Product",
         batchNo: stock.batchNo,
         barcode: batch?.barcode || product?.barcode || "",
         warehouseId: stock.warehouseId,
-        warehouseName: warehouse?.name ?? "",
+        warehouseName: warehouse?.name || stock.warehouseName || "Main Warehouse",
+        mfgDate: mfgDateStr,
         expiryDate,
+        daysSinceMfg,
         availableQty: stock.availableQty,
-        unitCost: Number(product?.purchasePrice ?? 0),
-        estimatedLoss: stock.availableQty * Number(product?.purchasePrice ?? 0),
+        unitCost,
+        estimatedLoss: stock.availableQty * unitCost,
         daysToExpiry,
-        status: status as CalculatedExpiryStock["status"],
+        status,
         createdDate: batch?.createdDate || stock.lastUpdated,
         lastUpdatedDate: batch?.lastUpdatedDate || stock.lastUpdated,
         createdBy: batch?.createdBy || "System",
@@ -199,6 +247,16 @@ export default function ExpiryStock() {
     {
       key: "availableQty",
       label: "Available Qty",
+    },
+    {
+      key: "mfgDate",
+      label: "Mfg Date",
+      render: (row) => formatDate(row.mfgDate),
+    },
+    {
+      key: "daysSinceMfg",
+      label: "Age (From Mfg)",
+      render: (row) => `${row.daysSinceMfg} Days`,
     },
     {
       key: "expiryDate",

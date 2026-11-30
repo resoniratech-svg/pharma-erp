@@ -11,6 +11,8 @@ export interface InventoryRecord {
   // Batch Information
   batchNo: string;
   ptr: number;
+  mfgDate?: string;
+  expDate?: string;
 
   // Warehouse Information
   warehouseId: string;
@@ -37,6 +39,8 @@ function mapToUi(inv: any): InventoryRecord {
     productName: inv.batch && inv.batch.product ? inv.batch.product.name : "",
     batchNo: inv.batch ? (inv.batch.batchNumber || inv.batch.batchNo || "") : "",
     ptr: inv.batch && inv.batch.product ? Number(inv.batch.product.ptr || 0) : 0,
+    mfgDate: inv.batch ? (inv.batch.manufacturingDate || inv.batch.mfgDate || "") : "",
+    expDate: inv.batch ? (inv.batch.expiryDate || inv.batch.expDate || "") : "",
     warehouseId: String(inv.warehouseId),
     warehouseCode: inv.warehouse ? inv.warehouse.code : "",
     warehouseName: inv.warehouse ? inv.warehouse.name : "",
