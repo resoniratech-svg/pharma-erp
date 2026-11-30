@@ -342,7 +342,6 @@ export class AuthService {
     }
     localStorage.removeItem('authToken');
     localStorage.removeItem('authUser');
-    localStorage.removeItem('centralAuthSession');
     localStorage.removeItem('activeRole');
     localStorage.removeItem('workspaceRole');
     localStorage.removeItem('userId');
@@ -352,6 +351,11 @@ export class AuthService {
     localStorage.removeItem('mrId');
     localStorage.removeItem('mrCode');
     localStorage.removeItem('mrTerritory');
+  }
+
+  async centralLogout() {
+    await this.logout();
+    localStorage.removeItem('centralAuthSession');
   }
 
   async updateProfile(updatedData: any) {

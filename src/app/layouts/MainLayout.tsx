@@ -1210,7 +1210,7 @@ const activeStyle =
                           onClick={async () => {
                             setProfileOpen(false);
                             await authService.logout();
-                            navigate('/auth');
+                            navigate('/workspace');
                           }}
                           className="w-full flex items-center gap-3 px-3 py-2 text-sm font-bold text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
                         >
