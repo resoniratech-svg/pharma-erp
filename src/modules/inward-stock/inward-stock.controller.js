@@ -59,6 +59,20 @@ class InwardStockController {
       res.status(500).json({ success: false, error: error.message });
     }
   }
+
+  async syncInventory(req, res) {
+    try {
+      const result = await inwardStockService.syncExistingInwardStocksToInventory();
+      res.status(200).json({
+        success: true,
+        message: 'Existing inward stocks synced to warehouse inventory successfully',
+        data: result
+      });
+    } catch (error) {
+      console.error('Error syncing InwardStock to Inventory:', error);
+      res.status(500).json({ success: false, error: error.message });
+    }
+  }
 }
 
 module.exports = new InwardStockController();
