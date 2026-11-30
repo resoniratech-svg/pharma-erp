@@ -68,6 +68,18 @@ export const inwardStockService = {
     }
   },
 
+  async syncInventory(): Promise<boolean> {
+    try {
+      const response = await apiRequest<{ success: boolean }>('/inward-stock/sync-inventory', {
+        method: 'POST',
+      });
+      return response.success;
+    } catch (e) {
+      console.error("Failed to trigger inward inventory sync:", e);
+      return false;
+    }
+  },
+
   async update(id: string, record: Partial<InwardStockRecord>): Promise<boolean> {
     try {
       const response = await apiRequest<{ success: boolean }>('/inward-stock/' + id, {

@@ -41,6 +41,7 @@ interface WarehouseTransfer {
 
 import { warehouseService, type WarehouseRecord } from "../../services/warehouseService";
 import { inventoryService, type InventoryRecord } from "../../services/inventoryService";
+import { inwardStockService } from "../../services/inwardStockService";
 import { productService, type Product } from "../../services/productService";
 import { stockLedgerService } from "../../services/stockLedgerService";
 import { batchService, type BatchRecord } from "../../services/batchService";
@@ -134,6 +135,7 @@ export default function WarehouseTransfer() {
   useEffect(() => {
     async function loadBackendData() {
       try {
+        await inwardStockService.syncInventory().catch(() => {});
         const [wList, invList, pList, bList] = await Promise.all([
           warehouseService.loadWarehouses(),
           inventoryService.loadInventory(),
@@ -274,7 +276,13 @@ export default function WarehouseTransfer() {
     setShowExportMenu(false);
   };
 
-  const openCreateModal = () => {
+  const openCreateModal = async () => {
+    try {
+      const invList = await inventoryService.loadInventory();
+      setInventory(invList);
+    } catch (e) {
+      console.error(e);
+    }
     setFormData({
       date: new Date().toISOString().split("T")[0],
       fromWarehouseId: "",
@@ -324,9 +332,9 @@ export default function WarehouseTransfer() {
       if (field === 'batchNo' && updated.product) {
         const batchInfo = inventory.find(
           (i) =>
-            i.productCode === updated.product &&
+            (i.productCode === updated.product || i.productName === updated.product) &&
             i.batchNo === value &&
-            i.warehouseId === formData.fromWarehouseId
+            String(i.warehouseId) === String(formData.fromWarehouseId)
         );
         updated.availableQty = batchInfo?.availableQty ?? 0;
       }
@@ -424,8 +432,11 @@ export default function WarehouseTransfer() {
       totalQuantity: autoCalculatedMetrics.totalQuantity,
       status: formData.status,
       items: formProducts.map(p => {
-        const productId = products.find(prod => prod.code === p.product)?.id || 0;
-        const batchId = batchService.getAll().find(b => b.productCode === p.product && b.batchNo === p.batchNo)?.id || 0;
+        const prod = products.find(prod => prod.code === p.product || prod.name === p.product);
+        const productId = prod?.id || 0;
+        const matchedBatch = batchService.getAll().find(b => b.batchNo === p.batchNo && (b.productCode === p.product || b.productId === String(productId)));
+        const matchedInv = inventory.find(i => i.batchNo === p.batchNo && (i.productCode === p.product || i.productName === p.product) && String(i.warehouseId) === String(formData.fromWarehouseId));
+        const batchId = matchedBatch?.id || (matchedInv as any)?.batchId || 0;
         return {
           productId: Number(productId),
           batchId: Number(batchId),
@@ -603,19 +614,24 @@ export default function WarehouseTransfer() {
   // State-loaded database cache used here: batches
   
   const eligibleInventory = inventory.filter((stock) => {
-    if (stock.warehouseId !== formData.fromWarehouseId) return false;
-    if (stock.availableQty <= 0) return false;
-    const batchInfo = batches.find(b => b.productCode === stock.productCode && b.batchNo === stock.batchNo);
-    if (!batchInfo) return false;
-    if (batchInfo.status === "Inactive" || batchInfo.status === "Expired") return false;
-    if (getExpiryStatus(batchInfo.expDate) === "Expired") return false;
+    if (String(stock.warehouseId) !== String(formData.fromWarehouseId)) return false;
+    if ((Number(stock.availableQty) || 0) <= 0) return false;
+    const batchInfo = batches.find(b => 
+      b.batchNo === stock.batchNo && (
+        !b.productCode || !stock.productCode || b.productCode === stock.productCode
+      )
+    );
+    if (batchInfo) {
+      if (batchInfo.status === "Inactive" || batchInfo.status === "Expired") return false;
+      if (batchInfo.expDate && getExpiryStatus(batchInfo.expDate) === "Expired") return false;
+    }
     return true;
   });
 
   const availableProducts = eligibleInventory
     .filter(
       (item, index, arr) =>
-        arr.findIndex((x) => x.productCode === item.productCode) === index,
+        arr.findIndex((x) => (x.productCode || x.productName) === (item.productCode || item.productName)) === index,
     );
 
 
@@ -787,16 +803,18 @@ export default function WarehouseTransfer() {
                             <select value={prod.product} onChange={e => handleProductChange(prod.id, 'product', e.target.value)} className="w-full border border-slate-200 rounded px-2 py-1.5 text-sm">
                               <option value="">Select Product</option>
                               {availableProducts.map(p => {
-                                const prodDetails = products.find(x => x.code === p.productCode);
-                                return <option key={p.productCode} value={p.productCode}>{prodDetails?.name || p.productCode}</option>;
+                                const prodDetails = products.find(x => x.code === p.productCode || x.name === p.productName);
+                                const displayName = prodDetails?.name || p.productName || p.productCode;
+                                const val = p.productCode || prodDetails?.code || p.productName;
+                                return <option key={val} value={val}>{displayName}</option>;
                               })}
                             </select>
                           </td>
                           <td className="px-2 py-2 min-w-[150px]">
                             <select value={prod.batchNo} onChange={e => handleProductChange(prod.id, 'batchNo', e.target.value)} className="w-full border border-slate-200 rounded px-2 py-1.5 text-sm" disabled={!prod.product}>
                               <option value="">Select Batch</option>
-                              {prod.product && eligibleInventory.filter(i => i.productCode === prod.product).map(b => (
-                                <option key={b.batchNo} value={b.batchNo}>{b.batchNo}</option>
+                              {prod.product && eligibleInventory.filter(i => (i.productCode === prod.product || i.productName === prod.product)).map(b => (
+                                <option key={b.batchNo} value={b.batchNo}>{b.batchNo} ({b.availableQty} available)</option>
                               ))}
                             </select>
                           </td>

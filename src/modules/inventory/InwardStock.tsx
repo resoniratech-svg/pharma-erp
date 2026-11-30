@@ -768,101 +768,73 @@ export default function InwardStock() {
       alert("Failed to save GRN to backend");
     }
 
-    const inventory = inventoryService.getAll();
+    try {
+      const inventory = inventoryService.getAll();
 
-    // 1. Ensure all batches exist in the database (create them if they don't)
-    for (const item of formProducts) {
-      const product = products.find((p) => p.name === item.product);
-      if (!product) continue;
+      // 1. Ensure all batches exist in local cache/db
+      for (const item of formProducts) {
+        const product = products.find((p) => p.name === item.product);
+        if (!product) continue;
 
-      const batches = batchService.getAll();
-      let matchedBatch = batches.find(
-        (b) => b.batchNo === item.batchNo && b.productCode === product.code
-      );
-
-      if (!matchedBatch) {
-        await batchService.addBatch({
-          productId: product.id,
-          productCode: product.code,
-          productName: product.name,
-          batchNo: item.batchNo,
-          mfgDate: item.mfgDate,
-          expDate: item.expiryDate,
-          ptr: Number(item.ptr),
-          mrp: Number(item.mrp),
-          availableQty: Number(item.quantity),
-          status: "Active",
-        });
-      }
-    }
-
-    // 2. Add or update inventory records in the database
-    for (const item of formProducts) {
-      const product = products.find((p) => p.name === item.product);
-      const selectedWarehouse = warehouses.find((w) => w.id === location);
-
-      let stock = inventory.find(
-        (record) =>
-          record.batchNo === item.batchNo && record.warehouseId === location
-      );
-
-      if (stock) {
-        await inventoryService.updateAvailableQty(
-          stock.batchNo,
-          stock.warehouseId,
-          stock.availableQty + Number(item.quantity)
+        const batches = batchService.getAll();
+        let matchedBatch = batches.find(
+          (b) => b.batchNo === item.batchNo && b.productCode === product.code
         );
-      } else {
-        await inventoryService.addRecord({
-          id: Date.now().toString(),
+
+        if (!matchedBatch) {
+          await batchService.addBatch({
+            productId: product.id,
+            productCode: product.code,
+            productName: product.name,
+            batchNo: item.batchNo,
+            mfgDate: item.mfgDate,
+            expDate: item.expiryDate,
+            ptr: Number(item.ptr),
+            mrp: Number(item.mrp),
+            availableQty: Number(item.quantity),
+            status: "Active",
+          }).catch(() => {});
+        }
+      }
+
+      // 2. Local stock ledger log
+      for (const item of formProducts) {
+        const product = products.find((p) => p.name === item.product);
+        const inventoryRecord = inventoryService.getByBatch(item.batchNo)[0];
+
+        await stockLedgerService.addRecord({
+          id: Date.now().toString() + Math.random().toString(),
+          transactionNo: `GRN-${Date.now()}`,
+          transactionDate: new Date().toISOString(),
           productCode: product?.code ?? "",
           productName: item.product,
           batchNo: item.batchNo,
-          warehouseId: selectedWarehouse?.id ?? "",
-          warehouseCode: selectedWarehouse?.code ?? "",
-          warehouseName: selectedWarehouse?.name ?? "",
-          ptr: Number(item.ptr),
-          availableQty: Number(item.quantity),
-          reservedQty: 0,
-          damagedQty: 0,
-          blockedQty: 0,
-          expiredQty: 0,
-          lastUpdated: new Date().toISOString(),
-        });
+          transactionType: "INWARD",
+          inQty: Number(item.quantity),
+          outQty: 0,
+          balanceQty: inventoryRecord?.availableQty ?? Number(item.quantity),
+          remarks: "Goods Received Note",
+        }).catch(() => {});
       }
-    }
 
-
-    for (const item of formProducts) {
-       const product = products.find((p) => p.name === item.product);
-       const inventoryRecord = inventoryService.getByBatch(item.batchNo)[0];
-
-      await stockLedgerService.addRecord({
-        id: Date.now().toString(),
-        transactionNo: `GRN-${Date.now()}`,
-        transactionDate: new Date().toISOString(),
-        productCode: product?.code ?? "",
-        productName: item.product,
-        batchNo: item.batchNo,
-        transactionType: "INWARD",
-        inQty: Number(item.quantity),
-        outQty: 0,
-        balanceQty: inventoryRecord?.availableQty ?? Number(item.quantity),
-        remarks: "Goods Received Note",
+      activityLogService.addLog({
+        userId: currentUser?.id,
+        userName: currentUser?.fullName,
+        action: "Created Inward GRN",
+        module: "Inward Stock",
       });
+    } catch (e) {
+      console.warn("Client ledger update note:", e);
     }
-
-    activityLogService.addLog({
-      userId: currentUser?.id,
-      userName: currentUser?.fullName,
-      action: "Created Inward GRN",
-      module: "Inward Stock",
-    });
 
     // Refresh database cache and state
-    const updatedBatches = await batchService.loadBatches();
-    setBatches(updatedBatches);
-    await inventoryService.loadInventory();
+    try {
+      const updatedBatches = await batchService.loadBatches();
+      setBatches(updatedBatches);
+      await inventoryService.loadInventory();
+    } catch (e) {
+      console.error(e);
+    }
 
     setFormData({
       date: new Date().toISOString().split("T")[0],
