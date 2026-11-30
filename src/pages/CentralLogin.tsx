@@ -72,25 +72,7 @@ export default function CentralLogin() {
       setTimeout(() => {
         setLoading(false);
         localStorage.setItem('centralAuthSession', JSON.stringify(authPayload));
-        if (userRecord.roleId === 'RETAILER') {
-          navigate('/workspace/retailers/catalog');
-        } else if (userRecord.roleId === 'NATIONAL_SALES_HEAD') {
-          navigate('/workspace/national-sales-head');
-        } else if (userRecord.roleId === 'REGIONAL_SALES_MANAGER') {
-          navigate('/workspace/regional-sales-manager');
-        } else if (userRecord.roleId === 'AREA_SALES_MANAGER') {
-          navigate('/workspace/area-sales-manager');
-        } else if (userRecord.roleId === 'MEDICAL_REPRESENTATIVE') {
-          navigate('/workspace/medical-representative');
-        } else if (userRecord.roleId === 'WAREHOUSE_MANAGER') {
-          navigate('/workspace/inventory/overview');
-        } else if (userRecord.roleId === 'ACCOUNTANT') {
-          navigate('/workspace/accounting/overview');
-        } else if (userRecord.roleId === 'DISTRIBUTOR') {
-          navigate('/workspace/distributors/orders');
-        } else {
-          navigate('/workspace/dashboard');
-        }
+        navigate('/workspace');
       }, 500);
 
     } catch (err: any) {

@@ -608,13 +608,13 @@ export function MainLayout() {
   const localUserString = localStorage.getItem('authUser');
   const authUser = localUserString ? JSON.parse(localUserString) : authUserSession?.user;
   
-  // Redirect unauthenticated visitors to Workspace Selection
+  // Redirect unauthenticated visitors to Sign In
   useEffect(() => {
     const token = localStorage.getItem('authToken');
     const user = localStorage.getItem('authUser');
     const centralSession = localStorage.getItem('centralAuthSession');
     if (!token && !user && !centralSession) {
-      navigate('/workspace');
+      navigate('/auth');
     }
   }, [navigate]);
 
@@ -1210,7 +1210,7 @@ const activeStyle =
                           onClick={async () => {
                             setProfileOpen(false);
                             await authService.logout();
-                            navigate('/workspace');
+                            navigate('/auth');
                           }}
                           className="w-full flex items-center gap-3 px-3 py-2 text-sm font-bold text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
                         >

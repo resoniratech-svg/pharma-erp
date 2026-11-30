@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { motion } from 'framer-motion';
 import { ArrowRight, Lock, ChevronLeft } from 'lucide-react';
@@ -9,15 +10,43 @@ import mjLogo from '../assets/logo/pharmaLOGO.png';
 const RoleCard = ({ role, index }: { role: Role; index: number }) => {
   const navigate = useNavigate();
 
-  const goToLogin = () =>
-    navigate('/login', { state: { roleId: role.id } });
+  const handleEnterWorkspace = () => {
+    const sessionStr = localStorage.getItem('centralAuthSession');
+    if (!sessionStr) {
+      navigate('/auth');
+      return;
+    }
+
+    localStorage.setItem('workspaceRole', role.id);
+    localStorage.setItem('activeRole', role.id);
+
+    if (role.id === 'NATIONAL_SALES_HEAD') {
+      navigate('/workspace/national-sales-head');
+    } else if (role.id === 'REGIONAL_SALES_MANAGER') {
+      navigate('/workspace/regional-sales-manager');
+    } else if (role.id === 'AREA_SALES_MANAGER') {
+      navigate('/workspace/area-sales-manager');
+    } else if (role.id === 'MEDICAL_REPRESENTATIVE') {
+      navigate('/workspace/medical-representative');
+    } else if (role.id === 'WAREHOUSE_MANAGER') {
+      navigate('/workspace/inventory/overview');
+    } else if (role.id === 'ACCOUNTANT') {
+      navigate('/workspace/accounting/overview');
+    } else if (role.id === 'DISTRIBUTOR') {
+      navigate('/workspace/distributors/orders');
+    } else if (role.id === 'RETAILER') {
+      navigate('/workspace/retailers/catalog');
+    } else {
+      navigate('/workspace/dashboard');
+    }
+  };
 
   return (
     <motion.div
       initial={{ opacity: 0, y: 24 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.45, delay: index * 0.07 }}
-      onClick={goToLogin}
+      onClick={handleEnterWorkspace}
       className="group bg-white rounded-[16px] border border-[#E2E8F0] shadow-[0_4px_12px_rgba(15,23,42,0.06)] hover:shadow-[0_12px_24px_rgba(13,44,91,0.15)] hover:border-[#0D2C5B]/30 transition-all duration-300 hover:-translate-y-[2px] cursor-pointer overflow-hidden flex flex-col"
     >
       <div className="p-6 flex-1 flex flex-col">
@@ -41,22 +70,10 @@ const RoleCard = ({ role, index }: { role: Role; index: number }) => {
           {role.description}
         </p>
 
-         {/* Capabilities List */}
-        {/* <div className="flex-1 rounded-xl border border-slate-100 bg-slate-50/60 p-4 mb-5">
-          <ul className="space-y-2.5">
-            {role.capabilities?.map((cap, idx) => (
-              <li key={idx} className="flex items-center gap-2.5 text-sm text-slate-600 font-medium">
-                <div className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: '#14B8A6' }} />
-                <span className="truncate">{cap}</span>
-              </li>
-            ))}
-          </ul>
-        </div>  */}
-
         {/* Continue */}
         <button
           className="w-full flex items-center justify-center gap-2 py-3 mt-auto rounded-xl text-sm font-bold text-white bg-[#3b82f6] hover:bg-[#105ede] transition-colors duration-200 shadow-sm"
-          onClick={(e) => { e.stopPropagation(); goToLogin(); }}
+          onClick={(e) => { e.stopPropagation(); handleEnterWorkspace(); }}
         >
           Enter Workspace
           <ArrowRight className="w-4 h-4" />
@@ -173,6 +190,15 @@ const HealthcareNodesBackground = () => {
 
 /* ── Page ───────────────────────────────────────────────────────── */
 export default function WorkspaceSelection() {
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    const sessionStr = localStorage.getItem('centralAuthSession');
+    if (!sessionStr) {
+      navigate('/auth');
+    }
+  }, [navigate]);
+
   return (
     <div
       className="min-h-screen font-sans selection:bg-primary/20 relative overflow-hidden"
@@ -231,7 +257,7 @@ export default function WorkspaceSelection() {
           {ROLES.filter(role => role.id !== 'TRANSPORT_STAFF').filter(role => {
             try {
               const sessionStr = localStorage.getItem('centralAuthSession');
-              if (!sessionStr) return role.id !== 'COMPANY_ADMIN'; // Show all available workspaces for selection
+              if (!sessionStr) return false;
               
               const session = JSON.parse(sessionStr);
               const { role: userRole, purchasedModules } = session;
