@@ -56,6 +56,13 @@ interface Outward {
   createdDate: string;
   lastUpdatedBy: string;
   lastUpdatedDate: string;
+  transporter?: string;
+  lrNumber?: string;
+  vehicleNumber?: string;
+  driverName?: string;
+  driverMobile?: string;
+  transportCharges?: number;
+  expectedDeliveryDate?: string;
 }
 
 const MOCK_CLIENTS = ['Apollo Hospitals', 'Care Pharmacy', 'City Clinic'];
@@ -192,6 +199,13 @@ export default function OutwardStock() {
         createdDate: r.date,
         lastUpdatedBy: '',
         lastUpdatedDate: r.date,
+        transporter: r.transporter,
+        lrNumber: r.lrNumber,
+        vehicleNumber: r.vehicleNumber,
+        driverName: r.driverName,
+        driverMobile: r.driverMobile,
+        transportCharges: r.transportCharges || 0,
+        expectedDeliveryDate: r.expectedDeliveryDate,
       })));
     }
     loadOutward();
@@ -244,6 +258,7 @@ export default function OutwardStock() {
     vehicleNumber: '',
     driverName: '',
     driverMobile: '',
+    transportCharges: '',
     expectedDeliveryDate: '',
   });
 
@@ -335,6 +350,9 @@ export default function OutwardStock() {
       'Distributor / Buyer': row.client,
       'Warehouse': `${row.warehouseCode} - ${row.warehouseName}`,
       'Reference Number': row.referenceNumber || '',
+      'Transporter': row.transporter || '',
+      'Vehicle Number': row.vehicleNumber || '',
+      'Transport Charges': row.transportCharges || 0,
       'Total Items': row.itemsCount,
       'Total Quantity': row.totalQuantity,
       'Total Value': row.totalValue,
@@ -353,7 +371,7 @@ export default function OutwardStock() {
   };
 
   const handleExportCSV = () => {
-    const headers = ['Dispatch Number', 'Outward Date', 'Distributor / Buyer', 'Warehouse', 'Reference Number', 'Total Items', 'Total Quantity', 'Total Value', 'Status', 'Created By', 'Created On'];
+    const headers = ['Dispatch Number', 'Outward Date', 'Distributor / Buyer', 'Warehouse', 'Reference Number', 'Transporter', 'Vehicle Number', 'Transport Charges', 'Total Items', 'Total Quantity', 'Total Value', 'Status', 'Created By', 'Created On'];
     const csvContent = [
       headers.join(','),
       ...filteredData.map(row => 
@@ -363,6 +381,9 @@ export default function OutwardStock() {
           `"${row.client}"`, 
           `"${row.warehouseCode} - ${row.warehouseName}"`,
           `"${row.referenceNumber || ''}"`,
+          `"${row.transporter || ''}"`,
+          `"${row.vehicleNumber || ''}"`,
+          row.transportCharges || 0,
           row.itemsCount, 
           row.totalQuantity, 
           row.totalValue, 
@@ -399,6 +420,7 @@ export default function OutwardStock() {
       vehicleNumber: '',
       driverName: '',
       driverMobile: '',
+      transportCharges: '',
       expectedDeliveryDate: '',
     });
     setFormProducts([]);
@@ -406,7 +428,7 @@ export default function OutwardStock() {
   };
 
   const closeCreateModal = () => {
-    const isDirty = formProducts.length > 0 || formData.client !== '' || formData.warehouseId !== '' || formData.referenceNumber !== '';
+    const isDirty = formProducts.length > 0 || formData.client !== '' || formData.warehouseId !== '' || formData.referenceNumber !== '' || formData.transportCharges !== '';
     if (isDirty) {
       if (window.confirm("You have unsaved changes. Are you sure you want to close?")) {
         setShowCreateModal(false);
@@ -482,9 +504,11 @@ export default function OutwardStock() {
   const autoCalculatedMetrics = useMemo(() => {
     const totalItems = formProducts.length;
     const totalQuantity = formProducts.reduce((acc, curr) => acc + (Number(curr.dispatchQty) || 0), 0);
-    const totalValue = formProducts.reduce((acc, curr) => acc + ((Number(curr.dispatchQty) || 0) * (Number(curr.rate) || 0)), 0);
-    return { totalItems, totalQuantity, totalValue };
-  }, [formProducts]);
+    const itemsValue = formProducts.reduce((acc, curr) => acc + ((Number(curr.dispatchQty) || 0) * (Number(curr.rate) || 0)), 0);
+    const transportCharges = Math.max(0, parseFloat(formData.transportCharges) || 0);
+    const totalValue = itemsValue + transportCharges;
+    return { totalItems, totalQuantity, itemsValue, transportCharges, totalValue };
+  }, [formProducts, formData.transportCharges]);
 
   const handleSaveDispatch = async () => {
     const trimmedClient = formData.client.trim();
@@ -561,6 +585,7 @@ export default function OutwardStock() {
       vehicleNumber: formData.vehicleNumber,
       driverName: formData.driverName,
       driverMobile: formData.driverMobile,
+      transportCharges: autoCalculatedMetrics.transportCharges,
       expectedDeliveryDate: formData.expectedDeliveryDate,
       items: formProducts.map(p => {
         const productId = productService.getProducts().find(prod => prod.name === p.product)?.id || 0;
@@ -600,6 +625,13 @@ export default function OutwardStock() {
         createdDate: r.date,
         lastUpdatedBy: '',
         lastUpdatedDate: r.date,
+        transporter: r.transporter,
+        lrNumber: r.lrNumber,
+        vehicleNumber: r.vehicleNumber,
+        driverName: r.driverName,
+        driverMobile: r.driverMobile,
+        transportCharges: r.transportCharges || 0,
+        expectedDeliveryDate: r.expectedDeliveryDate,
       })));
 
       // Keeping local ledger log for dashboard mockup compatibility
@@ -993,13 +1025,20 @@ export default function OutwardStock() {
                   <span className="block text-xs font-medium text-slate-500 uppercase tracking-wider mb-1">
                     Total Value
                   </span>
-                  <span className="text-lg font-bold text-violet-700">
-                    ₹
-                    {autoCalculatedMetrics.totalValue.toLocaleString(
-                      undefined,
-                      { minimumFractionDigits: 2, maximumFractionDigits: 2 },
+                  <div className="flex flex-col">
+                    <span className="text-lg font-bold text-violet-700">
+                      ₹
+                      {autoCalculatedMetrics.totalValue.toLocaleString(
+                        undefined,
+                        { minimumFractionDigits: 2, maximumFractionDigits: 2 },
+                      )}
+                    </span>
+                    {autoCalculatedMetrics.transportCharges > 0 && (
+                      <span className="text-xs text-slate-500 font-medium">
+                        (Items: ₹{autoCalculatedMetrics.itemsValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} + Transport: ₹{autoCalculatedMetrics.transportCharges.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+                      </span>
                     )}
-                  </span>
+                  </div>
                 </div>
               </section>
 
@@ -1085,6 +1124,25 @@ export default function OutwardStock() {
                       onChange={(e) => setFormData({ ...formData, expectedDeliveryDate: e.target.value })}
                       className="w-full border border-slate-200 rounded-lg px-3 py-2"
                     />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 mb-1">
+                      Transport Charges (₹)
+                    </label>
+                    <div className="relative">
+                      <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400 font-medium">
+                        ₹
+                      </span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={formData.transportCharges}
+                        onChange={(e) => setFormData({ ...formData, transportCharges: e.target.value })}
+                        className="w-full border border-slate-200 rounded-lg pl-7 pr-3 py-2 text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-violet-500"
+                        placeholder="0.00"
+                      />
+                    </div>
                   </div>
                 </div>
               </section>
@@ -1229,6 +1287,46 @@ export default function OutwardStock() {
               </div>
             </div>
 
+            {/* Logistics & Transport */}
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 uppercase tracking-wider mb-3">
+                Logistics & Transport
+              </h3>
+              <div className="space-y-2">
+                <DrawerField
+                  label="Transporter"
+                  value={selectedRecord.transporter || "N/A"}
+                />
+                <DrawerField
+                  label="LR / Challan No"
+                  value={selectedRecord.lrNumber || "N/A"}
+                />
+                <DrawerField
+                  label="Vehicle Number"
+                  value={selectedRecord.vehicleNumber || "N/A"}
+                />
+                <DrawerField
+                  label="Driver Name"
+                  value={selectedRecord.driverName || "N/A"}
+                />
+                <DrawerField
+                  label="Driver Mobile"
+                  value={selectedRecord.driverMobile || "N/A"}
+                />
+                <DrawerField
+                  label="Expected Delivery"
+                  value={formatDate(selectedRecord.expectedDeliveryDate)}
+                />
+                <DrawerField
+                  label="Transport Charges"
+                  value={`₹${(Number(selectedRecord.transportCharges) || 0).toLocaleString(undefined, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}`}
+                />
+              </div>
+            </div>
+
             {/* Dispatch Summary */}
             <div>
               <h3 className="text-sm font-semibold text-slate-900 uppercase tracking-wider mb-3">
@@ -1243,6 +1341,24 @@ export default function OutwardStock() {
                   label="Total Quantity"
                   value={selectedRecord.totalQuantity.toLocaleString()}
                 />
+                {Number(selectedRecord.transportCharges) > 0 && (
+                  <>
+                    <DrawerField
+                      label="Items Subtotal"
+                      value={`₹${Math.max(0, selectedRecord.totalValue - Number(selectedRecord.transportCharges)).toLocaleString(undefined, {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}`}
+                    />
+                    <DrawerField
+                      label="Transport Charges"
+                      value={`₹${Number(selectedRecord.transportCharges).toLocaleString(undefined, {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}`}
+                    />
+                  </>
+                )}
                 <DrawerField
                   label="Total Value"
                   value={`₹${selectedRecord.totalValue.toLocaleString(undefined, {

@@ -17,6 +17,7 @@ export interface OutwardStockRecord {
   vehicleNumber?: string;
   driverName?: string;
   driverMobile?: string;
+  transportCharges?: number;
   expectedDeliveryDate?: string;
   warehouseCode?: string;
   warehouseName?: string;
