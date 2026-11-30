@@ -112,7 +112,6 @@ const NavModules = {
       { label: 'Inward Stock Management', path: '/workspace/inventory/inward' },
       { label: 'Outward Stock Management', path: '/workspace/inventory/outward' },
       { label: 'Warehouse Transfer Management', path: '/workspace/inventory/transfer' },
-      { label: 'Company-wise Inventory Tracking', path: '/workspace/inventory/company-wise-inventory-tracking' },
       { label: 'Dead Stock Tracking', path: '/workspace/inventory/dead-stock' },
       { label: 'Expiry Stock Tracking', path: '/workspace/inventory/expiry-stock' },
       { label: 'Low Stock Alerts', path: '/workspace/inventory/alerts' },

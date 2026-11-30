@@ -56,7 +56,6 @@ import BatchWiseStockTracking from '../../modules/inventory/BatchWiseStockTracki
 import InwardStock from '../../modules/inventory/InwardStock';
 import OutwardStock from '../../modules/inventory/OutwardStock';
 import WarehouseTransfer from '../../modules/inventory/WarehouseTransfer';
-import CompanyWiseInventoryTracking from '../../modules/inventory/CompanyWiseInventoryTracking';
 import DeadStock from '../../modules/inventory/DeadStock';
 import ExpiryStock from '../../modules/inventory/ExpiryStock';
 import LowStockAlerts from '../../modules/inventory/LowStockAlerts';
@@ -413,7 +412,6 @@ export const router = createBrowserRouter([
           { path: 'inward', element: <InwardStock /> },
           { path: 'outward', element: <OutwardStock /> },
           { path: 'transfer', element: <WarehouseTransfer /> },
-          { path: 'company-wise-inventory-tracking', element: <CompanyWiseInventoryTracking /> },
           { path: 'dead-stock', element: <DeadStock /> },
           { path: 'expiry-stock', element: <ExpiryStock /> },
           { path: 'alerts', element: <LowStockAlerts /> },
