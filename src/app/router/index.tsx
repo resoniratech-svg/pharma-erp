@@ -407,11 +407,11 @@ export const router = createBrowserRouter([
         children: [
           { path: 'warehouse-master', element: <WarehouseMaster /> },
           { path: 'overview', element: <InventoryOverview /> },
-          { path: 'multi-location', element: <MultiLocationStock /> },
           { path: 'batch-wise-stock-tracking', element: <BatchWiseStockTracking /> },
           { path: 'inward', element: <InwardStock /> },
           { path: 'outward', element: <OutwardStock /> },
           { path: 'transfer', element: <WarehouseTransfer /> },
+          { path: 'multi-location', element: <MultiLocationStock /> },
           { path: 'dead-stock', element: <DeadStock /> },
           { path: 'expiry-stock', element: <ExpiryStock /> },
           { path: 'alerts', element: <LowStockAlerts /> },

@@ -107,11 +107,11 @@ const NavModules = {
     icon: ClipboardList,
     subItems: [
       { label: 'Warehouse Master', path: '/workspace/inventory/warehouse-master' },
-      { label: 'Multi-Location Inventory Management', path: '/workspace/inventory/multi-location' },
       { label: 'Batch-wise Stock Tracking', path: '/workspace/inventory/batch-wise-stock-tracking' },
       { label: 'Inward Stock Management', path: '/workspace/inventory/inward' },
       { label: 'Outward Stock Management', path: '/workspace/inventory/outward' },
       { label: 'Warehouse Transfer Management', path: '/workspace/inventory/transfer' },
+      { label: 'Multi-Location Inventory Management', path: '/workspace/inventory/multi-location' },
       { label: 'Dead Stock Tracking', path: '/workspace/inventory/dead-stock' },
       { label: 'Expiry Stock Tracking', path: '/workspace/inventory/expiry-stock' },
       { label: 'Low Stock Alerts', path: '/workspace/inventory/alerts' },
