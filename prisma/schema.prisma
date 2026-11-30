@@ -1005,6 +1005,7 @@ model OutwardStock {
   vehicleNumber        String?
   driverMobile         String?
   driverName           String?
+  transportCharges     Float?             @default(0.0)
   warehouse            Warehouse          @relation(fields: [warehouseId], references: [id])
   items                OutwardStockItem[]
 }

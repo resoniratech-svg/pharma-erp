@@ -16,6 +16,7 @@ class OutwardStockService {
         driverName,
         driverMobile,
         expectedDeliveryDate,
+        transportCharges,
         ...outwardStockData
       } = data;
       
@@ -27,10 +28,11 @@ class OutwardStockService {
           vehicleNumber,
           driverName,
           driverMobile,
+          transportCharges: transportCharges !== undefined && transportCharges !== null ? Number(transportCharges) : 0.0,
           expectedDeliveryDate: expectedDeliveryDate ? new Date(expectedDeliveryDate) : null,
           itemsCount: itemsCount || items.length,
           totalQuantity: totalQuantity || items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0),
-          totalValue: totalValue || items.reduce((sum, item) => sum + ((Number(item.quantity) || 0) * (Number(item.rate) || 0)), 0),
+          totalValue: totalValue !== undefined && totalValue !== null ? Number(totalValue) : (items.reduce((sum, item) => sum + ((Number(item.quantity) || 0) * (Number(item.rate) || 0)), 0) + (Number(transportCharges) || 0)),
           items: {
             create: items.map(i => ({
               productId: Number(i.productId),
