@@ -608,6 +608,16 @@ export function MainLayout() {
   const localUserString = localStorage.getItem('authUser');
   const authUser = localUserString ? JSON.parse(localUserString) : authUserSession?.user;
   
+  // Redirect unauthenticated visitors to Workspace Selection
+  useEffect(() => {
+    const token = localStorage.getItem('authToken');
+    const user = localStorage.getItem('authUser');
+    const centralSession = localStorage.getItem('centralAuthSession');
+    if (!token && !user && !centralSession) {
+      navigate('/workspace');
+    }
+  }, [navigate]);
+
   // Intercept route navigation to enforce Check-In for field operations
   useEffect(() => {
     const FIELD_ROLES = [

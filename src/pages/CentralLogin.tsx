@@ -82,6 +82,10 @@ export default function CentralLogin() {
           navigate('/workspace/area-sales-manager');
         } else if (userRecord.roleId === 'MEDICAL_REPRESENTATIVE') {
           navigate('/workspace/medical-representative');
+        } else if (userRecord.roleId === 'WAREHOUSE_MANAGER') {
+          navigate('/workspace/inventory/overview');
+        } else if (userRecord.roleId === 'ACCOUNTANT') {
+          navigate('/workspace/accounting/overview');
         } else if (userRecord.roleId === 'DISTRIBUTOR') {
           navigate('/workspace/distributors/orders');
         } else {

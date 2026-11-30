@@ -41,7 +41,7 @@ const Navbar = () => (
       </div>
 
       {/* CTA */}
-      <Link to="/auth"
+      <Link to="/workspace"
         className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-sm font-bold text-white transition-all duration-200 shadow-lg hover:-translate-y-0.5 hover:shadow-xl"
         style={{ background: 'linear-gradient(135deg, #1F2937, #374151)' }}>
         Sign In <ArrowRight className="w-3.5 h-3.5" />
@@ -183,7 +183,7 @@ const Hero = () => (
 
         {/* CTAs */}
         <div className="flex items-center gap-5 mt-4">
-          <Link to="/auth"
+          <Link to="/workspace"
             className="inline-flex items-center gap-2.5 px-8 py-4 rounded-full text-base font-bold text-white shadow-xl transition-all duration-300 hover:-translate-y-1 hover:shadow-2xl hover:shadow-primary/30"
             style={{
               backgroundColor: '#0D2C5B',
@@ -592,7 +592,7 @@ const CTABanner = () => (
           Join leading enterprises optimizing products, inventory, billing, and CRM in a single unified platform.
         </p>
         <div className="flex justify-center items-center gap-4">
-          <Link to="/auth"
+          <Link to="/workspace"
             className="inline-flex items-center gap-3 px-8 py-4 rounded-full text-base font-bold text-white transition-all duration-300 hover:-translate-y-1 hover:shadow-2xl"
             style={{
               backgroundColor: '#0D2C5B',

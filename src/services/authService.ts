@@ -342,6 +342,7 @@ export class AuthService {
     }
     localStorage.removeItem('authToken');
     localStorage.removeItem('authUser');
+    localStorage.removeItem('centralAuthSession');
     localStorage.removeItem('activeRole');
     localStorage.removeItem('workspaceRole');
     localStorage.removeItem('userId');

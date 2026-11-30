@@ -197,7 +197,8 @@ export default function LoginPage() {
         setSuccess(true);
       
         // Set workspace role explicitly
-        localStorage.setItem('workspaceRole', role.id);
+        localStorage.setItem('workspaceRole', userRecord.roleId || role.id);
+        localStorage.setItem('activeRole', userRecord.roleId);
         
         // Initialize permission service
         permissionService.initialize(userRecord.roleId);
@@ -217,6 +218,10 @@ export default function LoginPage() {
           navigate("/workspace/area-sales-manager");
         } else if (userRecord.roleId === 'MEDICAL_REPRESENTATIVE') {
           navigate("/workspace/medical-representative");
+        } else if (userRecord.roleId === 'WAREHOUSE_MANAGER') {
+          navigate("/workspace/inventory/overview");
+        } else if (userRecord.roleId === 'ACCOUNTANT') {
+          navigate("/workspace/accounting/overview");
         } else if (userRecord.roleId === 'DISTRIBUTOR') {
           navigate("/workspace/distributors/orders");
         } else if (userRecord.roleId === 'RETAILER') {

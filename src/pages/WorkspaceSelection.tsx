@@ -231,7 +231,7 @@ export default function WorkspaceSelection() {
           {ROLES.filter(role => role.id !== 'TRANSPORT_STAFF').filter(role => {
             try {
               const sessionStr = localStorage.getItem('centralAuthSession');
-              if (!sessionStr) return role.id === 'SUPER_ADMIN'; // Fallback for direct access without login
+              if (!sessionStr) return role.id !== 'COMPANY_ADMIN'; // Show all available workspaces for selection
               
               const session = JSON.parse(sessionStr);
               const { role: userRole, purchasedModules } = session;
