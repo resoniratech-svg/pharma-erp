@@ -142,21 +142,6 @@ export default function Orders() {
     });
     distributorMasterService.load().catch(() => {});
   }, []);
-
-  useEffect(() => {
-    if (!isCreateOpen || editingOrderId || deliveryLocation.trim()) return;
-    const currentUser = authService.getCurrentUser();
-    const dists = distributorMasterService.getAll();
-    const matchedDist = dists.find((d: any) =>
-      (currentUser?.linkedDistributorCode && d.code === currentUser.linkedDistributorCode) ||
-      (currentUser?.email && d.emailAddress?.toLowerCase() === currentUser.email.toLowerCase()) ||
-      (currentUser?.name && d.name?.toLowerCase() === currentUser.name.toLowerCase())
-    );
-    const defaultAddress = currentUser?.address || matchedDist?.address || '';
-    if (defaultAddress) {
-      setDeliveryLocation(defaultAddress);
-    }
-  }, [isCreateOpen, editingOrderId]);
   
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -203,6 +188,22 @@ export default function Orders() {
     setProductError('');
     setQuantityError('');
   };
+
+  // Pre-fill delivery address when opening Create Order modal
+  useEffect(() => {
+    if (!isCreateOpen || editingOrderId || deliveryLocation.trim()) return;
+    const currentUser = authService.getCurrentUser();
+    const dists = distributorMasterService.getAll();
+    const matchedDist = dists.find((d: any) =>
+      (currentUser?.linkedDistributorCode && d.code === currentUser.linkedDistributorCode) ||
+      (currentUser?.email && d.emailAddress?.toLowerCase() === currentUser.email.toLowerCase()) ||
+      (currentUser?.name && d.name?.toLowerCase() === currentUser.name.toLowerCase())
+    );
+    const defaultAddress = currentUser?.address || matchedDist?.address || '';
+    if (defaultAddress) {
+      setDeliveryLocation(defaultAddress);
+    }
+  }, [isCreateOpen, editingOrderId]);
 
   // Close modal on Escape
   useEffect(() => {

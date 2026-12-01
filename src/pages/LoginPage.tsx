@@ -384,7 +384,7 @@ export default function LoginPage() {
               {/* Email / Username / Code */}
               <Field
                 id="email"
-                label="Email, Username or Employee Code"
+                label="Email"
                 type="text"
                 value={email}
                 onChange={setEmail}
