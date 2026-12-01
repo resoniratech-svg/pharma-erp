@@ -9,6 +9,8 @@ import { applyPaymentReceiptVoucherTemplate } from '../templates/PaymentReceiptV
 import { applyProfitLossTemplate } from '../templates/ProfitLossTemplate';
 import { applyBalanceSheetTemplate } from '../templates/BalanceSheetTemplate';
 import { applyGstReportTemplate } from '../templates/GstReportTemplate';
+import { applyOutwardStockTemplate } from '../templates/OutwardStockTemplate';
+import { applyWarehouseTransferTemplate } from '../templates/WarehouseTransferTemplate';
 
 export const generatePdf = (challan: any) => {
   const doc = new jsPDF();
@@ -75,4 +77,16 @@ export const generateGstReportPdf = (data: any) => {
   const doc = new jsPDF('portrait');
   applyGstReportTemplate(doc, data);
   doc.save(`GST_Report_${data.fy}.pdf`);
+};
+
+export const generateOutwardStockPdf = (outward: any) => {
+  const doc = new jsPDF('portrait');
+  applyOutwardStockTemplate(doc, outward);
+  doc.save(`${outward.dispatchNo || 'OutwardStock'}.pdf`);
+};
+
+export const generateWarehouseTransferPdf = (transfer: any) => {
+  const doc = new jsPDF('portrait');
+  applyWarehouseTransferTemplate(doc, transfer);
+  doc.save(`${transfer.transferNo || 'WarehouseTransfer'}.pdf`);
 };

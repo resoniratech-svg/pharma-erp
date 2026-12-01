@@ -1,5 +1,7 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
-import { ArrowRightLeft, Download, Filter, ChevronDown, Plus, Trash2 } from 'lucide-react';
+import { ArrowRightLeft, Download, Filter, ChevronDown, Plus, Trash2, FileDown } from 'lucide-react';
+import { generateWarehouseTransferPdf } from '../../documents/generators/pdfGenerator';
+import { loadWarehousesSafe, resolveWarehouseDetails } from '../../documents/shared/documentHelpers';
 import * as XLSX from 'xlsx';
 import {
   PageHeader,
@@ -209,18 +211,54 @@ export default function WarehouseTransfer() {
       key: 'id',
       label: 'Actions',
       render: (row) => (
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            setSelectedRecord(row);
-          }}
-          className="text-[#163c78] font-medium hover:text-[#0c1f3d]"
-        >
-          View
-        </button>
+        <div className="flex items-center gap-3">
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setSelectedRecord(row);
+            }}
+            className="text-[#163c78] font-medium hover:text-[#0c1f3d]"
+          >
+            View
+          </button>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              handleDownloadPdf(row);
+            }}
+            className="text-slate-500 hover:text-[#163c78] transition-colors"
+            title="Download Document (PDF)"
+          >
+            <FileDown className="w-4 h-4" />
+          </button>
+        </div>
       )
     }
   ];
+
+  const handleDownloadPdf = async (row: WarehouseTransfer) => {
+    const whList = warehouses.length > 0 ? warehouses : await loadWarehousesSafe();
+    const fromWh = resolveWarehouseDetails(whList, row.fromWarehouseId || row.fromWarehouseName, '', row.fromWarehouseName);
+    const toWh = resolveWarehouseDetails(whList, row.toWarehouseId || row.toWarehouseName, '', row.toWarehouseName);
+
+    const enrichedProducts = (row.products || []).map(prod => ({
+      ...prod,
+      productName: products.find(p => p.code === prod.product || p.name === prod.product)?.name || prod.product,
+    }));
+
+    generateWarehouseTransferPdf({
+      ...row,
+      fromWarehouseLabel: fromWh.label,
+      fromWarehouseAddress: fromWh.address,
+      fromWarehouseGst: fromWh.gstNumber,
+      fromWarehousePhone: fromWh.phone,
+      toWarehouseLabel: toWh.label,
+      toWarehouseAddress: toWh.address,
+      toWarehouseGst: toWh.gstNumber,
+      toWarehousePhone: toWh.phone,
+      products: enrichedProducts,
+    });
+  };
 
   const handleExportExcel = () => {
     const exportData = filteredData.map(row => ({
@@ -953,6 +991,13 @@ export default function WarehouseTransfer() {
             </div>
 
             <div className="pt-6 border-t border-slate-100 flex justify-end gap-3">
+              <ActionButton
+                variant="secondary"
+                icon={<FileDown className="w-4 h-4" />}
+                onClick={() => handleDownloadPdf(selectedRecord)}
+              >
+                Download PDF
+              </ActionButton>
               {selectedRecord.status === "In Transit" && (
                 <ActionButton onClick={() => handleCompleteTransfer(selectedRecord)}>
                   Complete Transfer

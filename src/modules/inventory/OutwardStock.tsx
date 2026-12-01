@@ -1,6 +1,12 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router';
-import { Plus, Download, Filter, ChevronDown, Trash2 } from 'lucide-react';
+import { Plus, Download, Filter, ChevronDown, Trash2, FileDown } from 'lucide-react';
+import { generateOutwardStockPdf } from '../../documents/generators/pdfGenerator';
+import {
+  loadWarehousesSafe,
+  resolvePartyDetails,
+  resolveWarehouseDetails,
+} from '../../documents/shared/documentHelpers';
 import * as XLSX from 'xlsx';
 import {
   PageHeader,
@@ -324,18 +330,47 @@ export default function OutwardStock() {
       key: 'id',
       label: 'Actions',
       render: (row) => (
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            setSelectedRecord(row);
-          }}
-          className="text-[#163c78] font-medium hover:text-[#0c1f3d]"
-        >
-          View
-        </button>
+        <div className="flex items-center gap-3">
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setSelectedRecord(row);
+            }}
+            className="text-[#163c78] font-medium hover:text-[#0c1f3d]"
+          >
+            View
+          </button>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              handleDownloadPdf(row);
+            }}
+            className="text-slate-500 hover:text-[#163c78] transition-colors"
+            title="Download Document (PDF)"
+          >
+            <FileDown className="w-4 h-4" />
+          </button>
+        </div>
       )
     }
   ];
+
+  const handleDownloadPdf = async (row: Outward) => {
+    const whList = await loadWarehousesSafe();
+    const whInfo = resolveWarehouseDetails(whList, row.warehouseId || row.warehouseName, row.warehouseCode, row.warehouseName);
+    const partyInfo = await resolvePartyDetails(row.client, whList, row.referenceNumber);
+
+    generateOutwardStockPdf({
+      ...row,
+      warehouseLabel: whInfo.label,
+      warehouseAddress: whInfo.address,
+      warehouseGst: whInfo.gstNumber,
+      warehousePhone: whInfo.phone,
+      customerAddress: partyInfo.address,
+      customerGst: partyInfo.gstNumber,
+      customerPhone: partyInfo.phone,
+    });
+  };
 
   const getFormattedDate = () => {
     const d = new Date();
@@ -1416,6 +1451,13 @@ export default function OutwardStock() {
             </div>
 
             <div className="pt-6 border-t border-slate-100 flex justify-end gap-3">
+              <ActionButton
+                variant="secondary"
+                icon={<FileDown className="w-4 h-4" />}
+                onClick={() => handleDownloadPdf(selectedRecord)}
+              >
+                Download PDF
+              </ActionButton>
               <ActionButton
                 variant="secondary"
                 onClick={() => setSelectedRecord(null)}
