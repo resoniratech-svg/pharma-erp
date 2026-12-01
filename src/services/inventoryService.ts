@@ -161,6 +161,15 @@ export const inventoryService = {
     }
   },
 
+  async deductAvailableQty(batchNo: string, warehouseId: string, qtyToDeduct: number): Promise<void> {
+    const matched = this.getByBatchAndWarehouse(batchNo, warehouseId);
+    if (matched && qtyToDeduct > 0) {
+      const nextQty = Math.max(0, Number(matched.availableQty) - Number(qtyToDeduct));
+      const updatedRecord = { ...matched, availableQty: nextQty };
+      await this.updateRecord(matched.id, updatedRecord);
+    }
+  },
+
   saveAll(records: InventoryRecord[]) {
     inventoryCache = records;
     localStorage.setItem("inventoryRecords", JSON.stringify(records));

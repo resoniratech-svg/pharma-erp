@@ -41,12 +41,102 @@ const formatDate = (dateString: string) => {
   return `${day}-${month}-${year}`;
 };
 
-interface OrderProduct {
-  productName: string;
+interface BatchAllocation {
   batchNo: string;
+  batchId?: number;
   availableQty: number;
   dispatchQty: number;
 }
+
+interface OrderProduct {
+  productName: string;
+  productCode?: string;
+  batchNo?: string;
+  availableQty: number;
+  dispatchQty: number;
+  orderedQty?: number;
+  batchAllocations?: BatchAllocation[];
+}
+
+const sortFefoInventory = (records: InventoryRecord[]) => {
+  return [...records].sort((a, b) => {
+    const tA = a.expDate ? new Date(a.expDate).getTime() : Number.MAX_SAFE_INTEGER;
+    const tB = b.expDate ? new Date(b.expDate).getTime() : Number.MAX_SAFE_INTEGER;
+    const validA = isNaN(tA) ? Number.MAX_SAFE_INTEGER : tA;
+    const validB = isNaN(tB) ? Number.MAX_SAFE_INTEGER : tB;
+    return validA - validB;
+  });
+};
+
+const allocateFefoBatches = (
+  productCode: string | undefined,
+  warehouseId: string,
+  targetQty: number,
+  productName?: string
+): BatchAllocation[] => {
+  if (!warehouseId || targetQty <= 0) return [];
+  const candidates = inventoryService.getAll().filter(
+    i =>
+      String(i.warehouseId) === String(warehouseId) &&
+      i.availableQty > 0 &&
+      (productCode ? i.productCode === productCode : i.productName === productName)
+  );
+  const sorted = sortFefoInventory(candidates);
+  const batchesCache = batchService.getAll();
+  const allocations: BatchAllocation[] = [];
+  let remaining = targetQty;
+
+  for (const stock of sorted) {
+    if (remaining <= 0) break;
+    const take = Math.min(stock.availableQty, remaining);
+    const matchedBatch = batchesCache.find(
+      (b: any) => b.batchNo === stock.batchNo && (!productCode || b.productCode === productCode)
+    );
+    allocations.push({
+      batchNo: stock.batchNo,
+      batchId: matchedBatch ? Number(matchedBatch.id) : undefined,
+      availableQty: stock.availableQty,
+      dispatchQty: take,
+    });
+    remaining -= take;
+  }
+  return allocations;
+};
+
+const aggregateProductsByName = (items: OrderProduct[]): OrderProduct[] => {
+  const map = new Map<string, OrderProduct>();
+  for (const item of items) {
+    const key = (item.productCode || item.productName || '').trim().toLowerCase();
+    const existing = map.get(key);
+    const itemAllocations: BatchAllocation[] =
+      item.batchAllocations && item.batchAllocations.length > 0
+        ? item.batchAllocations
+        : item.batchNo && item.batchNo !== '-'
+          ? [{
+              batchNo: item.batchNo,
+              availableQty: Number(item.availableQty) || 0,
+              dispatchQty: Number(item.dispatchQty) || 0,
+            }]
+          : [];
+
+    if (!existing) {
+      map.set(key, {
+        ...item,
+        availableQty: Number(item.availableQty) || 0,
+        dispatchQty: Number(item.dispatchQty) || 0,
+        batchAllocations: itemAllocations,
+      });
+    } else {
+      existing.availableQty += Number(item.availableQty) || 0;
+      existing.dispatchQty += Number(item.dispatchQty) || 0;
+      if (item.orderedQty !== undefined) {
+        existing.orderedQty = (existing.orderedQty || 0) + item.orderedQty;
+      }
+      existing.batchAllocations = [...(existing.batchAllocations || []), ...itemAllocations];
+    }
+  }
+  return Array.from(map.values());
+};
 
 interface Dispatch {
   id: string;
@@ -303,14 +393,22 @@ export default function DispatchManagement() {
     const mapped = (record.products || record.items || []).map((p: any) => {
       const foundBatch = batchesCache.find((b: any) => String(b.id) === String(p.batchId) || b.batchNo === p.batchNo);
       const foundProduct = productsCache.find((prod: any) => String(prod.id) === String(p.productId) || prod.name === p.productName);
+      const qty = p.dispatchQty ?? p.quantity ?? 0;
       return {
         productName: p.productName || p.product || p.product?.name || foundProduct?.name || `Product ${p.productId || ''}`,
+        productCode: p.productCode || foundProduct?.code,
         batchNo: p.batchNo || p.batchNumber || p.batch?.batchNumber || foundBatch?.batchNo || foundBatch?.batchNumber || (p.batchId ? `Batch ${p.batchId}` : '-'),
         availableQty: p.availableQty ?? p.stock ?? p.quantity ?? 0,
-        dispatchQty: p.dispatchQty ?? p.quantity ?? 0
+        dispatchQty: qty,
+        batchAllocations: p.batchAllocations || (p.batchId || p.batchNo ? [{
+          batchNo: p.batchNo || p.batchNumber || p.batch?.batchNumber || foundBatch?.batchNo || foundBatch?.batchNumber || '',
+          batchId: p.batchId ? Number(p.batchId) : (foundBatch ? Number(foundBatch.id) : undefined),
+          availableQty: p.availableQty ?? p.stock ?? p.quantity ?? 0,
+          dispatchQty: qty,
+        }] : []),
       };
     });
-    setNewProducts(mapped);
+    setNewProducts(aggregateProductsByName(mapped));
   }, []);
 
   useEffect(() => {
@@ -370,13 +468,20 @@ export default function DispatchManagement() {
 
       const mappedProducts = (record.items || []).map((item: any) => ({
         productName: item.productName || item.product?.name || `Product ${item.productId}`,
+        productCode: item.productCode || item.product?.code,
         batchNo: item.batchNo || item.batch?.batchNumber || `Batch ${item.batchId}`,
         availableQty: Number(item.quantity) || 0,
         dispatchQty: Number(item.quantity) || 0,
+        batchAllocations: [{
+          batchNo: item.batchNo || item.batch?.batchNumber || '',
+          batchId: item.batchId ? Number(item.batchId) : undefined,
+          availableQty: Number(item.quantity) || 0,
+          dispatchQty: Number(item.quantity) || 0,
+        }],
       }));
 
       if (mappedProducts.length > 0) {
-        setNewProducts(mappedProducts);
+        setNewProducts(aggregateProductsByName(mappedProducts));
       } else {
         const sourceInv = inventoryService.getByWarehouse(String(record.fromWarehouseId));
         setAvailableInventory(sourceInv);
@@ -438,34 +543,48 @@ export default function DispatchManagement() {
     setShowEligibleWarehouseDropdown(false);
     
     if (dispatchType === 'Distributor Order' && selectedReference) {
-      const whId = wh.id;
-      const mapped: OrderProduct[] = [];
-      
+      const whId = String(wh.id);
+      const groupedOrderItems = new Map<string, { productCode?: string; productName: string; quantity: number }>();
+
       (selectedReference.items || []).forEach((p: any) => {
-        const inv = inventoryService.getByProduct(p.productCode).filter(i => i.warehouseId === whId && i.availableQty > 0);
-        let remainingQty = p.quantity;
-        if (inv.length > 0) {
-          for (const stock of inv) {
-            if (remainingQty <= 0) break;
-            const allocate = Math.min(stock.availableQty, remainingQty);
-            mapped.push({
-              productName: stock.productName,
-              batchNo: stock.batchNo,
-              availableQty: stock.availableQty,
-              dispatchQty: allocate
-            });
-            remainingQty -= allocate;
-          }
-        }
-        if (remainingQty > 0) {
-          mapped.push({
-             productName: p.productName || p.product,
-             batchNo: 'NO STOCK',
-             availableQty: 0,
-             dispatchQty: remainingQty
+        const key = (p.productCode || p.productName || p.product || '').trim().toLowerCase();
+        const existing = groupedOrderItems.get(key);
+        if (!existing) {
+          groupedOrderItems.set(key, {
+            productCode: p.productCode,
+            productName: p.productName || p.product || p.productCode || 'Product',
+            quantity: Number(p.quantity) || 0,
           });
+        } else {
+          existing.quantity += Number(p.quantity) || 0;
         }
       });
+
+      const mapped: OrderProduct[] = [];
+      groupedOrderItems.forEach((p) => {
+        const inv = inventoryService
+          .getAll()
+          .filter(
+            (i) =>
+              String(i.warehouseId) === whId &&
+              i.availableQty > 0 &&
+              (p.productCode ? i.productCode === p.productCode : i.productName === p.productName)
+          );
+        const totalAvailable = inv.reduce((sum, stock) => sum + stock.availableQty, 0);
+        const dispatchQty = Math.min(p.quantity, totalAvailable);
+        const allocations = allocateFefoBatches(p.productCode, whId, dispatchQty, p.productName);
+
+        mapped.push({
+          productName: inv[0]?.productName || p.productName,
+          productCode: p.productCode || inv[0]?.productCode,
+          batchNo: allocations[0]?.batchNo || '',
+          availableQty: totalAvailable,
+          dispatchQty,
+          orderedQty: p.quantity,
+          batchAllocations: allocations,
+        });
+      });
+
       setNewProducts(mapped);
     }
   };
@@ -649,6 +768,21 @@ export default function DispatchManagement() {
     const dispatchId = `DSP-${new Date().getFullYear()}-${String(dispatches.length + 1).padStart(4, '0')}`;
     
     if (dispatchType === 'Distributor Order') {
+      const selectedWh = warehouses.find((w: any) => w.name === newWarehouse);
+      const whId = selectedWh?.id ? String(selectedWh.id) : '';
+      const finalProducts = newProducts
+        .filter(p => p.dispatchQty > 0)
+        .map(p => {
+          const allocations = whId
+            ? allocateFefoBatches(p.productCode, whId, p.dispatchQty, p.productName)
+            : (p.batchAllocations || []);
+          return {
+            ...p,
+            batchNo: allocations[0]?.batchNo || p.batchNo || '',
+            batchAllocations: allocations,
+          };
+        });
+
       const dispatchData = {
         dispatchId,
         date: newDate,
@@ -659,14 +793,14 @@ export default function DispatchManagement() {
         distributorCode: selectedReference?.distributorCode,
         distributorName: newCustomer,
         sourceWarehouse: newWarehouse,
-        products: newProducts,
+        products: finalProducts,
         transporter: tTransporter,
         lrNumber: tLR,
         vehicleNumber: tVehicle,
         driverName: tDriver,
         driverMobile: tMobile,
         remarks: tRemarks,
-        totalItems: newProducts.length,
+        totalItems: finalProducts.length,
         totalQuantity: totalQty,
         orderData: selectedReference,
         expectedDeliveryDate: newExpectedDeliveryDate
@@ -861,18 +995,24 @@ export default function DispatchManagement() {
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200">
                       <th className="py-2 px-3 font-semibold text-slate-600">Product</th>
-                      <th className="py-2 px-3 font-semibold text-slate-600">Batch No</th>
                       <th className="py-2 px-3 font-semibold text-slate-600">Available</th>
                       <th className="py-2 px-3 font-semibold text-slate-600 text-right">Dispatch Qty</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {selectedDispatch.products.map((p, i) => (
+                    {aggregateProductsByName((selectedDispatch.products || []).map((p: any) => ({
+                      productName: p.productName,
+                      productCode: p.productCode,
+                      batchNo: p.batchNo,
+                      availableQty: Number(p.availableQty ?? p.quantity ?? p.qty ?? 0),
+                      dispatchQty: Number(p.dispatchQty ?? p.quantity ?? p.qty ?? 0),
+                      orderedQty: p.orderedQty,
+                      batchAllocations: p.batchAllocations,
+                    }))).map((p, i) => (
                       <tr key={i} className="border-b border-slate-100 last:border-0">
                         <td className="py-2 px-3 text-slate-800">{p.productName}</td>
-                        <td className="py-2 px-3 text-slate-600">{p.batchNo}</td>
-                        <td className="py-2 px-3 text-slate-600">{p.availableQty ?? p.quantity ?? p.qty ?? '—'}</td>
-                        <td className="py-2 px-3 text-slate-900 font-medium text-right">{p.dispatchQty ?? p.quantity ?? p.qty ?? '—'}</td>
+                        <td className="py-2 px-3 text-slate-600">{p.availableQty ?? '—'}</td>
+                        <td className="py-2 px-3 text-slate-900 font-medium text-right">{p.dispatchQty ?? '—'}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -1203,7 +1343,6 @@ export default function DispatchManagement() {
                       <thead>
                         <tr className="bg-slate-50 border-b border-slate-200">
                           <th className="py-2 px-3 font-semibold text-slate-600">Product</th>
-                          <th className="py-2 px-3 font-semibold text-slate-600">Batch No (FEFO)</th>
                           <th className="py-2 px-3 font-semibold text-slate-600 text-right">{dispatchType === 'Warehouse Transfer' ? 'Transfer Qty' : 'Available Qty'}</th>
                           <th className="py-2 px-3 font-semibold text-slate-600 text-right w-40">Dispatch Qty *</th>
                           <th className="py-2 px-3 font-semibold text-slate-600 w-16"></th>
@@ -1212,8 +1351,14 @@ export default function DispatchManagement() {
                       <tbody>
                         {newProducts.map((p, i) => (
                           <tr key={i} className="border-b border-slate-100 last:border-0">
-                            <td className="py-2 px-3 text-slate-800">{p.productName}</td>
-                            <td className="py-2 px-3 text-slate-600 font-mono text-xs">{p.batchNo}</td>
+                            <td className="py-2 px-3 text-slate-800">
+                              <div>{p.productName}</div>
+                              {p.orderedQty !== undefined && p.orderedQty > p.availableQty && (
+                                <div className="text-xs text-amber-600 font-medium mt-0.5">
+                                  Ordered: {p.orderedQty} • Dispatching available: {p.availableQty}
+                                </div>
+                              )}
+                            </td>
                             <td className="py-2 px-3 text-right text-slate-600">{p.availableQty}</td>
                             <td className="py-2 px-3 text-right">
                               <input 
@@ -1249,12 +1394,13 @@ export default function DispatchManagement() {
                                   if (e.target.value) {
                                     const inv = availableInventory.find(i => i.id === e.target.value);
                                     if (inv) {
-                                      setNewProducts([...newProducts, {
+                                      setNewProducts(aggregateProductsByName([...newProducts, {
                                         productName: inv.productName,
+                                        productCode: inv.productCode,
                                         batchNo: inv.batchNo,
                                         availableQty: inv.availableQty,
                                         dispatchQty: inv.availableQty
-                                      }]);
+                                      }]));
                                       setSelectedInventoryId('');
                                     }
                                   }
@@ -1263,19 +1409,18 @@ export default function DispatchManagement() {
                                 <option value="">Select Product...</option>
                                 {availableInventory.filter(inv => !newProducts.some(np => np.batchNo === inv.batchNo && np.productName === inv.productName)).map(inv => (
                                   <option key={inv.id} value={inv.id}>
-                                    {inv.productName} (Batch: {inv.batchNo})
+                                    {inv.productName}
                                   </option>
                                 ))}
                               </select>
                             </td>
-                            <td className="py-2 px-3 text-slate-400 text-xs italic">-</td>
                             <td className="py-2 px-3 text-right text-slate-400 italic">-</td>
                             <td className="py-2 px-3"></td>
                             <td className="py-2 px-3"></td>
                           </tr>
                         )}
                         <tr className="bg-slate-50 font-semibold text-slate-900 border-t border-slate-200">
-                          <td colSpan={2} className="py-2 px-3 text-right">Total Summary:</td>
+                          <td colSpan={1} className="py-2 px-3 text-right">Total Summary:</td>
                           <td className="py-2 px-3 text-right text-slate-500 font-normal">{newProducts.length} Items</td>
                           <td className="py-2 px-3 text-right text-lg text-violet-700">{newProducts.reduce((acc, curr) => acc + curr.dispatchQty, 0)}</td>
                           <td></td>

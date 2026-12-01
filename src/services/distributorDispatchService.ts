@@ -114,15 +114,22 @@ export const distributorDispatchService = {
     const updatedDispatches = [newDispatch, ...dispatchList];
     localStorage.setItem('pharma_erp_dispatches', JSON.stringify(updatedDispatches));
 
-    // 2. Deduct inventory
+    // 2. Deduct inventory (expand batchAllocations when product rows are aggregated)
     const warehousesStr = localStorage.getItem('pharma_erp_warehouses');
     const warehouses = warehousesStr ? JSON.parse(warehousesStr) : [];
     const wh = warehouses.find((w: any) => w.name === sourceWarehouse);
     
     if (wh) {
-      products.forEach((p: any) => {
-        inventoryService.updateAvailableQty(p.batchNo, wh.id, -p.dispatchQty);
-      });
+      for (const p of products) {
+        const allocations = Array.isArray(p.batchAllocations) && p.batchAllocations.length > 0
+          ? p.batchAllocations
+          : (p.batchNo ? [{ batchNo: p.batchNo, dispatchQty: p.dispatchQty }] : []);
+        for (const alloc of allocations) {
+          if (alloc.batchNo && Number(alloc.dispatchQty) > 0) {
+            await inventoryService.deductAvailableQty(alloc.batchNo, wh.id, Number(alloc.dispatchQty)).catch(() => {});
+          }
+        }
+      }
     }
 
     // 3. Update Order Status to Dispatched
