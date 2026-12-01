@@ -127,7 +127,7 @@ const isBeforeToday = (dateString: string) => {
 };
 
 export default function Orders() {
-  const currentUser = authService.getCurrentUser();
+  const [currentUser, setCurrentUser] = useState(() => authService.getCurrentUser());
   const [orders, setOrders] = useState<Order[]>(() => {
     const savedOrders = localStorage.getItem("pharma_erp_orders");
     return savedOrders ? JSON.parse(savedOrders) : initialOrders;
@@ -144,16 +144,26 @@ export default function Orders() {
     distributorMasterService.load().then(list => {
       if (Array.isArray(list)) setDistributorsList(list);
     }).catch(() => {});
+    authService.refreshCurrentUser().then(refreshed => {
+      if (refreshed) setCurrentUser(refreshed);
+    }).catch(() => {});
   }, []);
 
-  const matchedDistributor = useMemo(() => {
-    if (!currentUser) return undefined;
-    return distributorsList.find((d: DistributorMasterRecord) =>
-      (currentUser.linkedDistributorCode && d.code === currentUser.linkedDistributorCode) ||
-      (currentUser.email && d.emailAddress?.toLowerCase() === currentUser.email.toLowerCase()) ||
-      (currentUser.fullName && d.name?.toLowerCase() === currentUser.fullName.toLowerCase())
+  const findMatchedDistributor = (user: ReturnType<typeof authService.getCurrentUser>, list: DistributorMasterRecord[]) => {
+    if (!user) return undefined;
+    return list.find((d: DistributorMasterRecord) =>
+      (user.linkedDistributorCode && d.code === user.linkedDistributorCode) ||
+      (user.employeeCode && d.code === user.employeeCode) ||
+      (user.email && d.emailAddress?.toLowerCase() === user.email.toLowerCase()) ||
+      (user.mobile && d.mobileNumber && d.mobileNumber === user.mobile) ||
+      (user.fullName && d.name?.toLowerCase() === user.fullName.toLowerCase())
     );
-  }, [currentUser, distributorsList]);
+  };
+
+  const matchedDistributor = useMemo(
+    () => findMatchedDistributor(currentUser, distributorsList),
+    [currentUser, distributorsList]
+  );
 
   const loggedInDistributor = useMemo(() => ({
     name: matchedDistributor?.name || currentUser?.fullName || 'Metro Pharma Distributors',
@@ -209,8 +219,25 @@ export default function Orders() {
 
   const handleOpenCreateModal = () => {
     resetForm();
-    setDeliveryLocation(loggedInDistributor.address || '');
+    const initialAddr = loggedInDistributor.address || '';
+    setDeliveryLocation(initialAddr);
     setIsCreateOpen(true);
+
+    if (!initialAddr) {
+      Promise.all([
+        authService.refreshCurrentUser().catch(() => null),
+        distributorMasterService.load().catch(() => [] as DistributorMasterRecord[]),
+      ]).then(([refreshedUser, loadedDists]) => {
+        if (refreshedUser) setCurrentUser(refreshedUser);
+        if (Array.isArray(loadedDists) && loadedDists.length > 0) setDistributorsList(loadedDists);
+        const userToMatch = refreshedUser || currentUser;
+        const matched = findMatchedDistributor(userToMatch, loadedDists);
+        const resolvedAddr = userToMatch?.address || matched?.address || '';
+        if (resolvedAddr) {
+          setDeliveryLocation(prev => prev || resolvedAddr);
+        }
+      });
+    }
   };
 
   // Close modal on Escape

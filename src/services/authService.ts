@@ -395,6 +395,32 @@ export class AuthService {
     return updatedUser;
   }
 
+  async refreshCurrentUser(): Promise<UserRecord | null> {
+    const currentUser = this.getCurrentUser();
+    if (!currentUser) return null;
+    try {
+      const response = await apiRequest<{ success: boolean; data: any }>('/auth/me');
+      if (response?.success && response.data) {
+        const data = response.data;
+        const dist = data.distributor;
+        const updatedUser: UserRecord = {
+          ...currentUser,
+          fullName: data.name || currentUser.fullName,
+          email: data.email || currentUser.email,
+          mobile: data.mobile || dist?.mobile || currentUser.mobile,
+          linkedDistributorCode: data.linkedDistributorCode || dist?.code || currentUser.linkedDistributorCode,
+          address: dist?.address || currentUser.address || '',
+          licenseNumber: dist?.drugLicenseNumber || currentUser.licenseNumber || '',
+        };
+        localStorage.setItem('authUser', JSON.stringify(updatedUser));
+        return updatedUser;
+      }
+    } catch {
+      // Ignore offline/network fallback
+    }
+    return currentUser;
+  }
+
   changePassword(
     currentPassword: string,
     newPassword: string
