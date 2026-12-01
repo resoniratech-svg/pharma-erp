@@ -1,8 +1,56 @@
 const repository = require("./dispatch.repository");
 const prisma = require("../../config/db");
 
+const normalizeDispatchPayload = (data = {}) => {
+  const payload = { ...data };
+
+  if (payload.expectedDeliveryDate !== undefined) {
+    if (!payload.expectedDeliveryDate) {
+      payload.expectedDeliveryDate = null;
+    } else {
+      const parsed = new Date(payload.expectedDeliveryDate);
+      payload.expectedDeliveryDate = isNaN(parsed.getTime()) ? null : parsed;
+    }
+  }
+
+  if (payload.dispatchDate !== undefined) {
+    if (!payload.dispatchDate) {
+      delete payload.dispatchDate;
+    } else {
+      const parsed = new Date(payload.dispatchDate);
+      if (!isNaN(parsed.getTime())) {
+        payload.dispatchDate = parsed;
+      } else {
+        delete payload.dispatchDate;
+      }
+    }
+  }
+
+  if (payload.transportCharges !== undefined) {
+    payload.transportCharges =
+      payload.transportCharges === "" || payload.transportCharges === null
+        ? 0
+        : Number(payload.transportCharges) || 0;
+  }
+
+  if (payload.warehouseId !== undefined) {
+    const whId = Number(payload.warehouseId);
+    if (!payload.warehouseId || isNaN(whId) || whId <= 0) {
+      delete payload.warehouseId;
+    } else {
+      payload.warehouseId = whId;
+    }
+  }
+
+  if (payload.quantity !== undefined && payload.totalQuantity === undefined) {
+    payload.totalQuantity = Number(payload.quantity) || 0;
+  }
+
+  return payload;
+};
+
 const createDispatchService = async (data) => {
-  return repository.createDispatchRepo(data);
+  return repository.createDispatchRepo(normalizeDispatchPayload(data));
 };
 
 const getDispatchesService = async () => {
@@ -19,10 +67,11 @@ const updateDispatchService = async (id, data) => {
     throw new Error("Dispatch not found");
   }
 
+  const normalizedData = normalizeDispatchPayload(data);
   const oldStatus = currentDispatch.status;
-  const newStatus = data.status;
+  const newStatus = normalizedData.status;
 
-  const updatedDispatch = await repository.updateDispatchRepo(id, data);
+  const updatedDispatch = await repository.updateDispatchRepo(id, normalizedData);
 
   if (oldStatus !== newStatus) {
     const isTransit = newStatus === "IN_TRANSIT" || newStatus === "In Transit" || newStatus === "Dispatched";

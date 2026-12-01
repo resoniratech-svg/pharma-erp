@@ -293,6 +293,8 @@ model Dispatch {
   totalQuantity      Int?
   transporter        String?
   vehicleNumber      String?
+  expectedDeliveryDate DateTime?
+  transportCharges   Float?             @default(0.0)
   actualDeliveryDate String?
   podDesignation     String?
   podFileName        String?
