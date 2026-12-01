@@ -7,6 +7,8 @@ import { generatePurchaseOrderPdf } from '../../documents/generators/pdfGenerato
 import { inventoryService } from '../../services/inventoryService';
 import { orderService } from '../../services/orderService';
 import { productService } from '../../services/productService';
+import authService from '../../services/authService';
+import { distributorMasterService } from '../../services/distributorMasterService';
 
 import {
   PageHeader, FilterBar, SearchInput, SelectFilter, ActionButton,
@@ -138,7 +140,23 @@ export default function Orders() {
         setOrders(allOrders);
       }
     });
+    distributorMasterService.load().catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!isCreateOpen || editingOrderId || deliveryLocation.trim()) return;
+    const currentUser = authService.getCurrentUser();
+    const dists = distributorMasterService.getAll();
+    const matchedDist = dists.find((d: any) =>
+      (currentUser?.linkedDistributorCode && d.code === currentUser.linkedDistributorCode) ||
+      (currentUser?.email && d.emailAddress?.toLowerCase() === currentUser.email.toLowerCase()) ||
+      (currentUser?.name && d.name?.toLowerCase() === currentUser.name.toLowerCase())
+    );
+    const defaultAddress = currentUser?.address || matchedDist?.address || '';
+    if (defaultAddress) {
+      setDeliveryLocation(defaultAddress);
+    }
+  }, [isCreateOpen, editingOrderId]);
   
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');

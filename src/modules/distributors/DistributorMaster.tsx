@@ -39,6 +39,7 @@ export default function DistributorMaster() {
     mobileNumber: '',
     emailAddress: '',
     state: '',
+    address: '',
     status: 'Active' as 'Active' | 'Inactive',
     password: '',
     confirmPassword: '',
@@ -90,6 +91,8 @@ export default function DistributorMaster() {
       "Contact Person": row.contactPerson,
       "Mobile Number": row.mobileNumber,
       "Email Address": row.emailAddress || 'N/A',
+      "State": row.state || 'N/A',
+      "Address": row.address || 'N/A',
       "Status": row.status,
       "Created Date": formatDate(row.createdDate),
     }));
@@ -170,7 +173,14 @@ export default function DistributorMaster() {
         mobileNumber: formData.mobileNumber,
         emailAddress: formData.emailAddress,
         state: formData.state,
+        address: formData.address.trim(),
         status: formData.status,
+        dlNumber: formData.dlNumber,
+        companyPan: formData.companyPan,
+        bankName: formData.bankName,
+        accountName: formData.accountName,
+        accountNumber: formData.accountNumber,
+        ifscCode: formData.ifscCode,
         ...(formData.password ? { password: formData.password } : {})
       });
       if (updatedRec) {
@@ -189,7 +199,14 @@ export default function DistributorMaster() {
         mobileNumber: formData.mobileNumber,
         emailAddress: formData.emailAddress,
         state: formData.state,
-        status: formData.status
+        address: formData.address.trim(),
+        status: formData.status,
+        dlNumber: formData.dlNumber,
+        companyPan: formData.companyPan,
+        bankName: formData.bankName,
+        accountName: formData.accountName,
+        accountNumber: formData.accountNumber,
+        ifscCode: formData.ifscCode,
       }, formData.password);
       activityLogService.addLog({
         userId: currentUser?.id,
@@ -218,7 +235,14 @@ export default function DistributorMaster() {
       mobileNumber: distributor.mobileNumber,
       emailAddress: distributor.emailAddress || '',
       state: distributor.state || '',
+      address: distributor.address || '',
       status: distributor.status,
+      dlNumber: distributor.dlNumber || '',
+      companyPan: distributor.companyPan || '',
+      bankName: distributor.bankName || '',
+      accountName: distributor.accountName || '',
+      accountNumber: distributor.accountNumber || '',
+      ifscCode: distributor.ifscCode || '',
       password: distributor.password || '',
       confirmPassword: distributor.password || ''
     });
@@ -438,6 +462,16 @@ export default function DistributorMaster() {
                       <option value="Inactive">Inactive</option>
                     </select>
                   </div>
+                  <div className="md:col-span-2">
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Address</label>
+                    <textarea
+                      rows={2}
+                      value={formData.address}
+                      onChange={(e) => setFormData({...formData, address: e.target.value})}
+                      placeholder="Optional: Enter distributor address..."
+                      className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-500/30 focus:border-violet-400 text-sm resize-none"
+                    />
+                  </div>
                 </div>
               </section>
 
@@ -583,6 +617,7 @@ export default function DistributorMaster() {
                 <DrawerField label="Distributor Code" value={selectedDistributor.code} />
                 <DrawerField label="Distributor Name" value={selectedDistributor.name} />
                 <DrawerField label="State" value={selectedDistributor.state || 'N/A'} />
+                <DrawerField label="Address" value={selectedDistributor.address || 'N/A'} />
               </div>
             </section>
             

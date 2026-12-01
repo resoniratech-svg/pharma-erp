@@ -1,3 +1,4 @@
+import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { 
   User, Mail, Phone, Briefcase, Building2, Calendar, MapPin, 
@@ -5,6 +6,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router';
 import { ROLE_SUPER_ADMIN, ROLES } from '../constants/roles';
+import { distributorMasterService } from '../services/distributorMasterService';
 
 export default function MyProfile() {
   const activeRole = localStorage.getItem('activeRole') || ROLE_SUPER_ADMIN;
@@ -29,10 +31,31 @@ export default function MyProfile() {
   const profileImage = authUser?.profileImage || null;
 
   const displayGstNumber = authUser?.gstNumber || userMeta.gstNumber || '';
-  const displayLicenseNumber = authUser?.licenseNumber || userMeta.licenseNumber || '';
-  const displayAddress = authUser?.address || userMeta.address || '';
+  const [displayLicenseNumber, setDisplayLicenseNumber] = useState(
+    authUser?.licenseNumber || userMeta.licenseNumber || ''
+  );
+  const [displayAddress, setDisplayAddress] = useState(
+    authUser?.address || userMeta.address || ''
+  );
   const displayUpiId = authUser?.upiId || userMeta.upiId || '';
   const displayUpiQrScanner = authUser?.upiQrScanner || userMeta.upiQrScanner || null;
+
+  useEffect(() => {
+    if (activeRole === 'DISTRIBUTOR' && authUser) {
+      distributorMasterService.load().then((list) => {
+        const dist = list.find(
+          (d) =>
+            (authUser.linkedDistributorCode && d.code === authUser.linkedDistributorCode) ||
+            (authUser.email && d.emailAddress?.toLowerCase() === authUser.email.toLowerCase()) ||
+            (authUser.fullName && d.name?.toLowerCase() === authUser.fullName.toLowerCase())
+        );
+        if (dist) {
+          if (dist.address && !displayAddress) setDisplayAddress(dist.address);
+          if (dist.dlNumber && !displayLicenseNumber) setDisplayLicenseNumber(dist.dlNumber);
+        }
+      }).catch(() => {});
+    }
+  }, [activeRole]);
 
   return (
     <div className="animate-in fade-in duration-500 max-w-6xl pb-8">

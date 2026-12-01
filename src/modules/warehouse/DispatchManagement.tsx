@@ -26,6 +26,7 @@ import { transportChallanService } from '../../services/transportChallanService'
 
 import { orderService } from '../../services/orderService';
 import { distributorDispatchService } from '../../services/distributorDispatchService';
+import { distributorMasterService } from '../../services/distributorMasterService';
 import { productService } from '../../services/productService';
 import { batchService } from '../../services/batchService';
 import authService from '../../services/authService';
@@ -322,6 +323,7 @@ export default function DispatchManagement() {
       setAllOutwards(enrichedData);
     });
     setAllApprovedOrders(distributorDispatchService.getApprovedOrders());
+    distributorMasterService.load().catch(() => {});
 
     function handleClickOutside(event: MouseEvent) {
       if (exportMenuRef.current && !exportMenuRef.current.contains(event.target as Node)) {
@@ -536,11 +538,16 @@ export default function DispatchManagement() {
         }
       }
     } else if (dispatchType === 'Distributor Order') {
+      const matchedDist = distributorMasterService.getAll().find(
+        (d: any) =>
+          (record.distributorCode && d.code === record.distributorCode) ||
+          (record.distributorName && d.name?.toLowerCase() === record.distributorName.toLowerCase())
+      );
       setReferenceSearch(record.orderNo);
       setNewOrder(record.orderNo);
       setNewWarehouse('');
       setNewCustomer(record.distributorName);
-      setDispatchAddress(record.deliveryLocation || '');
+      setDispatchAddress(record.deliveryLocation || matchedDist?.address || '');
       setNewProducts([]);
 
       if (record.expectedDeliveryDate) {

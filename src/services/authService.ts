@@ -240,7 +240,7 @@ export class AuthService {
         throw new Error('Invalid email or password.');
       }
 
-      const { token, user, mr, employee } = response.data;
+      const { token, user, mr, employee, distributor } = response.data;
 
       // Load extended meta (GST, Address, License, UPI, Scanner QR, User/Employee Code)
       const userMetaMap: Record<string, any> = {};
@@ -258,14 +258,14 @@ export class AuthService {
         fullName: user.name,
         email: user.email,
         roleId: mappedRole,
-        mobile: user.mobile || userMeta.mobile || '',
+        mobile: user.mobile || distributor?.mobile || userMeta.mobile || '',
         employeeCode: userMeta.empId || (employee ? employee.employeeCode : (mr ? mr.mrCode : ((user as any).linkedRetailerCode || (user as any).linkedDistributorCode || ''))),
-        linkedDistributorCode: (user as any).linkedDistributorCode || '',
+        linkedDistributorCode: (user as any).linkedDistributorCode || distributor?.code || '',
         department: employee ? 'Sales Hierarchy' : (mr ? 'Sales & Marketing' : 'Management'),
         password: password, // Keep the entered password for compatibility with settings
         gstNumber: userMeta.gstNumber || '',
-        address: userMeta.address || '',
-        licenseNumber: userMeta.licenseNumber || '',
+        address: distributor?.address || userMeta.address || '',
+        licenseNumber: distributor?.drugLicenseNumber || userMeta.licenseNumber || '',
         upiId: userMeta.upiId || '',
         upiQrScanner: userMeta.upiQrScanner || ''
       };

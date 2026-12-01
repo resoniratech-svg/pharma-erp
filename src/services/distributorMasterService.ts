@@ -10,6 +10,8 @@ export interface DistributorMasterRecord {
   status: 'Active' | 'Inactive';
   createdDate: string;
   state?: string;
+  address?: string;
+  password?: string;
   dlNumber?: string;
   companyPan?: string;
   bankName?: string;
@@ -27,11 +29,12 @@ function mapToUi(d: any): DistributorMasterRecord {
     mobileNumber: d.mobile || d.mobileNumber || '-',
     emailAddress: d.emailAddress || d.email || '',
     state: d.state || '',
+    address: d.address || '',
     status: d.status === 'Inactive' ? 'Inactive' : 'Active',
     createdDate: d.createdAt
       ? new Date(d.createdAt).toISOString().split('T')[0]
       : new Date().toISOString().split('T')[0],
-    dlNumber: d.dlNumber || '',
+    dlNumber: d.drugLicenseNumber || d.dlNumber || '',
     companyPan: d.companyPan || '',
     bankName: d.bankName || '',
     accountName: d.accountName || '',
@@ -72,7 +75,8 @@ export const distributorMasterService = {
   },
 
   async create(
-    record: Omit<DistributorMasterRecord, 'id' | 'code' | 'createdDate'>
+    record: Omit<DistributorMasterRecord, 'id' | 'code' | 'createdDate'>,
+    password?: string
   ): Promise<DistributorMasterRecord> {
     const response = await apiRequest<{ success: boolean; data: any }>('/distributors', {
       method: 'POST',
@@ -82,7 +86,9 @@ export const distributorMasterService = {
         mobile: record.mobileNumber,
         emailAddress: record.emailAddress,
         state: record.state,
+        address: record.address || '',
         status: record.status,
+        password: password || record.password || undefined,
         dlNumber: record.dlNumber,
         companyPan: record.companyPan,
         bankName: record.bankName,
@@ -114,7 +120,9 @@ export const distributorMasterService = {
           mobile: updates.mobileNumber,
           emailAddress: updates.emailAddress,
           state: updates.state,
+          address: updates.address,
           status: updates.status,
+          password: updates.password || undefined,
           dlNumber: updates.dlNumber,
           companyPan: updates.companyPan,
           bankName: updates.bankName,

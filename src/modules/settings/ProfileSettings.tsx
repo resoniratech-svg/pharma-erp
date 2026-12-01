@@ -1,6 +1,7 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import authService from '../../services/authService';
 import activityLogService from '../../services/activityLogService';
+import { distributorMasterService } from '../../services/distributorMasterService';
 import { 
   Save, User, Mail, Phone, Lock, Camera, Shield, 
   FileText, Building2, CreditCard, QrCode, Upload, Trash2, MapPin, CheckCircle2,
@@ -57,6 +58,23 @@ export default function ProfileSettings() {
   const [saveSuccess, setSaveSuccess] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const qrInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (activeRole === 'DISTRIBUTOR' && authUser && (!initialAddress || !initialLicenseNumber)) {
+      distributorMasterService.load().then((list) => {
+        const dist = list.find(
+          (d) =>
+            (authUser.linkedDistributorCode && d.code === authUser.linkedDistributorCode) ||
+            (authUser.email && d.emailAddress?.toLowerCase() === authUser.email.toLowerCase()) ||
+            (authUser.fullName && d.name?.toLowerCase() === authUser.fullName.toLowerCase())
+        );
+        if (dist) {
+          if (dist.address && !address) setAddress(dist.address);
+          if (dist.dlNumber && !licenseNumber) setLicenseNumber(dist.dlNumber);
+        }
+      }).catch(() => {});
+    }
+  }, [activeRole]);
 
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

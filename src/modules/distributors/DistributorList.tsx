@@ -37,6 +37,7 @@ export default function DistributorList() {
     { key: 'contactPerson', label: 'Contact Person' },
     { key: 'mobileNumber', label: 'Mobile' },
     { key: 'state', label: 'State', render: (row) => <span className="text-slate-600">{row.state || '—'}</span> },
+    { key: 'address', label: 'Address', render: (row) => <span className="text-slate-600">{row.address || '—'}</span> },
     {
       key: 'status',
       label: 'Status',
