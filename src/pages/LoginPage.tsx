@@ -221,7 +221,7 @@ export default function LoginPage() {
         } else if (userRecord.roleId === 'WAREHOUSE_MANAGER') {
           navigate("/workspace/inventory/overview");
         } else if (userRecord.roleId === 'ACCOUNTANT') {
-          navigate("/workspace/accounting/overview");
+          navigate("/workspace/dashboard");
         } else if (userRecord.roleId === 'DISTRIBUTOR') {
           navigate("/workspace/distributors/orders");
         } else if (userRecord.roleId === 'RETAILER') {

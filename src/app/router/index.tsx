@@ -609,6 +609,14 @@ export const router = createBrowserRouter([
     ],
   },
   {
+    path: '/workspace/accounting',
+    element: <Navigate to="/workspace/dashboard" replace />,
+  },
+  {
+    path: '/workspace/accounting/*',
+    element: <Navigate to="/workspace/dashboard" replace />,
+  },
+  {
     path: '/workspace/notifications',
     element: <MainLayout />,
     errorElement: <ErrorBoundary />,
