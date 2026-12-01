@@ -61,6 +61,27 @@ const getDispatchByIdService = async (id) => {
   return repository.getDispatchByIdRepo(id);
 };
 
+const expandBatchItems = (products) => {
+  if (!Array.isArray(products)) return [];
+  const expanded = [];
+  for (const item of products) {
+    if (Array.isArray(item.batchAllocations) && item.batchAllocations.length > 0) {
+      for (const alloc of item.batchAllocations) {
+        const qty = Number(alloc.dispatchQty ?? alloc.quantity ?? 0);
+        if (qty > 0) {
+          expanded.push({ ...alloc, quantity: qty });
+        }
+      }
+    } else {
+      expanded.push({
+        ...item,
+        quantity: Number(item.quantity ?? item.dispatchQty ?? 0),
+      });
+    }
+  }
+  return expanded;
+};
+
 const updateDispatchService = async (id, data) => {
   const currentDispatch = await repository.getDispatchByIdRepo(id);
   if (!currentDispatch) {
@@ -79,9 +100,9 @@ const updateDispatchService = async (id, data) => {
 
     if (isTransit) {
       const sourceWarehouseId = currentDispatch.warehouseId;
-      const products = currentDispatch.products;
+      const products = expandBatchItems(currentDispatch.products);
 
-      if (sourceWarehouseId && Array.isArray(products)) {
+      if (sourceWarehouseId && products.length > 0) {
         await prisma.$transaction(async (tx) => {
           for (const item of products) {
             const batchId = Number(item.batchId);
@@ -136,9 +157,9 @@ const updateDispatchService = async (id, data) => {
         });
       }
 
-      const products = currentDispatch.products;
+      const products = expandBatchItems(currentDispatch.products);
 
-      if (targetWarehouse && Array.isArray(products)) {
+      if (targetWarehouse && products.length > 0) {
         await prisma.$transaction(async (tx) => {
           for (const item of products) {
             const batchId = Number(item.batchId);
