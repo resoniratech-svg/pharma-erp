@@ -8,7 +8,7 @@ import { inventoryService } from '../../services/inventoryService';
 import { orderService } from '../../services/orderService';
 import { productService } from '../../services/productService';
 import authService from '../../services/authService';
-import { distributorMasterService } from '../../services/distributorMasterService';
+import { distributorMasterService, type DistributorMasterRecord } from '../../services/distributorMasterService';
 
 import {
   PageHeader, FilterBar, SearchInput, SelectFilter, ActionButton,
@@ -127,12 +127,13 @@ const isBeforeToday = (dateString: string) => {
 };
 
 export default function Orders() {
-  const loggedInDistributor = { name: 'Metro Pharma Distributors', code: 'DIST-001' };
-
+  const currentUser = authService.getCurrentUser();
   const [orders, setOrders] = useState<Order[]>(() => {
     const savedOrders = localStorage.getItem("pharma_erp_orders");
     return savedOrders ? JSON.parse(savedOrders) : initialOrders;
   });
+
+  const [distributorsList, setDistributorsList] = useState<DistributorMasterRecord[]>(() => distributorMasterService.getAll());
 
   useEffect(() => {
     orderService.loadOrders().then(allOrders => {
@@ -140,8 +141,25 @@ export default function Orders() {
         setOrders(allOrders);
       }
     });
-    distributorMasterService.load().catch(() => {});
+    distributorMasterService.load().then(list => {
+      if (Array.isArray(list)) setDistributorsList(list);
+    }).catch(() => {});
   }, []);
+
+  const matchedDistributor = useMemo(() => {
+    if (!currentUser) return undefined;
+    return distributorsList.find((d: DistributorMasterRecord) =>
+      (currentUser.linkedDistributorCode && d.code === currentUser.linkedDistributorCode) ||
+      (currentUser.email && d.emailAddress?.toLowerCase() === currentUser.email.toLowerCase()) ||
+      (currentUser.fullName && d.name?.toLowerCase() === currentUser.fullName.toLowerCase())
+    );
+  }, [currentUser, distributorsList]);
+
+  const loggedInDistributor = useMemo(() => ({
+    name: matchedDistributor?.name || currentUser?.fullName || 'Metro Pharma Distributors',
+    code: matchedDistributor?.code || currentUser?.linkedDistributorCode || 'DIST-001',
+    address: currentUser?.address || matchedDistributor?.address || '',
+  }), [matchedDistributor, currentUser]);
   
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -189,21 +207,11 @@ export default function Orders() {
     setQuantityError('');
   };
 
-  // Pre-fill delivery address when opening Create Order modal
-  useEffect(() => {
-    if (!isCreateOpen || editingOrderId || deliveryLocation.trim()) return;
-    const currentUser = authService.getCurrentUser();
-    const dists = distributorMasterService.getAll();
-    const matchedDist = dists.find((d: any) =>
-      (currentUser?.linkedDistributorCode && d.code === currentUser.linkedDistributorCode) ||
-      (currentUser?.email && d.emailAddress?.toLowerCase() === currentUser.email.toLowerCase()) ||
-      (currentUser?.name && d.name?.toLowerCase() === currentUser.name.toLowerCase())
-    );
-    const defaultAddress = currentUser?.address || matchedDist?.address || '';
-    if (defaultAddress) {
-      setDeliveryLocation(defaultAddress);
-    }
-  }, [isCreateOpen, editingOrderId]);
+  const handleOpenCreateModal = () => {
+    resetForm();
+    setDeliveryLocation(loggedInDistributor.address || '');
+    setIsCreateOpen(true);
+  };
 
   // Close modal on Escape
   useEffect(() => {
@@ -558,19 +566,21 @@ const calculateAgingDays = (invoiceDate: string) => {
     
     let updatedOrders: Order[] = [];
     
-    const savedDistributorsRaw = localStorage.getItem('pharma_erp_distributors');
     let dynamicDistName = loggedInDistributor.name;
     let dynamicDistCode = loggedInDistributor.code;
 
-    if (savedDistributorsRaw) {
-      try {
-        const parsedDists = JSON.parse(savedDistributorsRaw);
-        if (parsedDists.length > 0) {
-          dynamicDistName = parsedDists[0].name || parsedDists[0].distributorName;
-          dynamicDistCode = parsedDists[0].code || parsedDists[0].distributorCode || parsedDists[0].id;
+    if (!currentUser?.linkedDistributorCode && !currentUser?.fullName) {
+      const savedDistributorsRaw = localStorage.getItem('pharma_erp_distributors');
+      if (savedDistributorsRaw) {
+        try {
+          const parsedDists = JSON.parse(savedDistributorsRaw);
+          if (parsedDists.length > 0) {
+            dynamicDistName = parsedDists[0].name || parsedDists[0].distributorName;
+            dynamicDistCode = parsedDists[0].code || parsedDists[0].distributorCode || parsedDists[0].id;
+          }
+        } catch(e) {
+          console.error("Master profile dynamic mapping failed", e);
         }
-      } catch(e) {
-        console.error("Master profile dynamic mapping failed", e);
       }
     }
     
@@ -722,7 +732,7 @@ const calculateAgingDays = (invoiceDate: string) => {
               )}
             </div>
 
-            <ActionButton icon={<Plus className="w-4 h-4" />} onClick={() => setIsCreateOpen(true)}>
+            <ActionButton icon={<Plus className="w-4 h-4" />} onClick={handleOpenCreateModal}>
               Create Order
             </ActionButton>
           </div>

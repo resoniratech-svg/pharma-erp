@@ -104,7 +104,7 @@ export default function CentralLogin() {
           {/* Email / Username / Code */}
           <div>
             <label className="block text-sm font-semibold text-slate-700 mb-2">
-              Email
+              Email, Username or Employee Code
             </label>
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
