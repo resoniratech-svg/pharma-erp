@@ -73,6 +73,23 @@ const registerUser = async (data) => {
   return user;
 };
 
+/** Finds the linked Distributor record for a distributor user by code, email, mobile, or name. */
+const findDistributorForUser = async (u) => {
+  if (!u || (u.role !== "DISTRIBUTOR" && !u.linkedDistributorCode)) return null;
+  if (u.linkedDistributorCode) {
+    const byCode = await prisma.distributor.findFirst({
+      where: { code: u.linkedDistributorCode },
+    });
+    if (byCode) return byCode;
+  }
+  const orClauses = [];
+  if (u.email) orClauses.push({ email: { equals: u.email, mode: "insensitive" } });
+  if (u.mobile) orClauses.push({ mobile: u.mobile });
+  if (u.name) orClauses.push({ name: { equals: u.name, mode: "insensitive" } });
+  if (orClauses.length === 0) return null;
+  return prisma.distributor.findFirst({ where: { OR: orClauses } });
+};
+
 const loginUser = async (
   email,
   password,
@@ -156,14 +173,7 @@ const loginUser = async (
     }
   );
 
-  let distributor = null;
-  if (user.role === "DISTRIBUTOR" || user.linkedDistributorCode) {
-    distributor = await prisma.distributor.findFirst({
-      where: user.linkedDistributorCode
-        ? { code: user.linkedDistributorCode }
-        : { email: user.email },
-    });
-  }
+  const distributor = await findDistributorForUser(user);
 
   return {
     token,
@@ -240,14 +250,7 @@ const getCurrentUser = async (userId) => {
     throw new Error("User not found");
   }
 
-  let distributor = null;
-  if (user.role === "DISTRIBUTOR" || user.linkedDistributorCode) {
-    distributor = await prisma.distributor.findFirst({
-      where: user.linkedDistributorCode
-        ? { code: user.linkedDistributorCode }
-        : { email: user.email },
-    });
-  }
+  const distributor = await findDistributorForUser(user);
 
   return { ...user, distributor };
 };
