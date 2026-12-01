@@ -2,7 +2,6 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { applyDocumentHeader } from '../shared/DocumentHeader';
 import { applyDocumentFooter } from '../shared/DocumentFooter';
-import { applySignatureBlock } from '../shared/SignatureBlock';
 
 export const applyTransportChallanTemplate = (doc: jsPDF, challan: any) => {
   
@@ -46,9 +45,9 @@ const startY = applyDocumentHeader(doc, 'TRANSPORT CHALLAN');
   doc.text(statusText, 172.5, docInfoY + 11.2, { align: 'center' });
 
   // 5. Consignor & Consignee Panels
-  const panelsY = docInfoY + 20;
-  const rowStart = panelsY + 14;
-  const rowGap = 6;
+  const panelsY = docInfoY + 18;
+  const rowStart = panelsY + 13;
+  const rowGap = 5.5;
   const addrLineH = 4;
 
   doc.setFontSize(8);
@@ -57,9 +56,9 @@ const startY = applyDocumentHeader(doc, 'TRANSPORT CHALLAN');
   const whAddrLines = doc.splitTextToSize(whAddressText, 48);
   const custAddrLines = doc.splitTextToSize(custAddressText, 52);
   const maxAddrLines = Math.max(2, whAddrLines.length, custAddrLines.length);
-  const gstOffset = rowGap + maxAddrLines * addrLineH + 2;
+  const gstOffset = rowGap + maxAddrLines * addrLineH + 1.5;
   const phoneOffset = gstOffset + rowGap;
-  const panelH = Math.max(40, 14 + phoneOffset + 5);
+  const panelH = Math.max(38, 13 + phoneOffset + 4.5);
   
   // Consignor (Left)
   doc.setDrawColor(209, 213, 219);
@@ -128,19 +127,19 @@ const startY = applyDocumentHeader(doc, 'TRANSPORT CHALLAN');
   doc.text(challan.customerMobile || 'N/A', rightValueX, rowStart + phoneOffset);
 
   // 6. Transport Information
-  const transportY = panelsY + panelH + 5;
+  const transportY = panelsY + panelH + 4;
   doc.setDrawColor(209, 213, 219);
-  doc.rect(15, transportY, 180, 25);
+  doc.rect(15, transportY, 180, 24);
   doc.setFillColor(229, 231, 235);
-  doc.rect(15, transportY, 180, 8, 'F');
-  doc.rect(15, transportY, 180, 8);
+  doc.rect(15, transportY, 180, 7.5, 'F');
+  doc.rect(15, transportY, 180, 7.5);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9);
   doc.setTextColor(31, 41, 55);
-  doc.text('TRANSPORT INFORMATION', 18, transportY + 5.5);
+  doc.text('TRANSPORT INFORMATION', 18, transportY + 5.2);
 
-  const tRowStart = transportY + 14;
-  const tRowGap = 6;
+  const tRowStart = transportY + 12.5;
+  const tRowGap = 5;
   doc.setFontSize(8);
 
   // Transport Col 1
@@ -179,7 +178,7 @@ const startY = applyDocumentHeader(doc, 'TRANSPORT CHALLAN');
   doc.text(challan.driverMobile || 'N/A', tRightValue, tRowStart + tRowGap);
 
   // 7. Product Details Table
-  const productY = transportY + 30;
+  const productY = transportY + 28;
   doc.setDrawColor(209, 213, 219);
   doc.setFillColor(229, 231, 235);
   doc.rect(15, productY, 180, 8, 'FD');
@@ -232,17 +231,18 @@ const startY = applyDocumentHeader(doc, 'TRANSPORT CHALLAN');
   });
 
   // 8. Terms & Conditions
-  const finalY = (doc as any).lastAutoTable.finalY + 5;
+  const finalY = (doc as any).lastAutoTable.finalY + 4;
   const termsY = finalY;
+  const termsH = 28;
   
   doc.setDrawColor(209, 213, 219);
-  doc.rect(15, termsY, 180, 30);
+  doc.rect(15, termsY, 180, termsH);
   doc.setFillColor(229, 231, 235);
-  doc.rect(15, termsY, 180, 8, 'FD');
+  doc.rect(15, termsY, 180, 7.5, 'FD');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9);
   doc.setTextColor(31, 41, 55);
-  doc.text('TERMS & CONDITIONS', 18, termsY + 5.5);
+  doc.text('TERMS & CONDITIONS', 18, termsY + 5.2);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
@@ -254,10 +254,41 @@ const startY = applyDocumentHeader(doc, 'TRANSPORT CHALLAN');
     '4. Subject to local jurisdiction only.'
   ];
   tcLines.forEach((line, index) => {
-    doc.text(line, 18, termsY + 13 + (index * 5));
+    doc.text(line, 18, termsY + 12.5 + (index * 4.5));
   });
 
-  applySignatureBlock(doc, termsY + 35);
+  // 9. Signature Block (keep on single page whenever space permits)
+  const pageWidth = doc.internal.pageSize.width;
+  const pageHeight = doc.internal.pageSize.height;
+  const termsBottom = termsY + termsH;
+  const footerTop = pageHeight - 18;
+  let sigY = termsBottom + 24;
+
+  if (sigY > footerTop - 4) {
+    doc.addPage();
+    sigY = 42;
+  } else {
+    sigY = Math.min(Math.max(termsBottom + 24, footerTop - 16), footerTop - 6);
+  }
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(51, 65, 85);
+  doc.setDrawColor(51, 65, 85);
+  doc.setLineWidth(0.3);
+
+  const labels = ['Prepared By', 'Checked By', 'Receiver Signature', 'Authorized Signatory'];
+  const totalWidth = pageWidth - 30;
+  const colGap = 8;
+  const sigColWidth = (totalWidth - colGap * (labels.length - 1)) / labels.length;
+
+  labels.forEach((label, idx) => {
+    const x1 = 15 + idx * (sigColWidth + colGap);
+    const x2 = x1 + sigColWidth;
+    doc.line(x1, sigY - 5, x2, sigY - 5);
+    doc.text(label, x1 + sigColWidth / 2, sigY, { align: 'center' });
+  });
+
   applyDocumentFooter(doc);
 };
 
