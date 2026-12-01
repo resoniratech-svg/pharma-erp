@@ -51,6 +51,7 @@ export const distributorDispatchService = {
       totalQuantity,
       transportCharges,
       totalValue,
+      deliveryAddress,
       status,
       orderData, // The raw order object passed from UI
       expectedDeliveryDate
@@ -106,6 +107,7 @@ export const distributorDispatchService = {
       totalQuantity,
       transportCharges: Number(transportCharges) || 0,
       totalValue: Number(totalValue) || 0,
+      deliveryAddress: deliveryAddress || orderData?.deliveryLocation || '',
       status: status || 'Ready to Ship',
       products,
       transporter,

@@ -47,7 +47,19 @@ const startY = applyDocumentHeader(doc, 'TRANSPORT CHALLAN');
 
   // 5. Consignor & Consignee Panels
   const panelsY = docInfoY + 20;
-  const panelH = 40;
+  const rowStart = panelsY + 14;
+  const rowGap = 6;
+  const addrLineH = 4;
+
+  doc.setFontSize(8);
+  const whAddressText = challan.sourceWarehouseAddress || 'Industrial Area, MIDC,\nHyderabad, Telangana - 500501';
+  const custAddressText = challan.deliveryAddress || 'N/A';
+  const whAddrLines = doc.splitTextToSize(whAddressText, 48);
+  const custAddrLines = doc.splitTextToSize(custAddressText, 52);
+  const maxAddrLines = Math.max(2, whAddrLines.length, custAddrLines.length);
+  const gstOffset = rowGap + maxAddrLines * addrLineH + 2;
+  const phoneOffset = gstOffset + rowGap;
+  const panelH = Math.max(40, 14 + phoneOffset + 5);
   
   // Consignor (Left)
   doc.setDrawColor(209, 213, 219);
@@ -64,26 +76,23 @@ const startY = applyDocumentHeader(doc, 'TRANSPORT CHALLAN');
   const leftLabelX = 18;
   const leftColonX = 48;
   const leftValueX = 51;
-  const rowStart = panelsY + 14;
-  const rowGap = 6;
 
   doc.setFont('helvetica', 'bold');
   doc.text('Warehouse Name', leftLabelX, rowStart);
   doc.text('Warehouse Address', leftLabelX, rowStart + rowGap);
-  doc.text('GSTIN', leftLabelX, rowStart + rowGap * 3);
-  doc.text('Phone', leftLabelX, rowStart + rowGap * 4);
+  doc.text('GSTIN', leftLabelX, rowStart + gstOffset);
+  doc.text('Phone', leftLabelX, rowStart + phoneOffset);
 
   doc.setFont('helvetica', 'normal');
   doc.text(':', leftColonX, rowStart);
   doc.text(':', leftColonX, rowStart + rowGap);
-  doc.text(':', leftColonX, rowStart + rowGap * 3);
-  doc.text(':', leftColonX, rowStart + rowGap * 4);
+  doc.text(':', leftColonX, rowStart + gstOffset);
+  doc.text(':', leftColonX, rowStart + phoneOffset);
 
-  doc.text(challan.sourceWarehouse || 'Main Warehouse', leftValueX, rowStart);
-  const whAddress = doc.splitTextToSize('Industrial Area, MIDC,\nHyderabad, Telangana - 500501', 48);
-  doc.text(whAddress, leftValueX, rowStart + rowGap);
-  doc.text('27AADCMJ1234H1Z5', leftValueX, rowStart + rowGap * 3);
-  doc.text('022-12345678', leftValueX, rowStart + rowGap * 4);
+  doc.text(doc.splitTextToSize(challan.sourceWarehouse || 'Main Warehouse', 48)[0] || 'Main Warehouse', leftValueX, rowStart);
+  doc.text(whAddrLines, leftValueX, rowStart + rowGap);
+  doc.text(challan.sourceWarehouseGst || '27AADCMJ1234H1Z5', leftValueX, rowStart + gstOffset);
+  doc.text(challan.sourceWarehousePhone || '022-12345678', leftValueX, rowStart + phoneOffset);
 
   // Consignee (Right)
   doc.setDrawColor(209, 213, 219);
@@ -104,23 +113,22 @@ const startY = applyDocumentHeader(doc, 'TRANSPORT CHALLAN');
   doc.setFont('helvetica', 'bold');
   doc.text('Customer Name', rightLabelX, rowStart);
   doc.text('Address', rightLabelX, rowStart + rowGap);
-  doc.text('GSTIN', rightLabelX, rowStart + rowGap * 3);
-  doc.text('Phone', rightLabelX, rowStart + rowGap * 4);
+  doc.text('GSTIN', rightLabelX, rowStart + gstOffset);
+  doc.text('Phone', rightLabelX, rowStart + phoneOffset);
 
   doc.setFont('helvetica', 'normal');
   doc.text(':', rightColonX, rowStart);
   doc.text(':', rightColonX, rowStart + rowGap);
-  doc.text(':', rightColonX, rowStart + rowGap * 3);
-  doc.text(':', rightColonX, rowStart + rowGap * 4);
+  doc.text(':', rightColonX, rowStart + gstOffset);
+  doc.text(':', rightColonX, rowStart + phoneOffset);
 
-  doc.text(challan.customer || 'N/A', rightValueX, rowStart);
-  const custAddress = challan.deliveryAddress ? doc.splitTextToSize(challan.deliveryAddress, 54) : 'On Record';
-  doc.text(custAddress, rightValueX, rowStart + rowGap);
-  doc.text(challan.gstNumber || 'On Record', rightValueX, rowStart + rowGap * 3);
-  doc.text(challan.customerMobile || 'On Record', rightValueX, rowStart + rowGap * 4);
+  doc.text(doc.splitTextToSize(challan.customer || 'N/A', 52)[0] || 'N/A', rightValueX, rowStart);
+  doc.text(custAddrLines, rightValueX, rowStart + rowGap);
+  doc.text(challan.gstNumber || 'N/A', rightValueX, rowStart + gstOffset);
+  doc.text(challan.customerMobile || 'N/A', rightValueX, rowStart + phoneOffset);
 
   // 6. Transport Information
-  const transportY = panelsY + 45;
+  const transportY = panelsY + panelH + 5;
   doc.setDrawColor(209, 213, 219);
   doc.rect(15, transportY, 180, 25);
   doc.setFillColor(229, 231, 235);
@@ -171,7 +179,7 @@ const startY = applyDocumentHeader(doc, 'TRANSPORT CHALLAN');
   doc.text(challan.driverMobile || 'N/A', tRightValue, tRowStart + tRowGap);
 
   // 7. Product Details Table
-  const productY = 150;
+  const productY = transportY + 30;
   doc.setDrawColor(209, 213, 219);
   doc.setFillColor(229, 231, 235);
   doc.rect(15, productY, 180, 8, 'FD');
@@ -184,22 +192,20 @@ const startY = applyDocumentHeader(doc, 'TRANSPORT CHALLAN');
     (i + 1).toString(),
     p.productName,
     p.batchNo,
-    p.dispatchQty?.toString() || '0',
-    'Nos'
+    p.dispatchQty?.toString() || '0'
   ]) : [];
 
   // Add Total Quantity row spanning columns
   tableData.push([
     { content: 'Total Quantity', colSpan: 3, styles: { halign: 'right', fontStyle: 'bold', fillColor: [255, 255, 255] } },
-    { content: challan.totalQty?.toString() || '0', styles: { halign: 'center', fontStyle: 'bold', fillColor: [255, 255, 255] } },
-    { content: '', styles: { fillColor: [255, 255, 255] } }
+    { content: challan.totalQty?.toString() || '0', styles: { halign: 'center', fontStyle: 'bold', fillColor: [255, 255, 255] } }
   ]);
 
   autoTable(doc, {
     startY: productY + 8,
     margin: { left: 15, right: 15 },
     tableWidth: 180,
-    head: [['S. No.', 'Product Name', 'Batch Number', 'Quantity', 'Unit']],
+    head: [['S. No.', 'Product Name', 'Batch Number', 'Quantity']],
     body: tableData,
     theme: 'grid',
     headStyles: {
@@ -218,11 +224,10 @@ const startY = applyDocumentHeader(doc, 'TRANSPORT CHALLAN');
       cellPadding: 4
     },
     columnStyles: {
-      0: { cellWidth: 15, halign: 'center' },
-      1: { cellWidth: 70, halign: 'left' },
-      2: { cellWidth: 35, halign: 'center' },
-      3: { cellWidth: 30, halign: 'center' },
-      4: { cellWidth: 30, halign: 'center' }
+      0: { cellWidth: 18, halign: 'center' },
+      1: { cellWidth: 87, halign: 'left' },
+      2: { cellWidth: 42, halign: 'center' },
+      3: { cellWidth: 33, halign: 'center' }
     }
   });
 
@@ -252,7 +257,7 @@ const startY = applyDocumentHeader(doc, 'TRANSPORT CHALLAN');
     doc.text(line, 18, termsY + 13 + (index * 5));
   });
 
-  applySignatureBlock(doc, finalY + 15);
+  applySignatureBlock(doc, termsY + 35);
   applyDocumentFooter(doc);
 };
 

@@ -21,6 +21,10 @@ import {
 } from './components/shared';
 import { type Column, type BadgeVariant } from './components/shared';
 import { transportChallanService, type Challan } from '../../services/transportChallanService';
+import { warehouseService } from '../../services/warehouseService';
+import { apiRequest } from '../../services/apiClient';
+import { orderService } from '../../services/orderService';
+import { billingService } from '../../services/billingService';
 
 const formatDate = (dateString: string) => {
   if (!dateString) return "N/A";
@@ -257,6 +261,145 @@ export default function TransportChallans() {
     setShowExportMenu(false);
   };
 
+  const enrichChallanForPdf = async (challan: Challan) => {
+    const linkedDispatch = dispatches.find(
+      d => d.dispatchId === challan.dispatchNo || d.dispatchNo === challan.dispatchNo
+    );
+
+    const whList =
+      warehouseService.getAll().length > 0
+        ? warehouseService.getAll()
+        : await warehouseService.loadWarehouses().catch(() => []);
+
+    const sourceWh = whList.find(
+      w => (w.name || '').trim().toLowerCase() === (challan.sourceWarehouse || '').trim().toLowerCase()
+    );
+    const sourceWarehouseAddress = sourceWh
+      ? [sourceWh.address, sourceWh.city, sourceWh.state, sourceWh.pinCode].filter(Boolean).join(', ')
+      : '';
+    const sourceWarehouseGst = sourceWh?.gstNumber || '';
+    const sourceWarehousePhone = sourceWh?.phone && sourceWh.phone !== 'N/A' ? sourceWh.phone : '';
+
+    let deliveryAddress = (challan as any).deliveryAddress || linkedDispatch?.deliveryAddress || '';
+    let gstNumber = (challan as any).gstNumber || '';
+    let customerMobile = (challan as any).customerMobile || '';
+
+    const customerKey = (challan.customer || '').trim().toLowerCase();
+
+    // 1. Check destination warehouse (for Warehouse Transfers)
+    if (customerKey) {
+      const destWh = whList.find(w => (w.name || '').trim().toLowerCase() === customerKey);
+      if (destWh) {
+        if (!deliveryAddress) {
+          deliveryAddress = [destWh.address, destWh.city, destWh.state, destWh.pinCode].filter(Boolean).join(', ');
+        }
+        if (!gstNumber && destWh.gstNumber) gstNumber = destWh.gstNumber;
+        if (!customerMobile && destWh.phone && destWh.phone !== 'N/A') customerMobile = destWh.phone;
+      }
+    }
+
+    // 2. Check linked order & local billing / customer caches
+    if ((!deliveryAddress || !gstNumber || !customerMobile) && customerKey) {
+      try {
+        const orderId = challan.orderNo || linkedDispatch?.orderId;
+        if (orderId) {
+          const matchedOrder = orderService.getAll().find((o: any) => o.orderNo === orderId || o.id === orderId);
+          if (matchedOrder && !deliveryAddress && matchedOrder.deliveryLocation) {
+            deliveryAddress = matchedOrder.deliveryLocation;
+          }
+        }
+      } catch (_) {}
+
+      try {
+        const inv = billingService
+          .getInvoices()
+          .find(i => (i.customerName || '').trim().toLowerCase() === customerKey);
+        if (inv) {
+          if (!deliveryAddress && inv.customerAddress) deliveryAddress = inv.customerAddress;
+          if (!gstNumber && inv.gstin) gstNumber = inv.gstin;
+          if (!customerMobile && inv.mobileNumber) customerMobile = inv.mobileNumber;
+        }
+      } catch (_) {}
+
+      try {
+        const customCusts = JSON.parse(localStorage.getItem('pharma_custom_customers') || '[]');
+        const matchedCustom = customCusts.find((c: any) => (c.name || '').trim().toLowerCase() === customerKey);
+        if (matchedCustom) {
+          if (!deliveryAddress && matchedCustom.address) deliveryAddress = matchedCustom.address;
+          if (!gstNumber && (matchedCustom.gstin || matchedCustom.gstNumber)) gstNumber = matchedCustom.gstin || matchedCustom.gstNumber;
+          if (!customerMobile && (matchedCustom.mobile || matchedCustom.mobileNumber)) customerMobile = matchedCustom.mobile || matchedCustom.mobileNumber;
+        }
+      } catch (_) {}
+    }
+
+    // 3. Query backend party records (distributors, retailers, chemists, hospitals, users) if still missing
+    if ((!deliveryAddress || !gstNumber || !customerMobile) && customerKey) {
+      const results = await Promise.allSettled([
+        apiRequest<{ success: boolean; data: any[] }>('/distributors'),
+        apiRequest<{ success: boolean; data: any[] }>('/retailers'),
+        apiRequest<{ success: boolean; data: any[] }>('/chemists'),
+        apiRequest<{ success: boolean; data: any[] }>('/hospitals'),
+        apiRequest<{ success: boolean; data: any[] }>('/users'),
+      ]);
+
+      let userMetaMap: Record<string, any> = {};
+      try {
+        const storedMeta = localStorage.getItem('pharma_users_extended_meta');
+        if (storedMeta) userMetaMap = JSON.parse(storedMeta);
+      } catch (_) {}
+
+      for (const res of results) {
+        if (res.status !== 'fulfilled') continue;
+        const rows = Array.isArray(res.value)
+          ? res.value
+          : res.value?.success && Array.isArray(res.value.data)
+            ? res.value.data
+            : [];
+        const match = rows.find((p: any) => (p.name || p.fullName || '').trim().toLowerCase() === customerKey);
+        if (!match) continue;
+
+        const meta =
+          (match.email && userMetaMap[match.email.toLowerCase()]) ||
+          userMetaMap[String(match.id)] ||
+          {};
+
+        if (!deliveryAddress) {
+          deliveryAddress =
+            match.address ||
+            meta.address ||
+            [match.city, match.state].filter(Boolean).join(', ') ||
+            '';
+        }
+        if (!gstNumber) {
+          gstNumber =
+            match.gstNumber ||
+            match.gstin ||
+            meta.gstNumber ||
+            match.companyPan ||
+            match.drugLicenseNumber ||
+            match.dlNumber ||
+            '';
+        }
+        if (!customerMobile) {
+          customerMobile = match.mobile || match.mobileNumber || match.phone || meta.mobile || '';
+        }
+      }
+    }
+
+    return {
+      ...challan,
+      challanDate: formatDate(challan.challanDate),
+      dispatchDate: formatDate(challan.dispatchDate),
+      createdDate: formatDate(challan.createdDate),
+      sourceWarehouseAddress,
+      sourceWarehouseGst,
+      sourceWarehousePhone,
+      deliveryAddress,
+      gstNumber,
+      customerMobile,
+    };
+  };
+
   const handleDownloadPDF = async (challan: Challan) => {
     const base64 = await getLogoBase64();
     const originalAddImage = (jsPDF.prototype as any).addImage;
@@ -271,12 +414,7 @@ export default function TransportChallans() {
     }
     
     try {
-      const formattedChallan = {
-        ...challan,
-        challanDate: formatDate(challan.challanDate),
-        dispatchDate: formatDate(challan.dispatchDate),
-        createdDate: formatDate(challan.createdDate)
-      };
+      const formattedChallan = await enrichChallanForPdf(challan);
       generatePdf(formattedChallan as any);
     } finally {
       if (base64) {
@@ -300,12 +438,7 @@ export default function TransportChallans() {
 
     try {
       const doc = new jsPDF();
-      const formattedChallan = {
-        ...challan,
-        challanDate: formatDate(challan.challanDate),
-        dispatchDate: formatDate(challan.dispatchDate),
-        createdDate: formatDate(challan.createdDate)
-      };
+      const formattedChallan = await enrichChallanForPdf(challan);
       applyTransportChallanTemplate(doc, formattedChallan as any);
       
       const pdfUrl = doc.output('bloburl');

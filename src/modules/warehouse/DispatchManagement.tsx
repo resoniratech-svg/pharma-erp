@@ -186,6 +186,7 @@ interface Dispatch {
   expectedDeliveryDate?: string;
   transportCharges?: number;
   totalValue?: number;
+  deliveryAddress?: string;
   remarks?: string;
   createdBy: string;
   createdDate: string;
@@ -539,7 +540,7 @@ export default function DispatchManagement() {
       setNewOrder(record.orderNo);
       setNewWarehouse('');
       setNewCustomer(record.distributorName);
-      setDispatchAddress(record.deliveryLocation || 'Address from customer profile');
+      setDispatchAddress(record.deliveryLocation || '');
       setNewProducts([]);
 
       if (record.expectedDeliveryDate) {
@@ -859,6 +860,7 @@ export default function DispatchManagement() {
         totalQuantity: totalQty,
         transportCharges: tTransportCharges,
         totalValue: autoCalculatedSummary.totalValue,
+        deliveryAddress: dispatchAddress.trim() || undefined,
         status: newStatus || 'Ready to Ship',
         orderData: selectedReference,
         expectedDeliveryDate: newExpectedDeliveryDate
@@ -899,6 +901,7 @@ export default function DispatchManagement() {
       expectedDeliveryDate: newExpectedDeliveryDate || undefined,
       transportCharges: tTransportCharges,
       totalValue: autoCalculatedSummary.totalValue,
+      deliveryAddress: dispatchAddress.trim() || undefined,
       remarks: tRemarks,
       createdBy: currentUser?.fullName || 'System User',
       createdDate: formatDate(new Date().toISOString().split('T')[0])
@@ -1012,6 +1015,9 @@ export default function DispatchManagement() {
                 <DrawerField label="Dispatch Type" value={selectedDispatch.dispatchType || 'Outward Stock'} />
                 <DrawerField label="Reference Number" value={selectedDispatch.orderId} />
                 <DrawerField label="Customer / Destination" value={selectedDispatch.client} />
+                {selectedDispatch.deliveryAddress && (
+                  <DrawerField label="Delivery Address" value={selectedDispatch.deliveryAddress} />
+                )}
                 <DrawerField label="Source Warehouse" value={selectedDispatch.sourceWarehouse} />
                 <DrawerField label="Status" value={
                   <div className="flex items-center gap-3">
@@ -1358,7 +1364,13 @@ export default function DispatchManagement() {
                   </div>
                   <div className="md:col-span-2">
                     <label className="block text-sm font-medium mb-1">Dispatch Address</label>
-                    <input type="text" value={dispatchAddress} onChange={e => setDispatchAddress(e.target.value)} className="w-full border border-slate-200 rounded-lg px-3 py-2 bg-slate-50 text-slate-500" />
+                    <input
+                      type="text"
+                      value={dispatchAddress}
+                      onChange={e => setDispatchAddress(e.target.value)}
+                      placeholder="Enter delivery / dispatch address..."
+                      className="w-full border border-slate-200 rounded-lg px-3 py-2 bg-white text-slate-800 focus:outline-none focus:border-violet-400"
+                    />
                   </div>
                 </>
               )}
@@ -1413,7 +1425,13 @@ export default function DispatchManagement() {
                   </div>
                   <div>
                     <label className="block text-sm font-medium mb-1">Delivery Address</label>
-                    <input type="text" value={dispatchAddress} disabled className="w-full border border-slate-200 rounded-lg px-3 py-2 bg-slate-50 text-slate-500" />
+                    <input
+                      type="text"
+                      value={dispatchAddress}
+                      onChange={e => setDispatchAddress(e.target.value)}
+                      placeholder="Enter delivery address..."
+                      className="w-full border border-slate-200 rounded-lg px-3 py-2 bg-white text-slate-800 focus:outline-none focus:border-violet-400"
+                    />
                   </div>
                 </>
               )}
