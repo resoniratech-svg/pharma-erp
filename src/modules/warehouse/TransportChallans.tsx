@@ -68,6 +68,8 @@ export default function TransportChallans() {
   
   const [newDate, setNewDate] = useState(new Date().toISOString().split('T')[0]);
   const [selectedDispatchNo, setSelectedDispatchNo] = useState('');
+  const [dispatchSearch, setDispatchSearch] = useState('');
+  const [showDispatchDropdown, setShowDispatchDropdown] = useState(false);
   
   const [activeDispatch, setActiveDispatch] = useState<any | null>(null);
   const [newTransporter, setNewTransporter] = useState('');
@@ -415,6 +417,8 @@ export default function TransportChallans() {
     
     setNewDate(new Date().toISOString().split('T')[0]);
     setSelectedDispatchNo('');
+    setDispatchSearch('');
+    setShowDispatchDropdown(false);
     setActiveDispatch(null);
     setNewTransporter('');
     setNewVehicle('');
@@ -613,14 +617,116 @@ export default function TransportChallans() {
                 <label className="block text-sm font-medium mb-1">Challan Date *</label>
                 <input type="date" value={newDate} onChange={e => setNewDate(e.target.value)} className="w-full border border-slate-200 rounded-lg px-3 py-2" />
               </div>
-              <div className="md:col-span-2">
+              <div className="md:col-span-2 relative">
                 <label className="block text-sm font-medium mb-1">Dispatch Number *</label>
-                <select value={selectedDispatchNo} onChange={e => setSelectedDispatchNo(e.target.value)} className="w-full border border-slate-200 rounded-lg px-3 py-2">
-                  <option value="">Select Dispatch</option>
-                  {dispatches.filter(d => (d.status || '').toUpperCase() !== 'CANCELLED').map(d => (
-                    <option key={d.dispatchId} value={d.dispatchId}>{d.dispatchId}</option>
-                  ))}
-                </select>
+                {(() => {
+                  const selectedDisplayLabel = activeDispatch
+                    ? (activeDispatch.client ? `${activeDispatch.dispatchId} — ${activeDispatch.client}` : activeDispatch.dispatchId)
+                    : '';
+                  const query = dispatchSearch === selectedDisplayLabel ? '' : dispatchSearch.trim().toLowerCase();
+                  const matchingDispatches = dispatches
+                    .filter(d => (d.status || '').toUpperCase() !== 'CANCELLED')
+                    .filter(d => {
+                      if (!query) return true;
+                      return (
+                        (d.dispatchId || '').toLowerCase().includes(query) ||
+                        (d.client || '').toLowerCase().includes(query) ||
+                        (d.orderId || '').toLowerCase().includes(query) ||
+                        (d.lrNumber || '').toLowerCase().includes(query) ||
+                        (d.dispatchType || '').toLowerCase().includes(query) ||
+                        (d.sourceWarehouse || '').toLowerCase().includes(query)
+                      );
+                    });
+
+                  return (
+                    <>
+                      <div className="relative">
+                        <input
+                          type="text"
+                          value={dispatchSearch}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setDispatchSearch(val);
+                            setShowDispatchDropdown(true);
+                            if (!val.trim()) setSelectedDispatchNo('');
+                          }}
+                          onFocus={() => setShowDispatchDropdown(true)}
+                          placeholder="Search by Dispatch No, Customer, Reference or LR..."
+                          className="w-full border border-slate-200 rounded-lg px-3 py-2 pr-8 focus:outline-none focus:border-violet-400"
+                        />
+                        <ChevronDown
+                          className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 cursor-pointer"
+                          onClick={() => setShowDispatchDropdown(!showDispatchDropdown)}
+                        />
+                      </div>
+                      {showDispatchDropdown && (
+                        <>
+                          <div className="fixed inset-0 z-10" onClick={() => setShowDispatchDropdown(false)} />
+                          <div className="absolute z-20 w-full mt-1 bg-white border border-slate-200 rounded-lg shadow-lg max-h-64 flex flex-col overflow-y-auto p-1">
+                            {matchingDispatches.map((d) => {
+                              const typeLabel = d.dispatchType || 'Outward Stock';
+                              const typePillClass =
+                                typeLabel === 'Warehouse Transfer'
+                                  ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                  : typeLabel === 'Distributor Order'
+                                    ? 'bg-violet-50 text-violet-700 border border-violet-200'
+                                    : 'bg-emerald-50 text-emerald-700 border border-emerald-200';
+                              const hasChallan = challans.some(
+                                c => c.dispatchNo === d.dispatchId && c.status !== 'Cancelled'
+                              );
+                              const subParts = [
+                                d.orderId ? `Ref: ${d.orderId}` : '',
+                                d.sourceWarehouse ? `From: ${d.sourceWarehouse}` : '',
+                                d.lrNumber ? `LR: ${d.lrNumber}` : '',
+                                d.date ? formatDate(d.date) : '',
+                                d.totalQuantity ? `${d.totalQuantity} units` : '',
+                              ].filter(Boolean);
+
+                              return (
+                                <div
+                                  key={d.dispatchId}
+                                  className={`px-3 py-2 text-sm hover:bg-slate-50 cursor-pointer rounded text-slate-700 flex items-center justify-between gap-2 ${
+                                    selectedDispatchNo === d.dispatchId ? 'bg-violet-50/60' : ''
+                                  }`}
+                                  onClick={() => {
+                                    setSelectedDispatchNo(d.dispatchId);
+                                    setDispatchSearch(d.client ? `${d.dispatchId} — ${d.client}` : d.dispatchId);
+                                    setShowDispatchDropdown(false);
+                                  }}
+                                >
+                                  <div className="min-w-0">
+                                    <div className="truncate">
+                                      <span className="font-semibold text-slate-900">{d.dispatchId}</span>
+                                      {d.client && <span className="text-slate-700"> — {d.client}</span>}
+                                    </div>
+                                    {subParts.length > 0 && (
+                                      <span className="text-xs text-slate-500 block truncate mt-0.5">
+                                        {subParts.join(' • ')}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    {hasChallan && (
+                                      <span className="text-[11px] px-2 py-0.5 rounded-full font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                                        Challan Exists
+                                      </span>
+                                    )}
+                                    <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${typePillClass}`}>
+                                      {typeLabel}
+                                    </span>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                            {matchingDispatches.length === 0 && (
+                              <div className="px-3 py-2 text-sm text-slate-500 italic">No dispatches found</div>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
               <div>
                 <label className="block text-sm font-medium mb-1">Dispatch Date</label>
