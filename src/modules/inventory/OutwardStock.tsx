@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router';
 import { Plus, Download, Filter, ChevronDown, Trash2 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import {
@@ -166,6 +167,7 @@ function ClientCombobox({
 }
 
 export default function OutwardStock() {
+  const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   
@@ -604,8 +606,8 @@ export default function OutwardStock() {
       alert("Failed to find valid Product ID or Batch ID in database. Please ensure product and batch exist.");
       return;
     }
-    const success = await outwardStockService.add(newRecord);
-    if (success) {
+    const createdRecord = await outwardStockService.add(newRecord);
+    if (createdRecord) {
       const records = await outwardStockService.getAll();
       setOutwardRecords(records.map(r => ({
         id: r.id || '',
@@ -613,8 +615,8 @@ export default function OutwardStock() {
         date: r.date,
         client: r.client,
         warehouseId: String(r.warehouseId),
-        warehouseCode: '',
-        warehouseName: '',
+        warehouseCode: r.warehouseCode || '',
+        warehouseName: r.warehouseName || '',
         referenceNumber: r.referenceNumber,
         itemsCount: r.itemsCount,
         totalQuantity: r.totalQuantity,
@@ -647,7 +649,7 @@ export default function OutwardStock() {
 
         await stockLedgerService.addRecord({
           id: Date.now().toString() + Math.random().toString(),
-          transactionNo: newDispatchNo,
+          transactionNo: createdRecord.dispatchNo || newDispatchNo,
           transactionDate: new Date().toISOString(),
           productCode: product?.code ?? "",
           productName: item.product,
@@ -667,11 +669,38 @@ export default function OutwardStock() {
         userName: currentUser?.fullName,
         action: "Created Outward Dispatch",
         module: "Outward Stock",
-        details: `Dispatched ${autoCalculatedMetrics.totalQuantity} units to ${trimmedClient} via ${newDispatchNo}`,
+        details: `Dispatched ${autoCalculatedMetrics.totalQuantity} units to ${trimmedClient} via ${createdRecord.dispatchNo || newDispatchNo}`,
       });
 
+      const outwardPrefill = {
+        id: createdRecord.id || '',
+        dispatchNo: createdRecord.dispatchNo || newDispatchNo,
+        date: formData.date,
+        client: trimmedClient,
+        warehouseId: Number(selectedWarehouse?.id) || 0,
+        warehouseName: selectedWarehouse?.name || createdRecord.warehouseName || '',
+        referenceNumber: trimmedRef,
+        status: formData.status,
+        transporter: formData.transporter,
+        lrNumber: formData.lrNumber.trim(),
+        vehicleNumber: formData.vehicleNumber.trim(),
+        driverName: formData.driverName.trim(),
+        driverMobile: formData.driverMobile.trim(),
+        transportCharges: autoCalculatedMetrics.transportCharges,
+        expectedDeliveryDate: formData.expectedDeliveryDate,
+        products: formProducts.map(p => ({
+          productName: p.product,
+          batchNo: p.batchNo,
+          availableQty: Number(p.availableQty) || 0,
+          dispatchQty: Number(p.dispatchQty) || 0,
+          rate: Number(p.rate) || 0,
+        })),
+      };
+
       setShowCreateModal(false);
-      alert("Dispatch recorded successfully!");
+      navigate('/workspace/warehouse/dispatch', {
+        state: { fromOutward: true, outwardRecord: outwardPrefill },
+      });
     } else {
       alert("Failed to save dispatch to backend");
     }

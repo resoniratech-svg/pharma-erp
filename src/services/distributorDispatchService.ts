@@ -69,6 +69,9 @@ export const distributorDispatchService = {
           driverName: driverName || "",
           driverMobile: driverMobile || "",
           lrNumber: lrNumber || "",
+          transporter: transporter || "",
+          vehicleNumber: vehicleNumber || "",
+          expectedDeliveryDate: expectedDeliveryDate || null,
           products: products
         }
       });

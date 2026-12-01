@@ -1,5 +1,6 @@
 // @ts-nocheck
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { useLocation, useNavigate } from 'react-router';
 import { Plus, Download, Filter, ChevronDown,  } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import {
@@ -55,21 +56,26 @@ interface Dispatch {
   orderId: string;
   client: string;
   sourceWarehouse: string;
+  warehouseId?: number;
   totalItems: number;
   totalQuantity: number;
-  status: 'Draft' | 'Ready to Ship' | 'Packed' | 'Dispatched' | 'In Transit' | 'Delivered' | 'Cancelled';
+  status: 'Draft' | 'Processing' | 'Ready to Ship' | 'Packed' | 'Dispatched' | 'In Transit' | 'Delivered' | 'Cancelled';
   products: OrderProduct[];
   transporter: string;
   lrNumber: string;
   vehicleNumber?: string;
   driverName?: string;
   driverMobile?: string;
+  expectedDeliveryDate?: string;
+  transportCharges?: number;
   remarks?: string;
   createdBy: string;
   createdDate: string;
 }
 
 export default function DispatchManagement() {
+  const location = useLocation();
+  const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [dispatches, setDispatches] = useState<Dispatch[]>([]);
@@ -91,10 +97,12 @@ export default function DispatchManagement() {
   const [newDriverMobile, setNewDriverMobile] = useState('');
   const [newRemarks, setNewRemarks] = useState('');
   const [newExpectedDeliveryDate, setNewExpectedDeliveryDate] = useState('');
+  const [newTransportCharges, setNewTransportCharges] = useState('');
+  const [newStatus, setNewStatus] = useState<Dispatch['status']>('Ready to Ship');
   const [newProducts, setNewProducts] = useState<OrderProduct[]>([]);
 
   const [showTransporterDropdown, setShowTransporterDropdown] = useState(false);
-  const [transporters, setTransporters] = useState<string[]>(['Blue Dart', 'Delhivery', 'DTDC', 'VRL Logistics']);
+  const [transporters, setTransporters] = useState<string[]>(['Delhivery', 'VRL Logistics', 'Gati', 'Blue Dart', 'DTDC', 'Trackon', 'Other']);
   const [showDriverDropdown, setShowDriverDropdown] = useState(false);
   const [showVehicleDropdown, setShowVehicleDropdown] = useState(false);
   const [knownDrivers, setKnownDrivers] = useState<{name: string, mobile: string}[]>([]);
@@ -217,6 +225,104 @@ export default function DispatchManagement() {
     }
   };
 
+  const resetCreateForm = useCallback(() => {
+    setNewDate(new Date().toISOString().split('T')[0]);
+    setNewOrder('');
+    setNewCustomer('');
+    setNewWarehouse('');
+    setNewTransporter('');
+    setNewLRNumber('');
+    setNewVehicle('');
+    setNewDriverName('');
+    setNewDriverMobile('');
+    setNewRemarks('');
+    setNewExpectedDeliveryDate('');
+    setNewTransportCharges('');
+    setNewStatus('Ready to Ship');
+    setNewProducts([]);
+    setSelectedInventoryId('');
+    setDispatchType('');
+    setDestinationWarehouse('');
+    setDispatchAddress('');
+    setReferenceSearch('');
+    setSelectedReference(null);
+  }, []);
+
+  const applyOutwardPrefill = useCallback((record: any) => {
+    if (!record) return;
+    setSelectedReference(record);
+    setShowReferenceDropdown(false);
+    setReferenceSearch(record.dispatchNo || '');
+    setNewOrder(record.dispatchNo || '');
+
+    const whsAll = warehouseService.getAll();
+    const resolvedWh =
+      record.warehouseName ||
+      whsAll.find((w: any) => String(w.id) === String(record.warehouseId))?.name ||
+      '';
+    setNewWarehouse(resolvedWh);
+    setNewCustomer(record.client || '');
+    setDispatchAddress(record.address || '');
+
+    if (record.date) {
+      const formattedDate =
+        typeof record.date === 'string' && record.date.includes('T')
+          ? record.date.split('T')[0]
+          : String(record.date);
+      setNewDate(formattedDate);
+    }
+
+    setNewTransporter(record.transporter || '');
+    setNewLRNumber(record.lrNumber || '');
+    setNewVehicle(record.vehicleNumber || '');
+    setNewDriverName(record.driverName || '');
+    setNewDriverMobile(record.driverMobile || '');
+    setNewRemarks(record.remarks || '');
+    setNewTransportCharges(
+      record.transportCharges !== undefined &&
+        record.transportCharges !== null &&
+        record.transportCharges !== ''
+        ? String(record.transportCharges)
+        : ''
+    );
+    setNewStatus((record.status as Dispatch['status']) || 'Processing');
+
+    if (record.expectedDeliveryDate) {
+      let formatted = record.expectedDeliveryDate;
+      if (typeof record.expectedDeliveryDate === 'string' && record.expectedDeliveryDate.includes('T')) {
+        formatted = record.expectedDeliveryDate.split('T')[0];
+      }
+      setNewExpectedDeliveryDate(formatted);
+    } else {
+      setNewExpectedDeliveryDate('');
+    }
+
+    const batchesCache = batchService.getAll();
+    const productsCache = productService.getProducts();
+
+    const mapped = (record.products || record.items || []).map((p: any) => {
+      const foundBatch = batchesCache.find((b: any) => String(b.id) === String(p.batchId) || b.batchNo === p.batchNo);
+      const foundProduct = productsCache.find((prod: any) => String(prod.id) === String(p.productId) || prod.name === p.productName);
+      return {
+        productName: p.productName || p.product || p.product?.name || foundProduct?.name || `Product ${p.productId || ''}`,
+        batchNo: p.batchNo || p.batchNumber || p.batch?.batchNumber || foundBatch?.batchNo || foundBatch?.batchNumber || (p.batchId ? `Batch ${p.batchId}` : '-'),
+        availableQty: p.availableQty ?? p.stock ?? p.quantity ?? 0,
+        dispatchQty: p.dispatchQty ?? p.quantity ?? 0
+      };
+    });
+    setNewProducts(mapped);
+  }, []);
+
+  useEffect(() => {
+    const state = location.state as { fromOutward?: boolean; outwardRecord?: any } | null;
+    if (state?.fromOutward && state?.outwardRecord) {
+      setDispatchType('Outward Stock');
+      applyOutwardPrefill(state.outwardRecord);
+      setShowCreateModal(true);
+      navigate(location.pathname, { replace: true, state: null });
+    }
+  }, [location.state, location.pathname, navigate, applyOutwardPrefill]);
+
   const handleDispatchTypeChange = (val: string) => {
     setDispatchType(val);
     setSelectedReference(null);
@@ -227,6 +333,15 @@ export default function DispatchManagement() {
     setDestinationWarehouse('');
     setNewCustomer('');
     setDispatchAddress('');
+    setNewTransporter('');
+    setNewLRNumber('');
+    setNewVehicle('');
+    setNewDriverName('');
+    setNewDriverMobile('');
+    setNewRemarks('');
+    setNewExpectedDeliveryDate('');
+    setNewTransportCharges('');
+    setNewStatus('Ready to Ship');
   };
 
   const isOrderOutOfStock = (record: any) => {
@@ -313,40 +428,7 @@ export default function DispatchManagement() {
         alert("None of the available warehouses have sufficient stock for the selected order.");
       }
     } else {
-      setReferenceSearch(record.dispatchNo);
-      setNewOrder(record.dispatchNo);
-      setNewWarehouse(record.warehouseName);
-      setNewCustomer(record.client);
-      setDispatchAddress(record.address || '');
-      
-      if (record.transporter) setNewTransporter(record.transporter);
-      if (record.lrNumber) setNewLRNumber(record.lrNumber);
-      if (record.vehicleNumber) setNewVehicle(record.vehicleNumber);
-      if (record.driverName) setNewDriverName(record.driverName);
-      if (record.driverMobile) setNewDriverMobile(record.driverMobile);
-      if (record.remarks) setNewRemarks(record.remarks);
-      if (record.expectedDeliveryDate) {
-        let formatted = record.expectedDeliveryDate;
-        if (typeof record.expectedDeliveryDate === 'string' && record.expectedDeliveryDate.includes('T')) {
-          formatted = record.expectedDeliveryDate.split('T')[0];
-        }
-        setNewExpectedDeliveryDate(formatted);
-      }
-
-      const batchesCache = batchService.getAll();
-      const productsCache = productService.getProducts();
-
-      const mapped = (record.items || record.products || []).map((p: any) => {
-        const foundBatch = batchesCache.find((b: any) => String(b.id) === String(p.batchId) || b.batchNo === p.batchNo);
-        const foundProduct = productsCache.find((prod: any) => String(prod.id) === String(p.productId) || prod.name === p.productName);
-        return {
-          productName: p.productName || p.product || p.product?.name || foundProduct?.name || `Product ${p.productId || ''}`,
-          batchNo: p.batchNo || p.batchNumber || p.batch?.batchNumber || foundBatch?.batchNo || foundBatch?.batchNumber || (p.batchId ? `Batch ${p.batchId}` : '-'),
-          availableQty: p.availableQty || p.stock || p.quantity || 0,
-          dispatchQty: p.dispatchQty || p.quantity || 0
-        };
-      });
-      setNewProducts(mapped);
+      applyOutwardPrefill(record);
     }
   };
 
@@ -445,7 +527,7 @@ export default function DispatchManagement() {
       render: (row) => {
         let variant: BadgeVariant = 'neutral';
         const st = (row.status || '').toUpperCase();
-        if (st === 'READY TO SHIP' || st === 'PENDING') variant = 'info';
+        if (st === 'READY TO SHIP' || st === 'PENDING' || st === 'PROCESSING') variant = 'info';
         if (st === 'PACKED') variant = 'purple';
         if (st === 'DISPATCHED' || st === 'IN_TRANSIT' || st === 'IN TRANSIT') variant = 'warning';
         if (st === 'DELIVERED' || st === 'SUCCESS') variant = 'success';
@@ -532,8 +614,9 @@ export default function DispatchManagement() {
     selDate.setHours(0,0,0,0);
     if (selDate > today) return alert("Dispatch Date cannot be a future date.");
 
-    const tTransporter = "";
-    const tVehicle = "";
+    const tTransporter = newTransporter.trim();
+    const tVehicle = newVehicle.trim();
+    const tTransportCharges = Math.max(0, parseFloat(newTransportCharges) || 0);
 
     const tLR = newLRNumber.trim();
     if (tLR && tLR.length > 30) return alert("LR Number cannot exceed 30 characters.");
@@ -596,29 +679,13 @@ export default function DispatchManagement() {
       setAllApprovedOrders(distributorDispatchService.getApprovedOrders());
       
       setShowCreateModal(false);
-      setNewDate(new Date().toISOString().split('T')[0]);
-      setNewOrder('');
-      setNewCustomer('');
-      setNewWarehouse('');
-      setNewTransporter('');
-      setNewLRNumber('');
-      setNewVehicle('');
-      setNewDriverName('');
-      setNewDriverMobile('');
-      setNewRemarks('');
-      setNewExpectedDeliveryDate('');
-      setNewProducts([]);
-      setSelectedInventoryId('');
-      setDispatchType('');
-      setDestinationWarehouse('');
-      setDispatchAddress('');
-      setReferenceSearch('');
-      setSelectedReference(null);
+      resetCreateForm();
       return;
     }
 
-    const relatedOrder = dispatchType === 'Outward Stock' ? orderService.getAll().find((o: any) => o.orderNo === newOrder || o.id === newOrder) : null;
-    
+    const selectedWh = warehouses.find((w: any) => w.name === newWarehouse);
+    const resolvedWhId = selectedWh?.id ? Number(selectedWh.id) : (selectedReference?.warehouseId ? Number(selectedReference.warehouseId) : undefined);
+
     const newDispatchObj: Dispatch = {
       id: Date.now().toString(),
       dispatchId,
@@ -627,28 +694,24 @@ export default function DispatchManagement() {
       orderId: newOrder,
       client: dispatchType === 'Warehouse Transfer' ? destinationWarehouse : newCustomer,
       sourceWarehouse: newWarehouse,
+      warehouseId: resolvedWhId,
       totalItems: newProducts.length,
       totalQuantity: totalQty,
-      status: 'Ready to Ship',
+      status: newStatus || 'Ready to Ship',
       products: [...newProducts],
       transporter: tTransporter,
       lrNumber: tLR,
       vehicleNumber: tVehicle,
       driverName: tDriver,
       driverMobile: tMobile,
+      expectedDeliveryDate: newExpectedDeliveryDate || undefined,
+      transportCharges: tTransportCharges,
       remarks: tRemarks,
       createdBy: currentUser?.fullName || 'System User',
       createdDate: formatDate(new Date().toISOString().split('T')[0])
     };
 
-    if (dispatchType !== 'Warehouse Transfer') {
-      const wh = warehouses.find((w: any) => w.name === newWarehouse);
-      if (wh) {
-        newProducts.forEach(p => {
-          inventoryService.updateAvailableQty(p.batchNo, wh.id, -p.dispatchQty).catch(() => {});
-        });
-      }
-    } else if (selectedReference?.id) {
+    if (dispatchType === 'Warehouse Transfer' && selectedReference?.id) {
       warehouseTransferService.updateStatus(String(selectedReference.id), 'In Transit').catch(() => {});
     }
 
@@ -672,25 +735,7 @@ export default function DispatchManagement() {
     } catch(e) {}
     
     setShowCreateModal(false);
-    
-    setNewDate(new Date().toISOString().split('T')[0]);
-    setNewOrder('');
-    setNewCustomer('');
-    setNewWarehouse('');
-    setNewTransporter('');
-    setNewLRNumber('');
-    setNewVehicle('');
-    setNewDriverName('');
-    setNewDriverMobile('');
-    setNewRemarks('');
-    setNewExpectedDeliveryDate('');
-    setNewProducts([]);
-    setSelectedInventoryId('');
-    setDispatchType('');
-    setDestinationWarehouse('');
-    setDispatchAddress('');
-    setReferenceSearch('');
-    setSelectedReference(null);
+    resetCreateForm();
   };
 
   const handleBackdropClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -724,7 +769,7 @@ export default function DispatchManagement() {
                 </div>
               )}
             </div>
-            <ActionButton icon={<Plus className="w-4 h-4" />} onClick={() => setShowCreateModal(true)}>
+            <ActionButton icon={<Plus className="w-4 h-4" />} onClick={() => { resetCreateForm(); setShowCreateModal(true); }}>
               New Dispatch
             </ActionButton>
           </>
@@ -743,6 +788,7 @@ export default function DispatchManagement() {
           onChange={setStatusFilter}
           options={[
             { label: 'Draft', value: 'Draft' },
+            { label: 'Processing', value: 'Processing' },
             { label: 'Ready to Ship', value: 'Ready to Ship' },
             { label: 'Packed', value: 'Packed' },
             { label: 'Dispatched', value: 'Dispatched' },
@@ -779,7 +825,7 @@ export default function DispatchManagement() {
                     <Badge variant={
                       (() => {
                         const st = (selectedDispatch.status || '').toUpperCase();
-                        if (st === 'READY TO SHIP' || st === 'PENDING') return 'info';
+                        if (st === 'READY TO SHIP' || st === 'PENDING' || st === 'PROCESSING') return 'info';
                         if (st === 'PACKED') return 'purple';
                         if (st === 'DISPATCHED' || st === 'IN_TRANSIT' || st === 'IN TRANSIT') return 'warning';
                         if (st === 'DELIVERED' || st === 'SUCCESS') return 'success';
@@ -837,11 +883,13 @@ export default function DispatchManagement() {
             <div>
               <h3 className="text-sm font-semibold text-slate-900 uppercase tracking-wider mb-3">Transport Information</h3>
               <div className="space-y-2">
-                <DrawerField label="Transporter" value={selectedDispatch.transporter} />
-                <DrawerField label="LR Number" value={<span className="font-mono text-slate-700 font-medium">{selectedDispatch.lrNumber}</span>} />
+                <DrawerField label="Transporter" value={selectedDispatch.transporter || '—'} />
+                <DrawerField label="LR Number" value={<span className="font-mono text-slate-700 font-medium">{selectedDispatch.lrNumber || '—'}</span>} />
                 <DrawerField label="Vehicle Number" value={selectedDispatch.vehicleNumber || '—'} />
                 <DrawerField label="Driver Name" value={selectedDispatch.driverName || '—'} />
                 <DrawerField label="Driver Mobile" value={selectedDispatch.driverMobile || '—'} />
+                <DrawerField label="Expected Delivery Date" value={selectedDispatch.expectedDeliveryDate ? formatDate(selectedDispatch.expectedDeliveryDate) : '—'} />
+                <DrawerField label="Transport Charges" value={`₹${(Number(selectedDispatch.transportCharges) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} />
                 {selectedDispatch.remarks && <DrawerField label="Remarks" value={selectedDispatch.remarks} />}
               </div>
             </div>
@@ -893,10 +941,6 @@ export default function DispatchManagement() {
               <div>
                 <label className="block text-sm font-medium mb-1">Dispatch Date *</label>
                 <input type="date" value={newDate} onChange={e => setNewDate(e.target.value)} className="w-full border border-slate-200 rounded-lg px-3 py-2" />
-              </div>
-              <div>
-                <label className="block text-sm font-medium mb-1">Expected Delivery Date</label>
-                <input type="date" value={newExpectedDeliveryDate} onChange={e => setNewExpectedDeliveryDate(e.target.value)} className="w-full border border-slate-200 rounded-lg px-3 py-2" />
               </div>
               <div>
                 <label className="block text-sm font-medium mb-1">Dispatch Type *</label>
@@ -997,7 +1041,8 @@ export default function DispatchManagement() {
                       <div className="fixed inset-0 z-10" onClick={() => setShowReferenceDropdown(false)} />
                       <div className="absolute z-20 w-full mt-1 bg-white border border-slate-200 rounded-lg shadow-lg max-h-60 flex flex-col overflow-y-auto p-1">
                         {allOutwards
-                          .filter(t => !['Dispatched', 'Completed', 'Cancelled'].includes(t.status))
+                          .filter(t => !['Completed', 'Cancelled'].includes(t.status))
+                          .filter(t => !dispatches.some(d => d.orderId === t.dispatchNo))
                           .filter(t => (t.dispatchNo || '').toLowerCase().includes(referenceSearch.toLowerCase()))
                           .map((record) => (
                             <div
@@ -1008,7 +1053,7 @@ export default function DispatchManagement() {
                               <span className="font-medium text-slate-900">{record.dispatchNo}</span> - {record.client}
                             </div>
                           ))}
-                        {allOutwards.filter(t => !['Dispatched', 'Completed', 'Cancelled'].includes(t.status)).filter(t => (t.dispatchNo || '').toLowerCase().includes(referenceSearch.toLowerCase())).length === 0 && (
+                        {allOutwards.filter(t => !['Completed', 'Cancelled'].includes(t.status)).filter(t => !dispatches.some(d => d.orderId === t.dispatchNo)).filter(t => (t.dispatchNo || '').toLowerCase().includes(referenceSearch.toLowerCase())).length === 0 && (
                           <div className="px-3 py-2 text-sm text-slate-500 italic">No eligible outward records found</div>
                         )}
                       </div>
@@ -1080,10 +1125,14 @@ export default function DispatchManagement() {
               {dispatchType === 'Outward Stock' && selectedReference && (
                 <>
                   <div>
+                    <label className="block text-sm font-medium mb-1">Source Warehouse</label>
+                    <input type="text" value={newWarehouse} disabled className="w-full border border-slate-200 rounded-lg px-3 py-2 bg-slate-50 text-slate-500" />
+                  </div>
+                  <div>
                     <label className="block text-sm font-medium mb-1">Customer / Client</label>
                     <input type="text" value={newCustomer} disabled className="w-full border border-slate-200 rounded-lg px-3 py-2 bg-slate-50 text-slate-500" />
                   </div>
-                  <div>
+                  <div className="md:col-span-2">
                     <label className="block text-sm font-medium mb-1">Dispatch Address</label>
                     <input type="text" value={dispatchAddress} onChange={e => setDispatchAddress(e.target.value)} className="w-full border border-slate-200 rounded-lg px-3 py-2 bg-slate-50 text-slate-500" />
                   </div>
@@ -1240,9 +1289,114 @@ export default function DispatchManagement() {
                   </div>
                 )}
               </div><div className="md:col-span-2 mt-4"><h3 className="text-sm font-semibold text-slate-700 border-b pb-2 mb-2">Transport Information</h3></div>
+              <div className="relative">
+                <label className="block text-sm font-medium mb-1">Transporter</label>
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={newTransporter}
+                    onChange={e => {
+                      setNewTransporter(e.target.value);
+                      setShowTransporterDropdown(true);
+                    }}
+                    onFocus={() => setShowTransporterDropdown(true)}
+                    placeholder="Select or enter transporter..."
+                    className="w-full border border-slate-200 rounded-lg px-3 py-2 pr-8 bg-white focus:outline-none focus:border-violet-400"
+                  />
+                  <ChevronDown
+                    className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 cursor-pointer"
+                    onClick={() => setShowTransporterDropdown(!showTransporterDropdown)}
+                  />
+                </div>
+                {showTransporterDropdown && (
+                  <>
+                    <div className="fixed inset-0 z-10" onClick={() => setShowTransporterDropdown(false)} />
+                    <div className="absolute z-20 w-full mt-1 bg-white border border-slate-200 rounded-lg shadow-lg max-h-60 flex flex-col overflow-y-auto p-1">
+                      {transporters
+                        .filter(t => t.toLowerCase().includes((newTransporter || '').toLowerCase()))
+                        .map(t => (
+                          <div
+                            key={t}
+                            className="px-3 py-2 text-sm hover:bg-slate-50 cursor-pointer rounded text-slate-700"
+                            onClick={() => {
+                              setNewTransporter(t);
+                              setShowTransporterDropdown(false);
+                            }}
+                          >
+                            {t}
+                          </div>
+                        ))}
+                      {(newTransporter || '').trim() !== '' &&
+                        !transporters.some(t => t.toLowerCase() === newTransporter.trim().toLowerCase()) && (
+                          <div
+                            className="px-3 py-2 text-sm text-violet-600 font-medium hover:bg-violet-50 cursor-pointer rounded flex items-center gap-2"
+                            onClick={() => {
+                              const added = newTransporter.trim();
+                              setTransporters(prev => [...prev, added]);
+                              setNewTransporter(added);
+                              setShowTransporterDropdown(false);
+                            }}
+                          >
+                            <Plus className="w-4 h-4" /> Add "{newTransporter.trim()}"
+                          </div>
+                        )}
+                    </div>
+                  </>
+                )}
+              </div>
               <div>
-                <label className="block text-sm font-medium mb-1">LR Number</label>
+                <label className="block text-sm font-medium mb-1">LR Number / Challan No</label>
                 <input type="text" value={newLRNumber} onChange={e => setNewLRNumber(e.target.value)} placeholder="e.g. LR-2026-45896" className="w-full border border-slate-200 rounded-lg px-3 py-2 font-mono text-sm" />
+              </div>
+              <div className="relative">
+                <label className="block text-sm font-medium mb-1">Vehicle Number</label>
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={newVehicle}
+                    onChange={e => {
+                      setNewVehicle(e.target.value);
+                      setShowVehicleDropdown(true);
+                    }}
+                    onFocus={() => setShowVehicleDropdown(true)}
+                    placeholder="e.g. TS 09 EX 1234"
+                    className="w-full border border-slate-200 rounded-lg px-3 py-2 pr-8 bg-white focus:outline-none focus:border-violet-400"
+                  />
+                  <ChevronDown
+                    className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 cursor-pointer"
+                    onClick={() => setShowVehicleDropdown(!showVehicleDropdown)}
+                  />
+                </div>
+                {showVehicleDropdown && (
+                  <>
+                    <div className="fixed inset-0 z-10" onClick={() => setShowVehicleDropdown(false)} />
+                    <div className="absolute z-20 w-full mt-1 bg-white border border-slate-200 rounded-lg shadow-lg max-h-60 flex flex-col overflow-y-auto p-1">
+                      {knownVehicles
+                        .filter(v => v.toLowerCase().includes((newVehicle || '').toLowerCase()))
+                        .map(v => (
+                          <div
+                            key={v}
+                            className="px-3 py-2 text-sm hover:bg-slate-50 cursor-pointer rounded text-slate-700"
+                            onClick={() => {
+                              setNewVehicle(v);
+                              setShowVehicleDropdown(false);
+                            }}
+                          >
+                            {v}
+                          </div>
+                        ))}
+                      {(newVehicle || '').trim() !== '' &&
+                        !knownVehicles.some(v => v.toLowerCase() === newVehicle.trim().toLowerCase()) && (
+                          <div
+                            className="px-3 py-2 text-sm text-violet-600 font-medium hover:bg-violet-50 cursor-pointer rounded flex items-center gap-2"
+                            onClick={() => setShowVehicleDropdown(false)}
+                          >
+                            <Plus className="w-4 h-4" /> Add "{newVehicle.trim()}"
+                          </div>
+                        )}
+                    </div>
+                  </>
+                )}
               </div>
               <div className="relative">
                 <label className="block text-sm font-medium mb-1">Driver Name</label>
@@ -1315,6 +1469,45 @@ export default function DispatchManagement() {
                     maxLength={10}
                   />
                 </div>
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-1">Expected Delivery Date</label>
+                <input
+                  type="date"
+                  value={newExpectedDeliveryDate}
+                  onChange={e => setNewExpectedDeliveryDate(e.target.value)}
+                  className="w-full border border-slate-200 rounded-lg px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-1">Transport Charges (₹)</label>
+                <div className="relative">
+                  <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400 font-medium">₹</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={newTransportCharges}
+                    onChange={e => setNewTransportCharges(e.target.value)}
+                    placeholder="0.00"
+                    className="w-full border border-slate-200 rounded-lg pl-7 pr-3 py-2"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-1">Dispatch Status</label>
+                <select
+                  value={newStatus}
+                  onChange={e => setNewStatus(e.target.value as Dispatch['status'])}
+                  className="w-full border border-slate-200 rounded-lg px-3 py-2 bg-white"
+                >
+                  <option value="Draft">Draft</option>
+                  <option value="Processing">Processing</option>
+                  <option value="Ready to Ship">Ready to Ship</option>
+                  <option value="Packed">Packed</option>
+                  <option value="Dispatched">Dispatched</option>
+                  <option value="Cancelled">Cancelled</option>
+                </select>
               </div>
               <div className="md:col-span-2">
                 <label className="block text-sm font-medium mb-1">Remarks</label>

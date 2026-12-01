@@ -51,22 +51,31 @@ export const outwardStockService = {
     }
   },
 
-  async add(record: OutwardStockRecord): Promise<boolean> {
+  async add(record: OutwardStockRecord): Promise<OutwardStockRecord | null> {
     try {
       const response = await apiRequest<any>('/outward-stock', {
         method: 'POST',
         bodyData: record,
       });
       if (response && response.id) {
-        return true;
+        return {
+          ...response,
+          warehouseCode: response.warehouse ? response.warehouse.code : record.warehouseCode || "",
+          warehouseName: response.warehouse ? response.warehouse.name : record.warehouseName || "",
+        };
       }
-      if (response && response.success) {
-        return true;
+      if (response && response.success && response.data) {
+        const item = response.data;
+        return {
+          ...item,
+          warehouseCode: item.warehouse ? item.warehouse.code : record.warehouseCode || "",
+          warehouseName: item.warehouse ? item.warehouse.name : record.warehouseName || "",
+        };
       }
-      return false;
+      return null;
     } catch (e) {
       console.error("Failed to save outward stock:", e);
-      return false;
+      return null;
     }
   }
 };

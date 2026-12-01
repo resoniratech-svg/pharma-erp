@@ -270,6 +270,10 @@ interface DbDispatch {
   vehicleNumber: string | null;
   driverName: string | null;
   driverMobile: string | null;
+  expectedDeliveryDate?: string | null;
+  transportCharges?: number | null;
+  warehouseId?: number | null;
+  dispatchDate?: string | null;
   remarks: string | null;
   createdBy: string | null;
   createdDate: string | null;
@@ -308,14 +312,20 @@ interface DbChallan {
 }
 
 function mapDispatchToUi(db: DbDispatch): any {
+  const formattedExpected = db.expectedDeliveryDate
+    ? String(db.expectedDeliveryDate).includes('T')
+      ? String(db.expectedDeliveryDate).split('T')[0]
+      : String(db.expectedDeliveryDate)
+    : '';
   return {
     id: String(db.id),
     dispatchId: db.dispatchNo || `DSP-${db.id}`,
-    date: db.createdDate || new Date().toISOString().split('T')[0],
+    date: db.createdDate || (db.dispatchDate ? String(db.dispatchDate).split('T')[0] : new Date().toISOString().split('T')[0]),
     dispatchType: db.dispatchType || 'Outward Stock',
     orderId: db.orderId || '',
     client: db.customerName || '',
     sourceWarehouse: db.sourceWarehouse || '',
+    warehouseId: db.warehouseId || undefined,
     totalItems: db.totalItems || 0,
     totalQuantity: db.quantity || db.totalQuantity || 0,
     status: db.status || 'Ready to Ship',
@@ -325,6 +335,8 @@ function mapDispatchToUi(db: DbDispatch): any {
     vehicleNumber: db.vehicleNumber || '',
     driverName: db.driverName || '',
     driverMobile: db.driverMobile || '',
+    expectedDeliveryDate: formattedExpected,
+    transportCharges: Number(db.transportCharges) || 0,
     remarks: db.remarks || '',
     createdBy: db.createdBy || '',
     createdDate: db.createdDate || '',
@@ -419,12 +431,19 @@ export const transportChallanService = {
           orderId: newDispatch.orderId,
           customerName: newDispatch.client,
           sourceWarehouse: newDispatch.sourceWarehouse,
+          warehouseId: newDispatch.warehouseId || undefined,
+          dispatchDate: newDispatch.date || undefined,
           totalItems: newDispatch.totalItems,
           quantity: newDispatch.totalQuantity,
+          totalQuantity: newDispatch.totalQuantity,
           status: newDispatch.status === 'Ready to Ship' ? 'PENDING' : newDispatch.status,
+          transporter: newDispatch.transporter,
           lrNumber: newDispatch.lrNumber,
+          vehicleNumber: newDispatch.vehicleNumber,
           driverName: newDispatch.driverName,
           driverMobile: newDispatch.driverMobile,
+          expectedDeliveryDate: newDispatch.expectedDeliveryDate || null,
+          transportCharges: Number(newDispatch.transportCharges) || 0,
           remarks: newDispatch.remarks,
           createdBy: newDispatch.createdBy,
           createdDate: newDispatch.createdDate,
