@@ -55,8 +55,35 @@ interface OrderProduct {
   availableQty: number;
   dispatchQty: number;
   orderedQty?: number;
+  rate?: number;
   batchAllocations?: BatchAllocation[];
 }
+
+const resolveProductRate = (
+  productCode?: string,
+  productName?: string,
+  explicitRate?: number | string
+): number => {
+  const numExplicit = Number(explicitRate);
+  if (!isNaN(numExplicit) && numExplicit > 0) return numExplicit;
+
+  const productsCache = productService.getProducts();
+  const matchedProd = productsCache.find(
+    (p: any) =>
+      (productCode && p.code === productCode) ||
+      (productName && p.name?.toLowerCase() === productName.toLowerCase())
+  );
+  if (matchedProd && Number(matchedProd.ptr) > 0) {
+    return Number(matchedProd.ptr);
+  }
+
+  const matchedInv = inventoryService.getAll().find(
+    (i) =>
+      (productCode && i.productCode === productCode) ||
+      (productName && i.productName?.toLowerCase() === productName.toLowerCase())
+  );
+  return matchedInv ? Number(matchedInv.ptr) || 0 : 0;
+};
 
 const sortFefoInventory = (records: InventoryRecord[]) => {
   return [...records].sort((a, b) => {
@@ -158,6 +185,7 @@ interface Dispatch {
   driverMobile?: string;
   expectedDeliveryDate?: string;
   transportCharges?: number;
+  totalValue?: number;
   remarks?: string;
   createdBy: string;
   createdDate: string;
@@ -394,12 +422,15 @@ export default function DispatchManagement() {
       const foundBatch = batchesCache.find((b: any) => String(b.id) === String(p.batchId) || b.batchNo === p.batchNo);
       const foundProduct = productsCache.find((prod: any) => String(prod.id) === String(p.productId) || prod.name === p.productName);
       const qty = p.dispatchQty ?? p.quantity ?? 0;
+      const resolvedName = p.productName || p.product || p.product?.name || foundProduct?.name || `Product ${p.productId || ''}`;
+      const resolvedCode = p.productCode || foundProduct?.code;
       return {
-        productName: p.productName || p.product || p.product?.name || foundProduct?.name || `Product ${p.productId || ''}`,
-        productCode: p.productCode || foundProduct?.code,
+        productName: resolvedName,
+        productCode: resolvedCode,
         batchNo: p.batchNo || p.batchNumber || p.batch?.batchNumber || foundBatch?.batchNo || foundBatch?.batchNumber || (p.batchId ? `Batch ${p.batchId}` : '-'),
         availableQty: p.availableQty ?? p.stock ?? p.quantity ?? 0,
         dispatchQty: qty,
+        rate: resolveProductRate(resolvedCode, resolvedName, p.rate ?? p.ptr),
         batchAllocations: p.batchAllocations || (p.batchId || p.batchNo ? [{
           batchNo: p.batchNo || p.batchNumber || p.batch?.batchNumber || foundBatch?.batchNo || foundBatch?.batchNumber || '',
           batchId: p.batchId ? Number(p.batchId) : (foundBatch ? Number(foundBatch.id) : undefined),
@@ -466,19 +497,24 @@ export default function DispatchManagement() {
       setNewWarehouse(record.fromWarehouseName);
       setDestinationWarehouse(record.toWarehouseName);
 
-      const mappedProducts = (record.items || []).map((item: any) => ({
-        productName: item.productName || item.product?.name || `Product ${item.productId}`,
-        productCode: item.productCode || item.product?.code,
-        batchNo: item.batchNo || item.batch?.batchNumber || `Batch ${item.batchId}`,
-        availableQty: Number(item.quantity) || 0,
-        dispatchQty: Number(item.quantity) || 0,
-        batchAllocations: [{
-          batchNo: item.batchNo || item.batch?.batchNumber || '',
-          batchId: item.batchId ? Number(item.batchId) : undefined,
+      const mappedProducts = (record.items || []).map((item: any) => {
+        const pName = item.productName || item.product?.name || `Product ${item.productId}`;
+        const pCode = item.productCode || item.product?.code;
+        return {
+          productName: pName,
+          productCode: pCode,
+          batchNo: item.batchNo || item.batch?.batchNumber || `Batch ${item.batchId}`,
           availableQty: Number(item.quantity) || 0,
           dispatchQty: Number(item.quantity) || 0,
-        }],
-      }));
+          rate: resolveProductRate(pCode, pName, item.rate ?? item.ptr ?? item.product?.ptr),
+          batchAllocations: [{
+            batchNo: item.batchNo || item.batch?.batchNumber || '',
+            batchId: item.batchId ? Number(item.batchId) : undefined,
+            availableQty: Number(item.quantity) || 0,
+            dispatchQty: Number(item.quantity) || 0,
+          }],
+        };
+      });
 
       if (mappedProducts.length > 0) {
         setNewProducts(aggregateProductsByName(mappedProducts));
@@ -488,9 +524,11 @@ export default function DispatchManagement() {
         if (sourceInv.length === 1) {
           setNewProducts([{
             productName: sourceInv[0].productName,
+            productCode: sourceInv[0].productCode,
             batchNo: sourceInv[0].batchNo,
             availableQty: sourceInv[0].availableQty,
             dispatchQty: sourceInv[0].availableQty,
+            rate: resolveProductRate(sourceInv[0].productCode, sourceInv[0].productName, sourceInv[0].ptr),
           }]);
         } else {
           setNewProducts([]);
@@ -544,7 +582,7 @@ export default function DispatchManagement() {
     
     if (dispatchType === 'Distributor Order' && selectedReference) {
       const whId = String(wh.id);
-      const groupedOrderItems = new Map<string, { productCode?: string; productName: string; quantity: number }>();
+      const groupedOrderItems = new Map<string, { productCode?: string; productName: string; quantity: number; rate?: number }>();
 
       (selectedReference.items || []).forEach((p: any) => {
         const key = (p.productCode || p.productName || p.product || '').trim().toLowerCase();
@@ -554,6 +592,7 @@ export default function DispatchManagement() {
             productCode: p.productCode,
             productName: p.productName || p.product || p.productCode || 'Product',
             quantity: Number(p.quantity) || 0,
+            rate: Number(p.ptr ?? p.rate) || 0,
           });
         } else {
           existing.quantity += Number(p.quantity) || 0;
@@ -573,14 +612,17 @@ export default function DispatchManagement() {
         const totalAvailable = inv.reduce((sum, stock) => sum + stock.availableQty, 0);
         const dispatchQty = Math.min(p.quantity, totalAvailable);
         const allocations = allocateFefoBatches(p.productCode, whId, dispatchQty, p.productName);
+        const pName = inv[0]?.productName || p.productName;
+        const pCode = p.productCode || inv[0]?.productCode;
 
         mapped.push({
-          productName: inv[0]?.productName || p.productName,
-          productCode: p.productCode || inv[0]?.productCode,
+          productName: pName,
+          productCode: pCode,
           batchNo: allocations[0]?.batchNo || '',
           availableQty: totalAvailable,
           dispatchQty,
           orderedQty: p.quantity,
+          rate: resolveProductRate(pCode, pName, p.rate || inv[0]?.ptr),
           batchAllocations: allocations,
         });
       });
@@ -620,6 +662,18 @@ export default function DispatchManagement() {
     updated[index].dispatchQty = qty;
     setNewProducts(updated);
   };
+
+  const autoCalculatedSummary = useMemo(() => {
+    const totalItems = newProducts.length;
+    const totalQuantity = newProducts.reduce((acc, curr) => acc + (Number(curr.dispatchQty) || 0), 0);
+    const itemsValue = newProducts.reduce(
+      (acc, curr) => acc + ((Number(curr.dispatchQty) || 0) * (Number(curr.rate) || 0)),
+      0
+    );
+    const transportCharges = Math.max(0, parseFloat(newTransportCharges) || 0);
+    const totalValue = itemsValue + transportCharges;
+    return { totalItems, totalQuantity, itemsValue, transportCharges, totalValue };
+  }, [newProducts, newTransportCharges]);
 
   const filteredData = useMemo(() => {
     return dispatches.filter((item) => {
@@ -793,6 +847,7 @@ export default function DispatchManagement() {
         distributorCode: selectedReference?.distributorCode,
         distributorName: newCustomer,
         sourceWarehouse: newWarehouse,
+        warehouseId: whId ? Number(whId) : undefined,
         products: finalProducts,
         transporter: tTransporter,
         lrNumber: tLR,
@@ -802,6 +857,9 @@ export default function DispatchManagement() {
         remarks: tRemarks,
         totalItems: finalProducts.length,
         totalQuantity: totalQty,
+        transportCharges: tTransportCharges,
+        totalValue: autoCalculatedSummary.totalValue,
+        status: newStatus || 'Ready to Ship',
         orderData: selectedReference,
         expectedDeliveryDate: newExpectedDeliveryDate
       };
@@ -840,6 +898,7 @@ export default function DispatchManagement() {
       driverMobile: tMobile,
       expectedDeliveryDate: newExpectedDeliveryDate || undefined,
       transportCharges: tTransportCharges,
+      totalValue: autoCalculatedSummary.totalValue,
       remarks: tRemarks,
       createdBy: currentUser?.fullName || 'System User',
       createdDate: formatDate(new Date().toISOString().split('T')[0])
@@ -1039,6 +1098,31 @@ export default function DispatchManagement() {
               <div className="space-y-2">
                 <DrawerField label="Total Items" value={selectedDispatch.totalItems} />
                 <DrawerField label="Total Quantity" value={<span className="font-semibold text-slate-900">{selectedDispatch.totalQuantity}</span>} />
+                {(() => {
+                  const itemsSubtotal = (selectedDispatch.products || []).reduce((sum: number, p: any) => {
+                    const qty = Number(p.dispatchQty ?? p.quantity ?? p.qty ?? 0);
+                    const rate = resolveProductRate(p.productCode, p.productName, p.rate ?? p.ptr);
+                    return sum + qty * rate;
+                  }, 0);
+                  const transportAmt = Number(selectedDispatch.transportCharges) || 0;
+                  const computedTotal = itemsSubtotal + transportAmt;
+                  return (
+                    <>
+                      <DrawerField
+                        label="Items Subtotal"
+                        value={`₹${itemsSubtotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                      />
+                      <DrawerField
+                        label="Transport Charges"
+                        value={`₹${transportAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                      />
+                      <DrawerField
+                        label="Total Value"
+                        value={<span className="font-semibold text-violet-700">₹{computedTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>}
+                      />
+                    </>
+                  );
+                })()}
                 <DrawerField label="Created By" value={selectedDispatch.createdBy} />
                 <DrawerField label="Created Date" value={selectedDispatch.createdDate} />
               </div>
@@ -1399,7 +1483,8 @@ export default function DispatchManagement() {
                                         productCode: inv.productCode,
                                         batchNo: inv.batchNo,
                                         availableQty: inv.availableQty,
-                                        dispatchQty: inv.availableQty
+                                        dispatchQty: inv.availableQty,
+                                        rate: resolveProductRate(inv.productCode, inv.productName, inv.ptr),
                                       }]));
                                       setSelectedInventoryId('');
                                     }
@@ -1421,9 +1506,21 @@ export default function DispatchManagement() {
                         )}
                         <tr className="bg-slate-50 font-semibold text-slate-900 border-t border-slate-200">
                           <td colSpan={1} className="py-2 px-3 text-right">Total Summary:</td>
-                          <td className="py-2 px-3 text-right text-slate-500 font-normal">{newProducts.length} Items</td>
-                          <td className="py-2 px-3 text-right text-lg text-violet-700">{newProducts.reduce((acc, curr) => acc + curr.dispatchQty, 0)}</td>
+                          <td className="py-2 px-3 text-right text-slate-500 font-normal">{autoCalculatedSummary.totalItems} Items</td>
+                          <td className="py-2 px-3 text-right text-lg text-violet-700">{autoCalculatedSummary.totalQuantity}</td>
                           <td></td>
+                        </tr>
+                        <tr className="bg-slate-50/80 text-xs text-slate-600 border-t border-slate-100">
+                          <td colSpan={4} className="py-2 px-3 text-right">
+                            Items: <span className="font-medium text-slate-800">₹{autoCalculatedSummary.itemsValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                            {autoCalculatedSummary.transportCharges > 0 && (
+                              <> + Transport: <span className="font-medium text-slate-800">₹{autoCalculatedSummary.transportCharges.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></>
+                            )}
+                            {' '}• Total Value:{' '}
+                            <span className="font-bold text-violet-700 text-sm">
+                              ₹{autoCalculatedSummary.totalValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </span>
+                          </td>
                         </tr>
                       </tbody>
                     </table>
@@ -1657,6 +1754,39 @@ export default function DispatchManagement() {
               <div className="md:col-span-2">
                 <label className="block text-sm font-medium mb-1">Remarks</label>
                 <textarea value={newRemarks} onChange={e => setNewRemarks(e.target.value)} placeholder="Optional (Max 250 characters)" maxLength={250} className="w-full border border-slate-200 rounded-lg px-3 py-2 h-20 resize-none"></textarea>
+              </div>
+              <div className="md:col-span-2 bg-slate-50 p-4 rounded-xl border border-slate-200 grid grid-cols-1 md:grid-cols-3 gap-4 mt-2">
+                <div>
+                  <span className="block text-xs font-medium text-slate-500 uppercase tracking-wider mb-1">
+                    Total Items
+                  </span>
+                  <span className="text-lg font-bold text-slate-900">
+                    {autoCalculatedSummary.totalItems}
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-xs font-medium text-slate-500 uppercase tracking-wider mb-1">
+                    Total Quantity
+                  </span>
+                  <span className="text-lg font-bold text-slate-900">
+                    {autoCalculatedSummary.totalQuantity.toLocaleString()}
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-xs font-medium text-slate-500 uppercase tracking-wider mb-1">
+                    Total Value
+                  </span>
+                  <div className="flex flex-col">
+                    <span className="text-lg font-bold text-violet-700">
+                      ₹{autoCalculatedSummary.totalValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                    {autoCalculatedSummary.transportCharges > 0 && (
+                      <span className="text-xs text-slate-500 font-medium">
+                        (Items: ₹{autoCalculatedSummary.itemsValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} + Transport: ₹{autoCalculatedSummary.transportCharges.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+                      </span>
+                    )}
+                  </div>
+                </div>
               </div>
             </div>
 

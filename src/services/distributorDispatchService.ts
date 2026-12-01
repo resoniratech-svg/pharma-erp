@@ -39,6 +39,7 @@ export const distributorDispatchService = {
       distributorCode,
       distributorName,
       sourceWarehouse,
+      warehouseId,
       products,
       transporter,
       lrNumber,
@@ -48,6 +49,9 @@ export const distributorDispatchService = {
       remarks,
       totalItems,
       totalQuantity,
+      transportCharges,
+      totalValue,
+      status,
       orderData, // The raw order object passed from UI
       expectedDeliveryDate
     } = dispatchData;
@@ -62,9 +66,12 @@ export const distributorDispatchService = {
           customerName: client,
           dispatchType: dispatchType,
           sourceWarehouse: sourceWarehouse,
+          warehouseId: warehouseId || undefined,
+          dispatchDate: date || undefined,
           totalItems: totalItems,
           quantity: totalQuantity,
-          status: "PENDING",
+          totalQuantity: totalQuantity,
+          status: status && status !== 'Ready to Ship' ? status : "PENDING",
           remarks: remarks || "",
           driverName: driverName || "",
           driverMobile: driverMobile || "",
@@ -72,6 +79,7 @@ export const distributorDispatchService = {
           transporter: transporter || "",
           vehicleNumber: vehicleNumber || "",
           expectedDeliveryDate: expectedDeliveryDate || null,
+          transportCharges: Number(transportCharges) || 0,
           products: products
         }
       });
@@ -90,12 +98,15 @@ export const distributorDispatchService = {
       distributorCode,
       distributorName,
       dispatchDate: date,
-      dispatchStatus: 'Ready to Ship',
+      dispatchStatus: status || 'Ready to Ship',
       podStatus: 'Pending',
       sourceWarehouse,
+      warehouseId,
       totalItems,
       totalQuantity,
-      status: 'Ready to Ship',
+      transportCharges: Number(transportCharges) || 0,
+      totalValue: Number(totalValue) || 0,
+      status: status || 'Ready to Ship',
       products,
       transporter,
       lrNumber,
