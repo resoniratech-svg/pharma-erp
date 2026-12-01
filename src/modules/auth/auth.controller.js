@@ -88,7 +88,7 @@ const me = async (req, res) => {
 
 const updateProfile = async (req, res) => {
   try {
-    const { name, email, mobile, profileImage, currentPassword, newPassword } = req.body;
+    const { name, email, mobile, address, profileImage, currentPassword, newPassword } = req.body;
     const prisma = require("../../config/db");
     const bcrypt = require("bcrypt");
 
@@ -140,6 +140,26 @@ const updateProfile = async (req, res) => {
           mobile: updateData.mobile || user.mr.mobile,
         }
       });
+    }
+
+    if (user.role === "DISTRIBUTOR" || user.linkedDistributorCode) {
+      const dist = await prisma.distributor.findFirst({
+        where: user.linkedDistributorCode
+          ? { code: user.linkedDistributorCode }
+          : { email: user.email },
+      });
+      if (dist) {
+        const distUpdate = {
+          name: updateData.name,
+          email: updateData.email,
+          mobile: updateData.mobile || dist.mobile,
+        };
+        if (address !== undefined) distUpdate.address = address;
+        await prisma.distributor.update({
+          where: { id: dist.id },
+          data: distUpdate,
+        });
+      }
     }
 
     res.status(200).json({

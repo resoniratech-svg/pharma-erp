@@ -1,4 +1,55 @@
 const repository = require("./distributor.repository");
+const prisma = require("../../config/db");
+const bcrypt = require("bcrypt");
+
+const syncDistributorUser = async (distributor, data = {}) => {
+  const { password, email, emailAddress, mobile, mobileNumber, status, name } = data;
+  const resolvedEmail = (emailAddress || email || distributor.email || "").trim().toLowerCase();
+  const resolvedMobile = mobileNumber || mobile || distributor.mobile || null;
+  const resolvedName = name || distributor.name;
+  const resolvedActive = (status || distributor.status) !== "Inactive";
+
+  const existingUser = await prisma.user.findFirst({
+    where: {
+      OR: [
+        { linkedDistributorCode: distributor.code },
+        ...(resolvedEmail ? [{ email: resolvedEmail }] : []),
+      ],
+    },
+  });
+
+  if (existingUser) {
+    const userUpdate = {
+      name: resolvedName,
+      role: "DISTRIBUTOR",
+      linkedDistributorCode: distributor.code,
+      isActive: resolvedActive,
+    };
+    if (resolvedMobile) userUpdate.mobile = resolvedMobile;
+    if (resolvedEmail && existingUser.email !== resolvedEmail) {
+      const emailTaken = await prisma.user.findUnique({ where: { email: resolvedEmail } });
+      if (!emailTaken) userUpdate.email = resolvedEmail;
+    }
+    if (password) {
+      userUpdate.password = await bcrypt.hash(password, 10);
+    }
+    await prisma.user.update({ where: { id: existingUser.id }, data: userUpdate });
+  } else if (password) {
+    const fallbackEmail = resolvedEmail || `${distributor.code.toLowerCase()}@distributor.local`;
+    const hashedPassword = await bcrypt.hash(password, 10);
+    await prisma.user.create({
+      data: {
+        name: resolvedName,
+        email: fallbackEmail,
+        password: hashedPassword,
+        role: "DISTRIBUTOR",
+        mobile: resolvedMobile,
+        linkedDistributorCode: distributor.code,
+        isActive: resolvedActive,
+      },
+    });
+  }
+};
 
 const getDistributorsService = async () => {
   return repository.getDistributorsRepo();
@@ -20,11 +71,29 @@ const createDistributorService = async (data) => {
     data.code = `DIST-${String(maxNumber + 1).padStart(3, "0")}`;
   }
 
-  return repository.createDistributorRepo(data);
+  const created = await repository.createDistributorRepo(data);
+
+  if (data.password) {
+    try {
+      await syncDistributorUser(created, data);
+    } catch (err) {
+      console.error("Failed to create user record for distributor:", err);
+    }
+  }
+
+  return created;
 };
 
 const updateDistributorService = async (id, data) => {
-  return repository.updateDistributorRepo(id, data);
+  const updated = await repository.updateDistributorRepo(id, data);
+
+  try {
+    await syncDistributorUser(updated, data);
+  } catch (err) {
+    console.error("Failed to update user record for distributor:", err);
+  }
+
+  return updated;
 };
 
 module.exports = {

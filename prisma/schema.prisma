@@ -908,6 +908,7 @@ model Distributor {
   email         String?
   status        String       @default("Active")
   state         String?
+  address       String?
   drugLicenseNumber String?
   companyPan    String?
   bankName      String?

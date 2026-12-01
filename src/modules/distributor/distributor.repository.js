@@ -17,6 +17,7 @@ const createDistributorRepo = async (data) => {
       mobile: data.mobileNumber || data.mobile || null,
       email: data.emailAddress || data.email || null,
       state: data.state || null,
+      address: data.address || null,
       status: data.status || "Active",
       drugLicenseNumber: data.drugLicenseNumber || data.dlNumber || null,
       companyPan: data.companyPan || null,
@@ -35,6 +36,7 @@ const updateDistributorRepo = async (id, data) => {
   if (data.mobileNumber !== undefined || data.mobile !== undefined) updateData.mobile = data.mobileNumber || data.mobile;
   if (data.emailAddress !== undefined || data.email !== undefined) updateData.email = data.emailAddress || data.email;
   if (data.state !== undefined) updateData.state = data.state;
+  if (data.address !== undefined) updateData.address = data.address;
   if (data.status !== undefined) updateData.status = data.status;
   if (data.drugLicenseNumber !== undefined || data.dlNumber !== undefined) updateData.drugLicenseNumber = data.drugLicenseNumber || data.dlNumber;
   if (data.companyPan !== undefined) updateData.companyPan = data.companyPan;

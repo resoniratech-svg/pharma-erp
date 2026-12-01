@@ -156,6 +156,15 @@ const loginUser = async (
     }
   );
 
+  let distributor = null;
+  if (user.role === "DISTRIBUTOR" || user.linkedDistributorCode) {
+    distributor = await prisma.distributor.findFirst({
+      where: user.linkedDistributorCode
+        ? { code: user.linkedDistributorCode }
+        : { email: user.email },
+    });
+  }
+
   return {
     token,
     user: {
@@ -170,6 +179,19 @@ const loginUser = async (
       employeeCode: user.employee ? user.employee.employeeCode : null,
       mrId: user.mr ? user.mr.id : null,
     },
+    distributor: distributor
+      ? {
+          id: distributor.id,
+          code: distributor.code,
+          name: distributor.name,
+          address: distributor.address || "",
+          state: distributor.state || "",
+          mobile: distributor.mobile || "",
+          email: distributor.email || "",
+          drugLicenseNumber: distributor.drugLicenseNumber || "",
+          companyPan: distributor.companyPan || "",
+        }
+      : null,
     employee: user.employee
       ? {
           id: user.employee.id,
@@ -205,6 +227,9 @@ const getCurrentUser = async (userId) => {
       name: true,
       email: true,
       role: true,
+      mobile: true,
+      linkedDistributorCode: true,
+      linkedRetailerCode: true,
       isActive: true,
       createdAt: true,
       employee: true, // INCLUDE EMPLOYEE META DATA
@@ -215,7 +240,16 @@ const getCurrentUser = async (userId) => {
     throw new Error("User not found");
   }
 
-  return user;
+  let distributor = null;
+  if (user.role === "DISTRIBUTOR" || user.linkedDistributorCode) {
+    distributor = await prisma.distributor.findFirst({
+      where: user.linkedDistributorCode
+        ? { code: user.linkedDistributorCode }
+        : { email: user.email },
+    });
+  }
+
+  return { ...user, distributor };
 };
 
 const forgotPassword = async (email) => {
