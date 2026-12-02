@@ -162,6 +162,7 @@ model Product {
   warehouseTransferItems WarehouseTransferItem[]
   countryPricings        CountryPricing[]
   distributorStocks      DistributorStock[]
+  retailerStocks         RetailerStock[]
 }
 
 model Batch {
@@ -415,6 +416,7 @@ model Retailer {
   invoices          Invoice[]
   stockist          Stockist        @relation(fields: [stockistId], references: [id])
   orders            RetailerOrder[]
+  retailerStocks    RetailerStock[]
 }
 
 model Invoice {
@@ -512,6 +514,23 @@ model DistributorStock {
   product                Product   @relation(fields: [productId], references: [id])
 
   @@unique([stockistId, productId])
+}
+
+model RetailerStock {
+  id             Int       @id @default(autoincrement())
+  companyId      Int       @default(1)
+  retailerId     Int
+  productId      Int
+  quantity       Int       @default(0)
+  reorderLevel   Int       @default(50)
+  lastBatchNo    String?
+  lastExpiryDate DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @default(now()) @updatedAt
+  retailer       Retailer  @relation(fields: [retailerId], references: [id])
+  product        Product   @relation(fields: [productId], references: [id])
+
+  @@unique([retailerId, productId])
 }
 
 model AccountGroup {

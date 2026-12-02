@@ -179,7 +179,6 @@ const getDistributorStock = async (req, res) => {
       where = {
         stockistId: scope.retailer.stockistId,
         isAvailableForRetailer: true,
-        quantity: { gt: 0 },
       };
     } else {
       return res.status(200).json({ success: true, data: [] });

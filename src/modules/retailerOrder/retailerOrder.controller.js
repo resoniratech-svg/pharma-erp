@@ -1,6 +1,7 @@
 const prisma = require("../../config/db");
 const service = require("./retailerOrder.service");
 const { resolveUserScope, canAccessRetailerOrder } = require("../../utils/accessScope");
+const { syncApprovedOrdersToDistributorStock } = require("../distributorStock/distributorStock.controller");
 
 const ensureStockistForDistributor = async (scope) => {
   if (scope.stockist) return scope.stockist;
@@ -57,7 +58,10 @@ const createRetailerOrder = async (req, res) => {
         return res.status(403).json({ success: false, message: "No retailer profile linked to this account." });
       }
       retailerId = scope.retailer.id;
-      if (!stockistId) {
+      // Lock retailer orders to the distributor linked to this retailer whenever assigned
+      if (scope.retailer.stockistId) {
+        stockistId = scope.retailer.stockistId;
+      } else if (!stockistId) {
         const distCode = req.body.distributorCode || req.body.stockistCode;
         if (distCode) {
           const s = await prisma.stockist.findFirst({ where: { code: distCode } });
@@ -67,7 +71,6 @@ const createRetailerOrder = async (req, res) => {
           const s = await prisma.stockist.findFirst({ where: { name: req.body.distributorName } });
           if (s) stockistId = s.id;
         }
-        if (!stockistId) stockistId = scope.retailer.stockistId;
       }
     } else {
       // Admin / MR / other staff resolution
@@ -342,11 +345,17 @@ const updateRetailerOrder = async (req, res) => {
     const isDistributorPurchaseOrder = Boolean(
       existing.stockistId && !existing.retailerId && !existing.chemistId && !existing.hospitalId
     );
+    const isRetailerOrderToDistributor = Boolean(existing.retailerId && existing.stockistId);
     const incomingStatusUpper =
       req.body.status !== undefined ? String(req.body.status).trim().toUpperCase() : "";
     const existingStatusUpper = String(existing.status || "").trim().toUpperCase();
     const shouldTransferDistributorStock =
       isDistributorPurchaseOrder &&
+      APPROVAL_STATUSES.has(incomingStatusUpper) &&
+      !existing.stockTransferred &&
+      !ALREADY_TRANSFERRED_STATUSES.has(existingStatusUpper);
+    const shouldTransferRetailerStock =
+      isRetailerOrderToDistributor &&
       APPROVAL_STATUSES.has(incomingStatusUpper) &&
       !existing.stockTransferred &&
       !ALREADY_TRANSFERRED_STATUSES.has(existingStatusUpper);
@@ -356,6 +365,19 @@ const updateRetailerOrder = async (req, res) => {
         success: false,
         message: "Only Super Admin or authorized operations staff can approve distributor orders.",
       });
+    }
+
+    if (shouldTransferRetailerStock) {
+      const canApproveRetailerOrder =
+        scope.isAdmin ||
+        scope.isOperationalStaff ||
+        (scope.isDistributor && (await ensureStockistForDistributor(scope))?.id === existing.stockistId);
+      if (!canApproveRetailerOrder) {
+        return res.status(403).json({
+          success: false,
+          message: "Only the distributor linked to this retailer can approve this order.",
+        });
+      }
     }
 
     if (shouldTransferDistributorStock) {
@@ -464,6 +486,109 @@ const updateRetailerOrder = async (req, res) => {
               quantity: { increment: requestedQty },
               ...(pickedBatchNo ? { lastBatchNo: pickedBatchNo } : {}),
               ...(pickedExpiryDate ? { lastExpiryDate: pickedExpiryDate } : {}),
+            },
+          });
+        }
+
+        return tx.retailerOrder.update({
+          where: { id },
+          data: {
+            ...updateData,
+            stockTransferred: true,
+          },
+          include: {
+            retailer: true,
+            chemist: true,
+            hospital: true,
+            stockist: true,
+            orderItems: { include: { product: true } },
+          },
+        });
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: result,
+      });
+    }
+
+    if (shouldTransferRetailerStock) {
+      await syncApprovedOrdersToDistributorStock(existing.stockistId);
+
+      const result = await prisma.$transaction(async (tx) => {
+        const order = await tx.retailerOrder.findUnique({
+          where: { id },
+          include: {
+            orderItems: {
+              include: { product: true },
+            },
+          },
+        });
+        if (!order) {
+          throw new Error("Order not found");
+        }
+        const currentStatusUpper = String(order.status || "").trim().toUpperCase();
+        if (order.stockTransferred || ALREADY_TRANSFERRED_STATUSES.has(currentStatusUpper)) {
+          return tx.retailerOrder.update({
+            where: { id },
+            data: updateData,
+            include: {
+              retailer: true,
+              chemist: true,
+              hospital: true,
+              stockist: true,
+              orderItems: { include: { product: true } },
+            },
+          });
+        }
+
+        for (const item of order.orderItems || []) {
+          const requestedQty = Number(item.quantity || 0);
+          if (requestedQty <= 0) continue;
+
+          const distStock = await tx.distributorStock.findUnique({
+            where: {
+              stockistId_productId: {
+                stockistId: order.stockistId,
+                productId: item.productId,
+              },
+            },
+          });
+
+          const available = Number(distStock?.quantity || 0);
+          if (!distStock || available < requestedQty) {
+            const pName = item.product?.name || `Product #${item.productId}`;
+            const pCode = item.product?.code ? ` (${item.product.code})` : "";
+            throw new Error(
+              `Insufficient distributor stock for ${pName}${pCode}: requested ${requestedQty}, available ${available}.`
+            );
+          }
+
+          await tx.distributorStock.update({
+            where: { id: distStock.id },
+            data: { quantity: available - requestedQty },
+          });
+
+          await tx.retailerStock.upsert({
+            where: {
+              retailerId_productId: {
+                retailerId: order.retailerId,
+                productId: item.productId,
+              },
+            },
+            create: {
+              companyId: order.companyId || 1,
+              retailerId: order.retailerId,
+              productId: item.productId,
+              quantity: requestedQty,
+              reorderLevel: item.product?.reorderLevel ?? 50,
+              lastBatchNo: distStock.lastBatchNo || null,
+              lastExpiryDate: distStock.lastExpiryDate || null,
+            },
+            update: {
+              quantity: { increment: requestedQty },
+              ...(distStock.lastBatchNo ? { lastBatchNo: distStock.lastBatchNo } : {}),
+              ...(distStock.lastExpiryDate ? { lastExpiryDate: distStock.lastExpiryDate } : {}),
             },
           });
         }

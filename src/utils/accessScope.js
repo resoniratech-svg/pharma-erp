@@ -82,16 +82,16 @@ async function findMatchingStockist(user, distributor) {
 
 async function findMatchingRetailer(user) {
   if (!user) return null;
-  if (user.linkedRetailerCode) {
+  if (isRealIdentifier(user.linkedRetailerCode)) {
     const byCode = await prisma.retailer.findFirst({
       where: { code: user.linkedRetailerCode },
     });
     if (byCode) return byCode;
   }
   const orClauses = [];
-  if (user.email) orClauses.push({ email: { equals: user.email, mode: "insensitive" } });
-  if (user.mobile) orClauses.push({ mobile: user.mobile });
-  if (user.name) orClauses.push({ name: { equals: user.name, mode: "insensitive" } });
+  if (isRealIdentifier(user.email)) orClauses.push({ email: { equals: user.email, mode: "insensitive" } });
+  if (isRealIdentifier(user.mobile)) orClauses.push({ mobile: user.mobile });
+  if (isRealIdentifier(user.name)) orClauses.push({ name: { equals: user.name, mode: "insensitive" } });
   if (orClauses.length === 0) return null;
   return prisma.retailer.findFirst({ where: { OR: orClauses } });
 }
