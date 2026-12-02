@@ -138,7 +138,7 @@ export default function Orders() {
   useEffect(() => {
     orderService.loadOrders().then(allOrders => {
       if (allOrders && allOrders.length > 0) {
-        setOrders(allOrders);
+        setOrders(allOrders.filter((o: any) => o.isDistributorOrder !== false));
       }
     });
     distributorMasterService.load().then(list => {

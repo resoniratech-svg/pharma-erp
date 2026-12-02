@@ -91,7 +91,7 @@ export default function DistributorOrders() {
   useEffect(() => {
     inventoryService.loadInventory().catch(() => []);
     orderService.loadOrders().then(allOrders => {
-      const nonDraft = allOrders.filter((o: any) => o.status !== 'Draft');
+      const nonDraft = allOrders.filter((o: any) => o.status !== 'Draft' && o.isDistributorOrder !== false);
       nonDraft.sort((a: any, b: any) => parseOrderDate(b.date) - parseOrderDate(a.date));
       setOrders(nonDraft);
     });
@@ -318,7 +318,7 @@ export default function DistributorOrders() {
         inventoryService.loadInventory().catch(() => []),
         orderService.loadOrders(),
       ]);
-      const nonDraft = refreshedOrders.filter((o: any) => o.status !== 'Draft');
+      const nonDraft = refreshedOrders.filter((o: any) => o.status !== 'Draft' && o.isDistributorOrder !== false);
       nonDraft.sort((a: any, b: any) => parseOrderDate(b.date) - parseOrderDate(a.date));
       setOrders(nonDraft);
 

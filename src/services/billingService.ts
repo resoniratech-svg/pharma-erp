@@ -23,8 +23,14 @@ export interface InvoiceItem {
 export interface GSTInvoice {
   id: string;
   invoiceNo: string;
+  orderNo?: string;
+  dispatchNo?: string;
   customerId: string;
   customerName: string;
+  retailerId?: string;
+  retailerCode?: string;
+  distributorName?: string;
+  distributorCode?: string;
   date: string;
   dueDate: string;
   items: InvoiceItem[];
@@ -32,9 +38,16 @@ export interface GSTInvoice {
   cgstTotal: number;
   sgstTotal: number;
   igstTotal: number;
+  roundOff?: number;
   grandTotal: number;
   paymentMode: string;
   status: string;
+  transportMode?: string;
+  transportCompany?: string;
+  vehicleNo?: string;
+  lrNumber?: string;
+  packages?: number;
+  fromDbApi?: boolean;
 }
 
 const INVOICE_KEY = "billing_gst_invoices";
@@ -161,18 +174,31 @@ export const billingService = {
           return {
             id: String(inv.id),
             invoiceNo: invKey,
+            orderNo: payloadObj?.orderNo || localMatch?.orderNo || undefined,
+            dispatchNo: payloadObj?.dispatchNo || localMatch?.dispatchNo || undefined,
             customerId: String(inv.retailerId || (localMatch ? localMatch.customerId : '1')),
-            customerName: inv.retailer ? inv.retailer.name : (localMatch ? localMatch.customerName : (inv.customerName || 'Walk-in Customer')),
+            customerName: inv.retailer ? inv.retailer.name : (payloadObj?.customerName || (localMatch ? localMatch.customerName : (inv.customerName || 'Walk-in Customer'))),
+            retailerId: inv.retailerId ? String(inv.retailerId) : localMatch?.retailerId,
+            retailerCode: inv.retailer?.code || payloadObj?.retailerCode || localMatch?.retailerCode,
+            distributorName: payloadObj?.distributorName || localMatch?.distributorName,
+            distributorCode: payloadObj?.distributorCode || localMatch?.distributorCode,
             date: inv.createdAt ? new Date(inv.createdAt).toISOString().split('T')[0] : (localMatch?.date || new Date().toISOString().split('T')[0]),
-            dueDate: inv.dueDate || (localMatch?.dueDate || (inv.createdAt ? new Date(inv.createdAt).toISOString().split('T')[0] : new Date().toISOString().split('T')[0])),
+            dueDate: payloadObj?.dueDate || inv.dueDate || (localMatch?.dueDate || (inv.createdAt ? new Date(inv.createdAt).toISOString().split('T')[0] : new Date().toISOString().split('T')[0])),
             items: resolvedItems,
             subTotal: subTotalVal,
-            cgstTotal: Number(inv.cgstTotal || (inv.gstAmount ? inv.gstAmount / 2 : (localMatch ? localMatch.cgstTotal : 0))),
-            sgstTotal: Number(inv.sgstTotal || (inv.gstAmount ? inv.gstAmount / 2 : (localMatch ? localMatch.sgstTotal : 0))),
-            igstTotal: Number(inv.igstTotal || (localMatch ? localMatch.igstTotal : 0)),
+            cgstTotal: Number(payloadObj?.cgstTotal ?? inv.cgstTotal ?? (inv.gstAmount ? inv.gstAmount / 2 : (localMatch ? localMatch.cgstTotal : 0))),
+            sgstTotal: Number(payloadObj?.sgstTotal ?? inv.sgstTotal ?? (inv.gstAmount ? inv.gstAmount / 2 : (localMatch ? localMatch.sgstTotal : 0))),
+            igstTotal: Number(payloadObj?.igstTotal ?? inv.igstTotal ?? (localMatch ? localMatch.igstTotal : 0)),
+            roundOff: Number(payloadObj?.roundOff ?? localMatch?.roundOff ?? 0),
             grandTotal: totalVal,
-            paymentMode: inv.paymentMode || (localMatch ? localMatch.paymentMode : 'Credit'),
-            status: inv.status || (localMatch ? localMatch.status : 'PAID')
+            paymentMode: payloadObj?.paymentMode || inv.paymentMode || (localMatch ? localMatch.paymentMode : 'Credit'),
+            status: inv.status || (localMatch ? localMatch.status : 'PAID'),
+            transportMode: payloadObj?.transportMode || localMatch?.transportMode,
+            transportCompany: payloadObj?.transportCompany || localMatch?.transportCompany,
+            vehicleNo: payloadObj?.vehicleNo || localMatch?.vehicleNo,
+            lrNumber: payloadObj?.lrNumber || localMatch?.lrNumber,
+            packages: payloadObj?.packages ?? localMatch?.packages,
+            fromDbApi: true,
           };
         });
 
@@ -232,20 +258,35 @@ export const billingService = {
     }
 
     // 2. Asynchronous backend persistence to PostgreSQL
-    const parsedRetailerId = parseInt(invoice.customerId, 10);
-    const retailerId = !isNaN(parsedRetailerId) && parsedRetailerId > 0 ? parsedRetailerId : (invoice.customerId === 'RET-001' || (invoice.customerName && invoice.customerName.toLowerCase().includes('arun')) ? 25 : 1);
+    const parsedRetailerId = parseInt(String(invoice.retailerId || invoice.customerId || ''), 10);
+    const retailerId = !isNaN(parsedRetailerId) && parsedRetailerId > 0 ? parsedRetailerId : undefined;
 
     apiRequest('/invoices', {
       method: 'POST',
       bodyData: {
         invoiceNumber: invoice.invoiceNo,
-        retailerId: retailerId,
+        retailerId,
+        retailerCode: invoice.retailerCode,
+        orderNo: invoice.orderNo,
+        dispatchNo: invoice.dispatchNo,
+        distributorName: invoice.distributorName,
+        distributorCode: invoice.distributorCode,
+        dueDate: invoice.dueDate,
         subTotal: invoice.subTotal || 0,
         gstAmount: (invoice.cgstTotal || 0) + (invoice.sgstTotal || 0) + (invoice.igstTotal || 0),
+        cgstTotal: invoice.cgstTotal || 0,
+        sgstTotal: invoice.sgstTotal || 0,
+        igstTotal: invoice.igstTotal || 0,
+        roundOff: invoice.roundOff || 0,
         totalAmount: invoice.grandTotal || 0,
         status: invoice.status || 'PENDING',
         customerName: invoice.customerName,
         paymentMode: invoice.paymentMode,
+        transportMode: invoice.transportMode,
+        transportCompany: invoice.transportCompany,
+        vehicleNo: invoice.vehicleNo,
+        lrNumber: invoice.lrNumber,
+        packages: invoice.packages,
         items: invoice.items
       },
     }).catch(err => {

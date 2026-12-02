@@ -339,10 +339,11 @@ export default function DispatchTracking() {
 
       const apiMappedOrders = (apiOrders || [])
         .filter((item: any) => {
-          if ((item.hospitalId || item.hospital || item.chemistId || item.chemist) && !item.retailerId && !item.retailer) {
-            return false;
-          }
-          return true;
+          return Boolean(
+            item.retailerId ||
+            item.retailer ||
+            String(item.orderNumber || '').startsWith('RET-ORD-')
+          );
         })
         .map((item: any) => {
           const isArunOrder =
@@ -360,6 +361,7 @@ export default function DispatchTracking() {
           return {
             id: String(item.id),
             apiId: item.id,
+            retailerId: item.retailerId ? String(item.retailerId) : (isArunOrder ? '25' : ''),
             orderId: item.orderNumber || `RET-ORD-${item.id}`,
             orderNo: item.orderNumber || `RET-ORD-${item.id}`,
             date: item.orderDate || item.createdAt || new Date().toISOString().split('T')[0],
@@ -1381,8 +1383,14 @@ export default function DispatchTracking() {
       billingService.saveInvoice({
         id: String(order.id || createdSalesInvoice.id),
         invoiceNo: createdSalesInvoice.invoiceNo,
-        customerId: String(retInfo.id || retInfo.code || '25'),
+        orderNo: dispatchRecord.orderNo,
+        dispatchNo: dispatchRecord.dispatchNo,
+        customerId: String(order.retailerId || retInfo.id || retInfo.code || ''),
+        retailerId: String(order.retailerId || retInfo.id || ''),
+        retailerCode: String(retInfo.code || order.retailerCode || ''),
         customerName: retInfo.name || dispatchRecord.retailerName || 'Retailer',
+        distributorName: distInfo.name || distInfo.distributorName || 'Metro Pharma Distributors',
+        distributorCode: distInfo.code || '',
         date: new Date().toISOString().split('T')[0],
         dueDate: createdSalesInvoice.dueDate,
         items: invoiceItems.map((it: any) => ({
@@ -1404,9 +1412,15 @@ export default function DispatchTracking() {
         cgstTotal: totalGst / 2,
         sgstTotal: totalGst / 2,
         igstTotal: 0,
+        roundOff,
         grandTotal,
         paymentMode: 'Credit',
         status: 'Unpaid',
+        transportMode: dispatchRecord.transportMode || 'Road',
+        transportCompany: dispatchRecord.transporterName || dispatchRecord.transporter || 'Express Logistics',
+        vehicleNo: dispatchRecord.vehicleNumber || dispatchRecord.vehicleNo || '-',
+        lrNumber: dispatchRecord.lrNumber || dispatchRecord.lrNo || '-',
+        packages: dispatchRecord.numberOfPackages || 1,
       });
 
       window.dispatchEvent(new Event('invoicesUpdated'));

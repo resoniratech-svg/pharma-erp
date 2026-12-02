@@ -38,6 +38,7 @@ interface SchemeInfo {
 interface RetailerOrder {
   id: string;
   orderNo: string;
+  retailerId?: string;
   retailerName: string;
   retailerCode: string;
   mobileNumber: string;
@@ -237,12 +238,13 @@ export default function RetailerOrders() {
       try {
         const apiData = await retailerOrderService.getRetailerOrders();
         if (apiData && apiData.length > 0) {
-          // Exclude institutional hospital/chemist orders that do not belong to Retailer Orders
+          // Include only genuine Retailer Orders (exclude Distributor Purchase Orders & institutional hospital/chemist orders)
           const retailerOnlyData = apiData.filter(item => {
-            if ((item.hospitalId || item.hospital || item.chemistId || item.chemist) && !item.retailerId && !item.retailer) {
-              return false;
-            }
-            return true;
+            return Boolean(
+              item.retailerId ||
+              item.retailer ||
+              String(item.orderNumber || '').startsWith('RET-ORD-')
+            );
           });
 
           const mappedOrders: RetailerOrder[] = retailerOnlyData.map(item => {
@@ -272,6 +274,7 @@ export default function RetailerOrders() {
             return {
               id: String(item.id),
               orderNo: item.orderNumber,
+              retailerId: item.retailerId ? String(item.retailerId) : (isArunOrder ? '25' : ''),
               retailerName: isArunOrder ? 'Arun Patel' : (item.retailer?.name || (item.retailer?.code === 'RET-001' ? 'Arun Patel' : 'Retailer')),
               retailerCode: isArunOrder ? 'RET-001' : (item.retailer?.code || (item.retailer?.name?.includes('Arun') ? 'RET-001' : '')),
               mobileNumber: isArunOrder ? (item.retailer?.mobile || '9876543210') : (item.retailer?.mobile || ''),
@@ -381,11 +384,21 @@ export default function RetailerOrders() {
     const invoiceDate = new Date().toISOString().split('T')[0];
     const dueDate = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
     
+    const ordSeq = String(order.orderNo || order.id).replace(/[^0-9]/g, '').slice(-6) || String(order.id);
+    const dispatchNo = `INV-OUT-${ordSeq}`;
+    const effectiveDistCode = order.distributorCode || loggedInDistributorCode || 'DIST-001';
+
     const gstInvoice = {
       id: order.id,
       invoiceNo: nextInvoiceNo,
-      customerId: order.retailerCode === 'RET-001' ? '25' : (order.retailerCode || '25'),
+      orderNo: order.orderNo,
+      dispatchNo,
+      customerId: String(order.retailerId || (order.retailerCode === 'RET-001' ? '25' : (order.retailerCode || '25'))),
+      retailerId: order.retailerId ? String(order.retailerId) : (order.retailerCode === 'RET-001' ? '25' : undefined),
+      retailerCode: order.retailerCode,
       customerName: order.retailerName,
+      distributorName: loggedInDistributor?.name || 'Metro Pharma Distributors',
+      distributorCode: effectiveDistCode,
       date: invoiceDate,
       dueDate: dueDate,
       items: order.items.map((item, idx) => ({
@@ -430,9 +443,6 @@ export default function RetailerOrders() {
     }
 
     // Sync linked Outbound Dispatch History entry so it persists across refreshes
-    const ordSeq = String(order.orderNo || order.id).replace(/[^0-9]/g, '').slice(-6) || String(order.id);
-    const dispatchNo = `INV-OUT-${ordSeq}`;
-    const effectiveDistCode = order.distributorCode || loggedInDistributorCode || 'DIST-001';
     const historyItems = (order.items || []).map((it: any) => ({
       ...it,
       dispatchQty: it.quantity,

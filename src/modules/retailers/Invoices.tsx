@@ -78,6 +78,13 @@ interface Invoice {
   
   status: InvoiceStatus;
   items: InvoiceItem[];
+  transportMode?: string;
+  transportCompany?: string;
+  vehicleNo?: string;
+  lrNumber?: string;
+  packages?: number;
+  fromDbApi?: boolean;
+  isMyApiOrder?: boolean;
 }
 
 const formatCurrency = (amount: number | undefined) => {
@@ -167,8 +174,122 @@ export default function Invoices() {
         const combined: Invoice[] = [];
         const seenInvoiceNos = new Set<string>();
         const seenOrderNos = new Set<string>();
+        const apiOrderMap = new Map<string, any>();
+        apiOrders.forEach(o => {
+          if (o?.orderNumber) apiOrderMap.set(String(o.orderNumber), o);
+        });
 
-        // Priority 1: Map any orders from the database that have an invoice generated or are approved
+        // Priority 1: Map live DB invoices from billingService (/api/invoices)
+        dbInvoices.forEach(inv => {
+          const invNo = inv.invoiceNo || inv.invoiceNumber;
+          if (!invNo || seenInvoiceNos.has(invNo)) return;
+
+          const matchedOrder = inv.orderNo ? apiOrderMap.get(String(inv.orderNo)) : undefined;
+          const isForArun = isDemoArun || inv.customerId === 'RET-001' || inv.customerId === '25' ||
+                            inv.retailerCode === 'RET-001' ||
+                            (inv.customerName && inv.customerName.toLowerCase().includes('arun'));
+
+          seenInvoiceNos.add(invNo);
+          if (inv.orderNo) seenOrderNos.add(String(inv.orderNo));
+
+          combined.push({
+            id: String(inv.id),
+            invoiceNo: invNo,
+            orderNo: inv.orderNo || `RET-ORD-${invNo.replace(/[^0-9]/g, '').slice(-6)}`,
+            dispatchNo: inv.dispatchNo,
+            distributorName: inv.distributorName || matchedOrder?.stockist?.name || 'Metro Pharma Distributors',
+            retailer: isForArun ? 'Arun Patel' : (inv.customerName || matchedOrder?.retailer?.name || 'Retailer'),
+            retailerCode: inv.retailerCode || (isForArun ? 'RET-001' : (matchedOrder?.retailer?.code || inv.customerId || '')),
+            retailerId: String(inv.retailerId || matchedOrder?.retailerId || (isForArun ? '25' : inv.customerId || '')),
+            gstNumber: matchedOrder?.retailer?.gstNumber || '29ABCDE1234F1Z5',
+            billingAddress: matchedOrder?.retailer?.address || '123 Health Ave, Bangalore, 560001',
+            date: inv.date || new Date().toISOString().split('T')[0],
+            dueDate: inv.dueDate || new Date(Date.now() + 15 * 86400000).toISOString().split('T')[0],
+            roundOff: Number(inv.roundOff || 0),
+            amount: Number(inv.grandTotal || inv.totalAmount || 0),
+            subtotal: Number(inv.subTotal || 0),
+            gstAmount: Number(inv.cgstTotal || 0) + Number(inv.sgstTotal || 0) + Number(inv.igstTotal || 0),
+            paidAmount: inv.status === 'Paid' || inv.status === 'PAID' ? Number(inv.grandTotal || inv.totalAmount || 0) : 0,
+            outstandingAmount: inv.status === 'Paid' || inv.status === 'PAID' ? 0 : Number(inv.grandTotal || inv.totalAmount || 0),
+            status: (inv.status === 'Paid' || inv.status === 'PAID') ? 'Paid' : 'Unpaid',
+            transportMode: inv.transportMode,
+            transportCompany: inv.transportCompany,
+            vehicleNo: inv.vehicleNo,
+            lrNumber: inv.lrNumber,
+            packages: inv.packages,
+            fromDbApi: Boolean(inv.fromDbApi),
+            isMyApiOrder: Boolean(matchedOrder),
+            items: Array.isArray(inv.items) ? inv.items.map((it: any, idx: number) => ({
+              id: String(it.id || idx),
+              productName: it.productName || it.description || 'Medicine',
+              productCode: it.productCode || String(it.productId || ''),
+              batchNumber: it.batchNo || it.batchNumber || '',
+              expiryDate: it.expiryDate || '',
+              quantity: Number(it.quantity || it.qty || 1),
+              freeQuantity: Number(it.freeQuantity || it.freeQty || 0),
+              unitPrice: Number(it.unitPrice || it.ptr || it.rate || 0),
+              gstPct: Number(it.gstPercent || it.gstPct || 12),
+              lineAmount: Number(it.total || it.amount || 0)
+            })) : []
+          });
+        });
+
+        // Priority 2: Merge any local sales invoices from dispatch/salesInvoiceService not yet in DB list
+        localSalesInvoices.forEach(si => {
+          if (!si.invoiceNo || seenInvoiceNos.has(si.invoiceNo)) return;
+          if (si.orderNo && seenOrderNos.has(si.orderNo)) return;
+          const isMock2023 = si.invoiceNo?.startsWith('SAL-INV-2023');
+          if (isMock2023 && combined.length > 0) return;
+
+          const matchedOrder = si.orderNo ? apiOrderMap.get(String(si.orderNo)) : undefined;
+          seenInvoiceNos.add(si.invoiceNo);
+          if (si.orderNo) seenOrderNos.add(String(si.orderNo));
+
+          combined.push({
+            id: String(si.id),
+            invoiceNo: si.invoiceNo,
+            orderNo: si.orderNo,
+            dispatchNo: si.dispatchNo,
+            distributorName: si.distributorName || 'Metro Pharma Distributors',
+            retailer: si.retailerName || 'Retailer',
+            retailerCode: si.retailerCode || '',
+            retailerId: String(si.retailerId || matchedOrder?.retailerId || ''),
+            gstNumber: si.gstNumber || '',
+            billingAddress: si.billingAddress || '',
+            shippingAddress: si.shippingAddress || '',
+            date: si.date,
+            dueDate: si.dueDate,
+            paymentTerms: si.paymentTerms,
+            roundOff: Number(si.roundOff || 0),
+            amount: Number(si.grandTotal || 0),
+            subtotal: Number(si.taxableAmount || 0),
+            gstAmount: Number(si.totalGst || 0),
+            paidAmount: si.paymentStatus === 'Paid' ? Number(si.grandTotal || 0) : 0,
+            outstandingAmount: si.paymentStatus === 'Paid' ? 0 : Number(si.grandTotal || 0),
+            status: si.paymentStatus === 'Paid' ? 'Paid' : 'Unpaid',
+            transportMode: si.transportMode,
+            transportCompany: si.transportCompany,
+            vehicleNo: si.vehicleNo,
+            lrNumber: si.lrNumber,
+            packages: si.packages,
+            isMyApiOrder: Boolean(matchedOrder),
+            items: Array.isArray(si.items) ? si.items.map((it: any, idx: number) => ({
+              id: String(it.id || idx),
+              productName: it.productName || 'Product',
+              productCode: it.productCode || '',
+              batchNumber: it.batchNumber || it.batchNo || '',
+              expiryDate: it.expiryDate || '',
+              quantity: Number(it.qty || it.quantity || 1),
+              freeQuantity: Number(it.freeQty || it.freeQuantity || 0),
+              unitPrice: Number(it.ptr || it.unitPrice || it.rate || 0),
+              gstPct: Number(it.gst || it.gstPct || 12),
+              discount: Number(it.discountAmount || it.discount || 0),
+              lineAmount: Number(it.amount || it.lineAmount || 0)
+            })) : []
+          });
+        });
+
+        // Priority 3 (Fallback): Synthesize from orders that have invoice/dispatch/approved status when no invoice record exists yet
         apiOrders.forEach(order => {
           if (isDemoArun) {
             const isArunOrder = order.orderNumber?.startsWith('RET-ORD-') ||
@@ -178,7 +299,7 @@ export default function Invoices() {
           }
 
           const rawStatus = (order.status || '').toUpperCase();
-          const isInvoiceStatus = rawStatus.includes('INVOICE') || rawStatus === 'APPROVED' || rawStatus === 'DISPATCHED' || rawStatus === 'DELIVERED';
+          const isInvoiceStatus = rawStatus.includes('INVOICE') || rawStatus === 'APPROVED' || rawStatus === 'DISPATCHED' || rawStatus === 'DELIVERED' || rawStatus === 'FULFILLED';
           if (!isInvoiceStatus) return;
 
           const ordNo = order.orderNumber;
@@ -187,6 +308,7 @@ export default function Invoices() {
 
           const invSeq = ordNo.replace(/[^0-9]/g, '').slice(-6) || String(order.id).padStart(4, '0');
           const invNo = `INV-2026-${invSeq}`;
+          if (seenInvoiceNos.has(invNo)) return;
           seenInvoiceNos.add(invNo);
 
           const ordDate = order.orderDate ? new Date(order.orderDate).toISOString().split('T')[0] : new Date().toISOString().split('T')[0];
@@ -229,58 +351,9 @@ export default function Invoices() {
             paidAmount: 0,
             outstandingAmount: netAmt,
             status: 'Unpaid',
+            isMyApiOrder: true,
             items: items
           });
-        });
-
-        // Priority 2: Map live DB invoices from billingService
-        dbInvoices.forEach(inv => {
-          const invNo = inv.invoiceNo || inv.invoiceNumber;
-          if (!invNo || seenInvoiceNos.has(invNo)) return;
-
-          const isForArun = isDemoArun || inv.customerId === 'RET-001' || inv.customerId === '25' || 
-                            (inv.customerName && inv.customerName.toLowerCase().includes('arun'));
-
-          seenInvoiceNos.add(invNo);
-          combined.push({
-            id: String(inv.id),
-            invoiceNo: invNo,
-            orderNo: inv.orderNo || `RET-ORD-${invNo.replace(/[^0-9]/g, '').slice(-6)}`,
-            distributorName: inv.distributorName || 'Metro Pharma Distributors',
-            retailer: isForArun ? 'Arun Patel' : (inv.customerName || 'Retailer'),
-            retailerCode: isForArun ? 'RET-001' : (inv.customerId || ''),
-            retailerId: isForArun ? '25' : String(inv.customerId || ''),
-            gstNumber: '29ABCDE1234F1Z5',
-            billingAddress: '123 Health Ave, Bangalore, 560001',
-            date: inv.date || new Date().toISOString().split('T')[0],
-            dueDate: inv.dueDate || new Date(Date.now() + 15 * 86400000).toISOString().split('T')[0],
-            amount: Number(inv.grandTotal || inv.totalAmount || 0),
-            subtotal: Number(inv.subTotal || 0),
-            gstAmount: Number(inv.cgstTotal || 0) + Number(inv.sgstTotal || 0) + Number(inv.igstTotal || 0),
-            paidAmount: inv.status === 'Paid' || inv.status === 'PAID' ? Number(inv.grandTotal || inv.totalAmount || 0) : 0,
-            outstandingAmount: inv.status === 'Paid' || inv.status === 'PAID' ? 0 : Number(inv.grandTotal || inv.totalAmount || 0),
-            status: (inv.status === 'Paid' || inv.status === 'PAID') ? 'Paid' : 'Unpaid',
-            items: Array.isArray(inv.items) ? inv.items.map((it: any, idx: number) => ({
-              id: String(it.id || idx),
-              productName: it.productName || it.description || 'Medicine',
-              productCode: it.productCode || String(it.productId || ''),
-              quantity: Number(it.quantity || it.qty || 1),
-              freeQuantity: 0,
-              unitPrice: Number(it.unitPrice || it.ptr || it.rate || 0),
-              gstPct: Number(it.gstPercent || it.gstPct || 12),
-              lineAmount: Number(it.total || it.amount || 0)
-            })) : []
-          });
-        });
-
-        // Priority 3: Merge any local sales invoices not yet seen (excluding obsolete mock data if real invoices exist)
-        localSalesInvoices.forEach(si => {
-          if (!seenInvoiceNos.has(si.invoiceNo)) {
-            const isMock2023 = si.invoiceNo?.startsWith('SAL-INV-2023');
-            if (isMock2023 && combined.length > 0) return;
-            seenInvoiceNos.add(si.invoiceNo);
-            combined.push(si as any);
-          }
         });
 
         setInvoices(combined);
@@ -320,35 +393,43 @@ export default function Invoices() {
   };
 
   // --- Filtering Protocols ---
-  const filteredData = useMemo(() => {
+  const myInvoices = useMemo(() => {
     if (!userRetailerContext) return [];
-    
+
     const retId = String(userRetailerContext.id || '').toLowerCase();
     const retCode = String(userRetailerContext.code || '').toLowerCase();
     const retEmail = String(userRetailerContext.emailAddress || userRetailerContext.email || '').toLowerCase();
     const retUsername = String(userRetailerContext.username || '').toLowerCase();
     const retName = String(userRetailerContext.name || userRetailerContext.retailerName || '').toLowerCase();
     const isDemoArun = retCode === 'ret-001' || retName.includes('arun') || retEmail === 'retailer@pharmaerp.com';
-    
-    const base = invoices.filter(inv => {
+    const isRetailerRoleSession = String(authService.getCurrentUser()?.role || '').toUpperCase() === 'RETAILER';
+
+    return invoices.filter(inv => {
+      if (isRetailerRoleSession && (inv.fromDbApi || inv.isMyApiOrder)) {
+        return true;
+      }
+
       const invRetId = String(inv.retailerId || '').toLowerCase();
       const invRetCode = String(inv.retailerCode || '').toLowerCase();
       const invRetEmail = String((inv as any).email || '').toLowerCase();
       const invRetName = String(inv.retailer || (inv as any).retailerName || '').toLowerCase();
-      
-      let isMine = false;
-      if (isDemoArun && (invRetCode === 'ret-001' || invRetName.includes('arun') || invRetId === '25' || inv.orderNo?.startsWith('RET-ORD-'))) {
-        isMine = true;
-      } else if (retId && invRetId === retId) isMine = true;
-      else if (retCode && invRetCode === retCode) isMine = true;
-      else if (retEmail && invRetEmail === retEmail) isMine = true;
-      else if (retUsername && invRetName === retUsername) isMine = true;
-      else if (retName && invRetName === retName) isMine = true;
-      
-      return isMine;
-    });
 
-    let result = base.filter((item) => {
+      if (isDemoArun && (invRetCode === 'ret-001' || invRetName.includes('arun') || invRetId === '25' || inv.orderNo?.startsWith('RET-ORD-'))) {
+        return true;
+      }
+      if (inv.isMyApiOrder) return true;
+      if (retId && invRetId === retId) return true;
+      if (retCode && invRetCode === retCode) return true;
+      if (retEmail && invRetEmail === retEmail) return true;
+      if (retUsername && invRetName === retUsername) return true;
+      if (retName && invRetName === retName) return true;
+
+      return false;
+    });
+  }, [invoices, userRetailerContext]);
+
+  const filteredData = useMemo(() => {
+    const result = myInvoices.filter((item) => {
       const searchStr = search.toLowerCase();
       const matchSearch = item.invoiceNo?.toLowerCase().includes(searchStr) || 
                           item.orderNo?.toLowerCase().includes(searchStr) ||
@@ -362,39 +443,12 @@ export default function Invoices() {
     result.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
     
     return result;
-  }, [invoices, search, statusFilter, distributorFilter, userRetailerContext]);
+  }, [myInvoices, search, statusFilter, distributorFilter]);
   
   const uniqueDistributors = useMemo(() => {
-    if (!userRetailerContext) return [];
-    
-    const retId = String(userRetailerContext.id || '').toLowerCase();
-    const retCode = String(userRetailerContext.code || '').toLowerCase();
-    const retEmail = String(userRetailerContext.emailAddress || userRetailerContext.email || '').toLowerCase();
-    const retUsername = String(userRetailerContext.username || '').toLowerCase();
-    const retName = String(userRetailerContext.name || userRetailerContext.retailerName || '').toLowerCase();
-    const isDemoArun = retCode === 'ret-001' || retName.includes('arun') || retEmail === 'retailer@pharmaerp.com';
-    
-    const base = invoices.filter(inv => {
-      const invRetId = String(inv.retailerId || '').toLowerCase();
-      const invRetCode = String(inv.retailerCode || '').toLowerCase();
-      const invRetEmail = String((inv as any).email || '').toLowerCase();
-      const invRetName = String(inv.retailer || (inv as any).retailerName || '').toLowerCase();
-      
-      let isMine = false;
-      if (isDemoArun && (invRetCode === 'ret-001' || invRetName.includes('arun') || invRetId === '25' || inv.orderNo?.startsWith('RET-ORD-'))) {
-        isMine = true;
-      } else if (retId && invRetId === retId) isMine = true;
-      else if (retCode && invRetCode === retCode) isMine = true;
-      else if (retEmail && invRetEmail === retEmail) isMine = true;
-      else if (retUsername && invRetName === retUsername) isMine = true;
-      else if (retName && invRetName === retName) isMine = true;
-      
-      return isMine;
-    });
-    
-    const distributors = new Set(base.map(inv => inv.distributorName).filter(Boolean));
+    const distributors = new Set(myInvoices.map(inv => inv.distributorName).filter(Boolean));
     return Array.from(distributors).map(d => ({ label: d as string, value: d as string }));
-  }, [invoices, userRetailerContext]);
+  }, [myInvoices]);
 
   const generatePDF = (invoice: Invoice | null, isDownload: boolean = true) => {
     if (!invoice) return;
