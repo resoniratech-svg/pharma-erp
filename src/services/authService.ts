@@ -36,6 +36,38 @@ export interface UserRecord {
 }
 
 export class AuthService {
+  clearSessionScopedStorage() {
+    const keysToClear = [
+      'pharma_erp_orders',
+      'pharma_erp_retailer_orders',
+      'pharma_erp_outstanding_records',
+      'pharma_erp_ledger',
+      'pharma_erp_dispatches',
+      'pharma_erp_outbound_dispatches',
+      'pharma_erp_distributor_inventory',
+      'pharma_erp_sales_invoices',
+      'pharma_erp_invoices',
+      'pharma_erp_payments',
+      'pharma_erp_credit_notes',
+      'pharma_erp_attendance',
+      'pharma_erp_daily_reports',
+      'pharma_erp_tour_plans',
+      'pharma_erp_retailer_cart',
+      'employeeId',
+      'employeeCode',
+      'employeeDesignation',
+      'mrId',
+      'mrCode',
+      'mrTerritory',
+      'retailerCode',
+    ];
+    keysToClear.forEach((k) => {
+      try {
+        localStorage.removeItem(k);
+      } catch {}
+    });
+  }
+
   mapRoleToId(roleName: string) {
     const map: Record<string, string> = {
       'Super Admin': 'SUPER_ADMIN',
@@ -271,6 +303,7 @@ export class AuthService {
       };
 
       localStorage.setItem('authToken', token);
+      this.clearSessionScopedStorage();
       localStorage.setItem('authUser', JSON.stringify(userRecord));
       localStorage.setItem('activeRole', mappedRole);
       localStorage.setItem('userId', String(user.id));
@@ -345,12 +378,7 @@ export class AuthService {
     localStorage.removeItem('activeRole');
     localStorage.removeItem('workspaceRole');
     localStorage.removeItem('userId');
-    localStorage.removeItem('employeeId');
-    localStorage.removeItem('employeeCode');
-    localStorage.removeItem('employeeDesignation');
-    localStorage.removeItem('mrId');
-    localStorage.removeItem('mrCode');
-    localStorage.removeItem('mrTerritory');
+    this.clearSessionScopedStorage();
   }
 
   async centralLogout() {

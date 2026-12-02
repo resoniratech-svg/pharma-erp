@@ -41,14 +41,19 @@ const initialOrdersSeed: any[] = [
 export const orderService = {
   getAll: () => {
     const data = localStorage.getItem(STORAGE_KEY);
-    return data ? JSON.parse(data) : initialOrdersSeed;
+    if (data) return JSON.parse(data);
+    const token = localStorage.getItem('authToken');
+    if (token && !token.startsWith('local_token_')) return [];
+    return initialOrdersSeed;
   },
 
   async loadOrders(): Promise<any[]> {
     let apiOrders: any[] = [];
+    let apiLoaded = false;
     try {
       const response = await apiRequest<{ success: boolean; data: any[] }>('/retailer-orders');
       if (response && response.success && Array.isArray(response.data)) {
+        apiLoaded = true;
         const existingData = localStorage.getItem(STORAGE_KEY);
         const existingOrders = existingData ? JSON.parse(existingData) : [];
         
@@ -59,43 +64,49 @@ export const orderService = {
           return {
             id: stringId,
             orderNo: o.orderNumber || o.orderNo || `ORD-${o.id}`,
-          distributor: o.retailer ? o.retailer.name : (localExisting?.distributorName || o.distributorName || 'Distributor'),
-          distributorName: o.retailer ? o.retailer.name : (localExisting?.distributorName || o.distributorName || 'Distributor'),
-          distributorCode: o.retailer ? o.retailer.code : (localExisting?.distributorCode || o.distributorCode || ''),
-          paymentType: localExisting?.paymentType,
-          amountPaid: localExisting?.amountPaid,
-          date: o.createdAt ? new Date(o.createdAt).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
-          expectedDeliveryDate: o.expectedDeliveryDate || new Date().toISOString().split('T')[0],
-          totalAmount: Number(o.totalAmount || 0),
-          status: o.status === 'PENDING' ? 'Pending' : o.status === 'APPROVED' ? 'Approved' : o.status === 'REJECTED' ? 'Rejected' : o.status === 'ON_HOLD' ? 'On Hold' : o.status === 'PARTIALLY_PAID' ? 'Partially Paid' : (o.status || 'Pending'),
-          items: (o.orderItems || o.items || []).map((i: any) => ({
-            productId: i.productId,
-            productCode: i.product?.code || i.productCode || `PRD-${i.productId}`,
-            productName: i.product?.name || i.productName || 'Unknown Product',
-            packType: i.product?.packType || i.packType || '-',
-            ptr: Number(i.rate || i.ptr || 0),
-            quantity: Number(i.quantity || 0),
-            amount: Number(i.amount || 0),
-            scheme: i.scheme || 'No Scheme'
-          }))
-        };
+            distributor: o.stockist?.name || o.retailer?.name || localExisting?.distributorName || o.distributorName || 'Distributor',
+            distributorName: o.stockist?.name || o.retailer?.name || localExisting?.distributorName || o.distributorName || 'Distributor',
+            distributorCode: o.stockist?.code || o.retailer?.code || localExisting?.distributorCode || o.distributorCode || '',
+            retailerCode: o.retailer?.code || localExisting?.retailerCode || '',
+            paymentType: localExisting?.paymentType,
+            amountPaid: localExisting?.amountPaid,
+            date: o.createdAt ? new Date(o.createdAt).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
+            expectedDeliveryDate: o.expectedDeliveryDate || new Date().toISOString().split('T')[0],
+            totalAmount: Number(o.totalAmount || 0),
+            status: o.status === 'PENDING' ? 'Pending' : o.status === 'APPROVED' ? 'Approved' : o.status === 'REJECTED' ? 'Rejected' : o.status === 'ON_HOLD' ? 'On Hold' : o.status === 'PARTIALLY_PAID' ? 'Partially Paid' : (o.status || 'Pending'),
+            items: (o.orderItems || o.items || []).map((i: any) => ({
+              productId: i.productId,
+              productCode: i.product?.code || i.productCode || `PRD-${i.productId}`,
+              productName: i.product?.name || i.productName || 'Unknown Product',
+              packType: i.product?.packType || i.packType || '-',
+              ptr: Number(i.rate || i.ptr || 0),
+              quantity: Number(i.quantity || 0),
+              amount: Number(i.amount || 0),
+              scheme: i.scheme || 'No Scheme'
+            }))
+          };
         });
       }
     } catch (e) {
       console.error('Failed to load orders from backend:', e);
     }
 
+    const token = localStorage.getItem('authToken');
+    const isBackendAuth = Boolean(token && !token.startsWith('local_token_'));
+
+    if (apiLoaded) {
+      apiOrders.sort((a: any, b: any) => {
+        const idA = parseInt(String(a.id).replace(/\D/g, '') || '0', 10);
+        const idB = parseInt(String(b.id).replace(/\D/g, '') || '0', 10);
+        return idB - idA;
+      });
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(apiOrders));
+      return apiOrders;
+    }
+
     const localStored = localStorage.getItem(STORAGE_KEY);
     const localOrders: any[] = localStored ? JSON.parse(localStored) : [];
-
-    const mergedOrders = [...apiOrders];
-    localOrders.forEach(lo => {
-      if (!mergedOrders.some(mo => mo.orderNo === lo.orderNo || mo.id === lo.id)) {
-        mergedOrders.unshift(lo);
-      }
-    });
-
-    const finalOrders = mergedOrders.length > 0 ? mergedOrders : initialOrdersSeed;
+    const finalOrders = localOrders.length > 0 ? localOrders : (isBackendAuth ? [] : initialOrdersSeed);
     finalOrders.sort((a: any, b: any) => {
       const idA = parseInt(String(a.id).replace(/\D/g, '') || '0', 10);
       const idB = parseInt(String(b.id).replace(/\D/g, '') || '0', 10);

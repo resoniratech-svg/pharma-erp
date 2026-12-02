@@ -69,19 +69,17 @@ export default function Ledgers() {
   const activeRole = localStorage.getItem('activeRole') || ROLE_SUPER_ADMIN;
 
   const loggedInDistributor = useMemo(() => {
-    const raw = localStorage.getItem('pharma_erp_distributors');
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw);
-        if (parsed.length > 0) {
-          return {
-            name: parsed[0].name || parsed[0].distributorName || 'Unknown',
-            code: parsed[0].code || parsed[0].distributorCode || parsed[0].id || 'DIST-001'
-          };
-        }
-      } catch (e) {}
-    }
-    return { name: 'Metro Pharma Distributors', code: 'DIST-001' };
+    try {
+      const authUserRaw = localStorage.getItem('authUser');
+      if (authUserRaw) {
+        const user = JSON.parse(authUserRaw);
+        return {
+          name: user.fullName || user.name || '',
+          code: user.linkedDistributorCode || user.employeeCode || ''
+        };
+      }
+    } catch (e) {}
+    return { name: '', code: '' };
   }, []);
 
   const [ledgerEntries, setLedgerEntries] = useState<LedgerEntry[]>([]);
@@ -328,7 +326,10 @@ export default function Ledgers() {
 
   // 1. Role-Based Data Filtering
   const roleFilteredData = activeRole === ROLE_DISTRIBUTOR 
-    ? ledgerEntries.filter(d => d.distributorCode === loggedInDistributor.code)
+    ? ledgerEntries.filter(d =>
+        (loggedInDistributor.code && d.distributorCode === loggedInDistributor.code) ||
+        (loggedInDistributor.name && d.distributor?.toLowerCase() === loggedInDistributor.name.toLowerCase())
+      )
     : ledgerEntries;
 
   // 2. Search & Filter

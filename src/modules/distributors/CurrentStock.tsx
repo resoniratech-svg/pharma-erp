@@ -69,11 +69,7 @@ export default function CurrentStock() {
 
         // Match logged in distributor by code or name
         if (loggedInDistributorInfo.code && o.distributorCode === loggedInDistributorInfo.code) return true;
-        if (loggedInDistributorInfo.name && o.distributorName && o.distributorName.toLowerCase().includes(loggedInDistributorInfo.name.toLowerCase())) return true;
-        if (o.distributorName && loggedInDistributorInfo.name && loggedInDistributorInfo.name.toLowerCase().includes(o.distributorName.toLowerCase())) return true;
-
-        // Fallback for default distributor accounts or generic distributor portal sessions
-        if (!loggedInDistributorInfo.code || o.distributorName === 'Distributor' || !o.distributorCode) return true;
+        if (loggedInDistributorInfo.name && o.distributorName && o.distributorName.toLowerCase() === loggedInDistributorInfo.name.toLowerCase()) return true;
 
         return false;
       });

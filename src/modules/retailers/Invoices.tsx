@@ -170,10 +170,12 @@ export default function Invoices() {
 
         // Priority 1: Map any orders from the database that have an invoice generated or are approved
         apiOrders.forEach(order => {
-          const isArunOrder = isDemoArun || order.orderNumber?.startsWith('RET-ORD-') || 
-                              order.retailer?.code === 'RET-001' ||
-                              (order.retailer?.name && order.retailer.name.toLowerCase().includes('arun'));
-          if (!isArunOrder) return;
+          if (isDemoArun) {
+            const isArunOrder = order.orderNumber?.startsWith('RET-ORD-') ||
+                                order.retailer?.code === 'RET-001' ||
+                                (order.retailer?.name && order.retailer.name.toLowerCase().includes('arun'));
+            if (!isArunOrder) return;
+          }
 
           const rawStatus = (order.status || '').toUpperCase();
           const isInvoiceStatus = rawStatus.includes('INVOICE') || rawStatus === 'APPROVED' || rawStatus === 'DISPATCHED' || rawStatus === 'DELIVERED';
@@ -213,12 +215,12 @@ export default function Invoices() {
             invoiceNo: invNo,
             orderNo: ordNo,
             dispatchNo: `DSP-${invSeq}`,
-            distributorName: order.stockist?.name || 'Metro Pharma Distributors',
-            retailer: 'Arun Patel',
-            retailerCode: 'RET-001',
-            retailerId: '25',
-            gstNumber: '29ABCDE1234F1Z5',
-            billingAddress: order.retailer?.address || '123 Health Ave, Bangalore, 560001',
+            distributorName: order.stockist?.name || 'Assigned Distributor',
+            retailer: order.retailer?.name || (isDemoArun ? 'Arun Patel' : 'Retailer'),
+            retailerCode: order.retailer?.code || (isDemoArun ? 'RET-001' : ''),
+            retailerId: String(order.retailerId || (isDemoArun ? '25' : '')),
+            gstNumber: order.retailer?.gstNumber || '',
+            billingAddress: order.retailer?.address || '',
             date: ordDate,
             dueDate: dueDate,
             amount: netAmt,

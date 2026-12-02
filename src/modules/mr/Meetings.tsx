@@ -58,10 +58,11 @@ export default function MrMeetings() {
   const [participants, setParticipants] = useState('');
   const [followUpDate, setFollowUpDate] = useState('');
 
-  const mrId = Number(localStorage.getItem('mrId') || '1');
+  const mrId = Number(localStorage.getItem('mrId') || '0');
 
   // Load from database on mount
   useEffect(() => {
+    if (!mrId) return;
     async function loadData() {
       try {
         const loaded = await meetingService.loadMeetings(mrId);

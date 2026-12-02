@@ -117,7 +117,7 @@ export default function DailyReports() {
     console.error("Error parsing authUser:", e);
   }
   const currentUserId = authUser?.id || '';
-  const mrId = Number(localStorage.getItem('mrId') || '1');
+  const mrId = Number(localStorage.getItem('mrId') || '0');
 
   // Memoized DCR lookup to optimize render performance
   const todayDCRInfo = useMemo(() => {

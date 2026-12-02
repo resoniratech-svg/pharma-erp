@@ -21,13 +21,14 @@ export default function TargetTracking() {
   const [docsTarget, setDocsTarget] = useState(30);
   const [chemistsTarget, setChemistsTarget] = useState(20);
 
-  const mrId = Number(localStorage.getItem('mrId') || '1');
+  const mrId = Number(localStorage.getItem('mrId') || '0');
 
   const SALES_TARGET = salesTarget;
   const DOCS_TARGET = docsTarget;
   const CHEMISTS_TARGET = chemistsTarget;
 
   useEffect(() => {
+    if (!mrId) return;
     async function fetchTargets() {
       try {
         const loaded = await targetService.getTargetsByMR(mrId);

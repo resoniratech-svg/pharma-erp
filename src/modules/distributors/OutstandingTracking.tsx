@@ -207,9 +207,14 @@ export default function OutstandingTracking() {
 
   // --- Identify My Record ---
   const myRecord = useMemo(() => {
-    let rec = records.find(r => r.distributorCode === loggedInDistributorCode);
-    if (!rec && records.length > 0) {
-      rec = records[0];
+    let rec = loggedInDistributorCode
+      ? records.find(r => r.distributorCode === loggedInDistributorCode)
+      : undefined;
+    if (!rec && records.length > 0 && !loggedInDistributorCode) {
+      const role = localStorage.getItem('activeRole') || '';
+      if (['SUPER_ADMIN', 'COMPANY_ADMIN', 'ADMIN'].includes(role)) {
+        rec = records[0];
+      }
     }
     
     if (!rec) {

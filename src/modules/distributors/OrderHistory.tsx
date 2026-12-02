@@ -89,19 +89,17 @@ export default function OrderHistory() {
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   const loggedInDistributor = useMemo(() => {
-    const raw = localStorage.getItem('pharma_erp_distributors');
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw);
-        if (parsed.length > 0) {
-          return {
-            name: parsed[0].name || parsed[0].distributorName || 'Unknown',
-            code: parsed[0].code || parsed[0].distributorCode || parsed[0].id || 'DIST-001'
-          };
-        }
-      } catch (e) {}
-    }
-    return { name: 'Metro Pharma Distributors', code: 'DIST-001' };
+    try {
+      const authUserRaw = localStorage.getItem('authUser');
+      if (authUserRaw) {
+        const user = JSON.parse(authUserRaw);
+        return {
+          name: user.fullName || user.name || '',
+          code: user.linkedDistributorCode || user.employeeCode || ''
+        };
+      }
+    } catch (e) {}
+    return { name: '', code: '' };
   }, []);
 
   useEffect(() => {
@@ -171,10 +169,14 @@ export default function OrderHistory() {
   const formatCurrency = (amount: number) => `₹ ${amount.toLocaleString('en-IN')}`;
 
   const filteredData = useMemo(() => {
-    const distributorOrders = orders.filter(item => 
-      item.distributor === loggedInDistributor.name || 
-      item.distributor === loggedInDistributor.code
-    );
+    const activeRole = localStorage.getItem('activeRole') || '';
+    const isAdmin = ['SUPER_ADMIN', 'COMPANY_ADMIN', 'ADMIN'].includes(activeRole);
+    const distributorOrders = isAdmin
+      ? orders
+      : orders.filter(item =>
+          (loggedInDistributor.code && (item.distributor === loggedInDistributor.code || (item as any).distributorCode === loggedInDistributor.code)) ||
+          (loggedInDistributor.name && item.distributor?.toLowerCase() === loggedInDistributor.name.toLowerCase())
+        );
     
     return distributorOrders.filter((item) => {
       const searchLower = search.toLowerCase();

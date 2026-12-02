@@ -52,9 +52,10 @@ export default function TourPlanning() {
     setChemistCount(names.length);
   }, [chemistsList]);
 
-  const mrId = Number(localStorage.getItem('mrId') || '1');
+  const mrId = Number(localStorage.getItem('mrId') || '0');
 
   const loadData = useCallback(async () => {
+    if (!mrId) return;
     setLoading(true);
     try {
       const loaded = await tourPlanService.loadTourPlans(mrId);

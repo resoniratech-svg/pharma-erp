@@ -33,14 +33,14 @@ export default function MRDashboard() {
     async function loadAllData() {
       try {
         setLoading(true);
-        const mrId = Number(localStorage.getItem('mrId') || '1');
+        const mrId = Number(localStorage.getItem('mrId') || '0');
         
         const [mrKpis, _docVisits, _chemVisits, _tourPlans, _attendance, _orders] = await Promise.all([
           mrService.getDashboardKPIs('2026-27'),
-          doctorVisitService.loadDoctorVisits(mrId).catch(() => []),
-          chemistVisitService.loadChemistVisits(mrId).catch(() => []),
-          tourPlanService.loadTourPlans(mrId).catch(() => []),
-          attendanceService.getAttendanceHistory(mrId).catch(() => []),
+          mrId > 0 ? doctorVisitService.loadDoctorVisits(mrId).catch(() => []) : Promise.resolve([]),
+          mrId > 0 ? chemistVisitService.loadChemistVisits(mrId).catch(() => []) : Promise.resolve([]),
+          mrId > 0 ? tourPlanService.loadTourPlans(mrId).catch(() => []) : Promise.resolve([]),
+          mrId > 0 ? attendanceService.getAttendanceHistory(mrId).catch(() => []) : Promise.resolve([]),
           retailerOrderService.getRetailerOrders().catch(() => []),
         ]);
 

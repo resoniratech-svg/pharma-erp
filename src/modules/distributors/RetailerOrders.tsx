@@ -83,7 +83,7 @@ export default function RetailerOrders() {
       return '';
     }
     let code = authUser?.linkedDistributorCode || authUser?.distributorCode || '';
-    if (!code && (authUser?.email === 'distributor@pharmaerp.com' || authUser?.fullName === 'Amit Kumar' || role === 'DISTRIBUTOR')) {
+    if (!code && (authUser?.email === 'distributor@pharmaerp.com' || authUser?.fullName === 'Amit Kumar')) {
       return 'DIST-001';
     }
     return code;

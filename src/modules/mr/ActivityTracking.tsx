@@ -40,9 +40,10 @@ export default function ActivityTracking() {
   const [loading, setLoading] = useState(false);
   const [isExportOpen, setIsExportOpen] = useState(false);
 
-  const mrId = Number(localStorage.getItem('mrId') || '1');
+  const mrId = Number(localStorage.getItem('mrId') || '0');
 
   const loadAndCompile = useCallback(async () => {
+    if (!mrId) return;
     setLoading(true);
     try {
       let authUser: any = null;

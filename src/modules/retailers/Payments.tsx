@@ -103,8 +103,8 @@ export default function Payments() {
                     transactionRef: `TXN-${ord.id || Math.floor(100000 + Math.random() * 900000)}`,
                     status: 'Completed',
                     notes: `Payment for order ${ord.orderNo}`,
-                    retailerCode: ord.retailerCode || retCode || 'RET-001',
-                    retailerName: ord.retailerName || ord.retailer || retName || 'Apollo Pharmacy'
+                    retailerCode: ord.retailerCode || retCode || '',
+                    retailerName: ord.retailerName || ord.retailer || retName || ''
                   });
                 }
               }

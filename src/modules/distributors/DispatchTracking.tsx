@@ -156,10 +156,8 @@ export default function DispatchTracking() {
         if (parsedDists.length > 0) {
           if (linkedCode) {
             foundRecord = parsedDists.find((d: any) => d.code === linkedCode || d.distributorCode === linkedCode || d.id === linkedCode);
-          }
-          // Fallback to the first distributor record if user role is distributor but no match is found
-          if (!foundRecord && user?.roleId === 'DISTRIBUTOR') {
-            foundRecord = parsedDists[0];
+          } else if (user?.email) {
+            foundRecord = parsedDists.find((d: any) => (d.emailAddress || d.email || '').toLowerCase() === user.email.toLowerCase());
           }
         }
       } catch (e) {}
@@ -172,12 +170,12 @@ export default function DispatchTracking() {
       };
     }
 
-    // Default fallback
-    if (user?.roleId === 'DISTRIBUTOR') {
+    // Demo fallback only for demo distributor user
+    if (user?.email === 'distributor@pharmaerp.com') {
       return { name: 'Metro Pharma Distributors', code: 'DIST-001' };
     }
 
-    return { name: '', code: linkedCode };
+    return { name: user?.fullName || '', code: linkedCode };
   }, []);
 
   // --- Data Loading ---

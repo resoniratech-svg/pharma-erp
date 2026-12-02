@@ -48,16 +48,21 @@ class RSMService {
           reportsToId: empId,
           status: 'Active',
         });
-        if (myAsms && myAsms.length > 0) return myAsms;
+        return myAsms || [];
       } catch (err) {
-        console.warn('Could not fetch filtered subordinates, falling back', err);
+        console.warn('Could not fetch filtered subordinates', err);
+        return [];
       }
     }
 
-    return employeeService.getEmployees({
-      designation: 'Area Sales Manager',
-      status: 'Active',
-    });
+    const activeRole = typeof localStorage !== 'undefined' ? localStorage.getItem('activeRole') : '';
+    if (activeRole === 'SUPER_ADMIN' || activeRole === 'COMPANY_ADMIN' || activeRole === 'ADMIN') {
+      return employeeService.getEmployees({
+        designation: 'Area Sales Manager',
+        status: 'Active',
+      });
+    }
+    return [];
   }
 
   /**

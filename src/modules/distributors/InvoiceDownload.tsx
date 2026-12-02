@@ -117,19 +117,17 @@ const calculateStatus = (paid: number, amount: number, dueDateStr: string): Invo
 export default function InvoiceDownload() {
   const activeRole = localStorage.getItem('activeRole') || ROLE_SUPER_ADMIN;
   const loggedInDistributor = useMemo(() => {
-    const raw = localStorage.getItem('pharma_erp_distributors');
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw);
-        if (parsed.length > 0) {
-          return {
-            name: parsed[0].name || parsed[0].distributorName || 'Unknown',
-            code: parsed[0].code || parsed[0].distributorCode || parsed[0].id || 'DIST-001'
-          };
-        }
-      } catch (e) {}
-    }
-    return { name: 'Metro Pharma Distributors', code: 'DIST-001' };
+    try {
+      const authUserRaw = localStorage.getItem('authUser');
+      if (authUserRaw) {
+        const user = JSON.parse(authUserRaw);
+        return {
+          name: user.fullName || user.name || '',
+          code: user.linkedDistributorCode || user.employeeCode || ''
+        };
+      }
+    } catch (e) {}
+    return { name: '', code: '' };
   }, []);
 
   const [invoices, setInvoices] = useState<Invoice[]>([]);
@@ -146,7 +144,14 @@ export default function InvoiceDownload() {
     let parsed: Invoice[] = saved ? JSON.parse(saved) : [];
     
     const mappedPurchases = parsed
-      .filter(inv => inv.invoiceType === 'Purchase') // Keep only purchases from the old storage
+      .filter(inv => {
+        if (inv.invoiceType !== 'Purchase') return false;
+        if (activeRole !== ROLE_DISTRIBUTOR) return true;
+        return Boolean(
+          (loggedInDistributor.code && inv.distributorCode === loggedInDistributor.code) ||
+          (loggedInDistributor.name && inv.supplierName?.toLowerCase() === loggedInDistributor.name.toLowerCase())
+        );
+      }) // Keep only purchases matching logged-in distributor
       .map(inv => {
         const amt = inv.amount || 0;
         const paid = inv.paidAmount || 0;

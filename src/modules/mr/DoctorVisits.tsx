@@ -43,18 +43,18 @@ export default function DoctorVisits() {
   const [newRemarks, setNewRemarks] = useState('');
   const [newStatus, setNewStatus] = useState<DoctorVisit['status']>('Scheduled');
 
-  const mrId = Number(localStorage.getItem('mrId') || '1');
+  const mrId = Number(localStorage.getItem('mrId') || '0');
 
   // Load from backend on mount
   useEffect(() => {
     async function loadData() {
       try {
         const activeRole = localStorage.getItem('activeRole')?.toLowerCase();
-        let loadedVisits;
+        let loadedVisits: any[] = [];
         
         if (activeRole === 'super-admin' || activeRole === 'super_admin' || activeRole === 'admin') {
           loadedVisits = await doctorVisitService.loadAllDoctorVisits();
-        } else {
+        } else if (mrId > 0) {
           loadedVisits = await doctorVisitService.loadDoctorVisits(mrId);
         }
         

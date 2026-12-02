@@ -847,14 +847,23 @@ export default function Dashboard() {
   useEffect(() => {
     if (activeRole !== ROLE_DISTRIBUTOR) return;
 
-    // Load actual ERP data from LocalStorage
-    const allOrders = JSON.parse(localStorage.getItem('pharma_erp_orders') || '[]');
-    const allInvoices = JSON.parse(localStorage.getItem('pharma_erp_sales_invoices') || '[]');
-    const allPayments = JSON.parse(localStorage.getItem('pharma_erp_payments') || '[]');
-    const allDispatches = JSON.parse(localStorage.getItem('pharma_erp_dispatches') || '[]');
+    const authUserRaw = localStorage.getItem('authUser');
+    const authUser = authUserRaw ? JSON.parse(authUserRaw) : null;
+    const distCode = String(authUser?.linkedDistributorCode || authUser?.employeeCode || '').toLowerCase();
+    const distName = String(authUser?.fullName || authUser?.name || '').toLowerCase();
 
-    // Assuming we show all distributor data for the local instance, or filter by a specific distributor code if needed.
-    // Here we'll process all of them as it represents the distributor's workspace.
+    const matchesDist = (rec: any) => {
+      const rCode = String(rec?.distributorCode || rec?.code || '').toLowerCase();
+      const rName = String(rec?.distributorName || rec?.distributor || rec?.customerName || '').toLowerCase();
+      if (distCode && rCode) return rCode === distCode;
+      if (distName && rName) return rName === distName;
+      return false;
+    };
+
+    const allOrders = JSON.parse(localStorage.getItem('pharma_erp_orders') || '[]').filter(matchesDist);
+    const allInvoices = JSON.parse(localStorage.getItem('pharma_erp_sales_invoices') || '[]').filter(matchesDist);
+    const allPayments = JSON.parse(localStorage.getItem('pharma_erp_payments') || '[]').filter(matchesDist);
+    const allDispatches = JSON.parse(localStorage.getItem('pharma_erp_dispatches') || '[]').filter(matchesDist);
     
     // 1. Orders Calculation
     const activeStatuses = ['Approved', 'Processing', 'Shipped', 'In Transit'];
@@ -1044,11 +1053,23 @@ export default function Dashboard() {
   useEffect(() => {
     if (activeRole !== ROLE_RETAILER) return;
 
-    // Load actual ERP data from LocalStorage
-    const allOrders = JSON.parse(localStorage.getItem('pharma_erp_retailer_orders') || '[]');
-    const allInvoices = JSON.parse(localStorage.getItem('pharma_erp_sales_invoices') || '[]');
-    const allPayments = JSON.parse(localStorage.getItem('pharma_erp_payments') || '[]');
-    const allDispatches = JSON.parse(localStorage.getItem('pharma_erp_dispatches') || '[]');
+    const authUserRaw = localStorage.getItem('authUser');
+    const authUser = authUserRaw ? JSON.parse(authUserRaw) : null;
+    const retCode = String(localStorage.getItem('retailerCode') || authUser?.employeeCode || '').toLowerCase();
+    const retName = String(authUser?.fullName || authUser?.name || '').toLowerCase();
+
+    const matchesRet = (rec: any) => {
+      const rCode = String(rec?.retailerCode || rec?.customerId || '').toLowerCase();
+      const rName = String(rec?.retailerName || rec?.retailer || rec?.customerName || '').toLowerCase();
+      if (retCode && rCode) return rCode === retCode;
+      if (retName && rName) return rName === retName;
+      return false;
+    };
+
+    const allOrders = JSON.parse(localStorage.getItem('pharma_erp_retailer_orders') || '[]').filter(matchesRet);
+    const allInvoices = JSON.parse(localStorage.getItem('pharma_erp_sales_invoices') || '[]').filter(matchesRet);
+    const allPayments = JSON.parse(localStorage.getItem('pharma_erp_payments') || '[]').filter(matchesRet);
+    const allDispatches = JSON.parse(localStorage.getItem('pharma_erp_dispatches') || '[]').filter(matchesRet);
 
     // 1. Orders Calculation (Retailer placed orders)
     const activeStatuses = ['Approved', 'Processing', 'Shipped', 'In Transit', 'Delivered'];

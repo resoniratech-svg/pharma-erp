@@ -382,7 +382,10 @@ const calculateAgingDays = (invoiceDate: string) => {
     
     const base = isSuperAdminOrAdmin
       ? orders
-      : orders.filter(o => !o.distributorCode || o.distributorCode === loggedInDistributor.code || o.distributorName === loggedInDistributor.name);
+      : orders.filter(o =>
+          (loggedInDistributor.code && o.distributorCode === loggedInDistributor.code) ||
+          (loggedInDistributor.name && o.distributorName?.toLowerCase() === loggedInDistributor.name.toLowerCase())
+        );
 
     return base.filter(item => {
       const matchSearch = (item.orderNo || '').toLowerCase().includes(search.toLowerCase()) || (item.distributorName || '').toLowerCase().includes(search.toLowerCase());
