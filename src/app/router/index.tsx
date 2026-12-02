@@ -75,6 +75,7 @@ import DistributorProductCatalog from '../../modules/distributors/ProductCatalog
 import CurrentStock from '../../modules/distributors/CurrentStock';
 import AdminDistributorOrders from '../../modules/distributors/DistributorOrders';
 import DistributorOrders from '../../modules/distributors/Orders';
+import DistributorReorders from '../../modules/distributors/Reorders';
 import DistributorRetailerOrders from '../../modules/distributors/RetailerOrders';
 import OrderHistory from '../../modules/distributors/OrderHistory';
 import OutstandingTracking from '../../modules/distributors/OutstandingTracking';
@@ -451,6 +452,7 @@ export const router = createBrowserRouter([
           { path: 'current-stock', element: <CurrentStock /> },
           { path: 'distributor-orders', element: <AdminDistributorOrders /> },
           { path: 'orders', element: <DistributorOrders /> },
+          { path: 'reorders', element: <DistributorReorders /> },
           { path: 'retailer-orders', element: <DistributorRetailerOrders /> },
           { path: 'order-history', element: <OrderHistory /> },
           { path: 'outstanding', element: <OutstandingTracking /> },

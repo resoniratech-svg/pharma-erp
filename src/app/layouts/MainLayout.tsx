@@ -139,6 +139,7 @@ const NavModules = {
       { label: 'Retailer Orders', path: '/workspace/distributors/retailer-orders' },
       { label: 'Distributor Orders', path: '/workspace/distributors/distributor-orders' },
       { label: 'Order Placement', path: '/workspace/distributors/orders' },
+      { label: 'Reorder Functionality', path: '/workspace/distributors/reorders' },
       { label: 'Outstanding Tracking', path: '/workspace/distributors/outstanding' },
       { label: 'Ledger Access', path: '/workspace/distributors/ledgers' },
       { label: 'Invoice Download', path: '/workspace/distributors/invoices' },
@@ -927,6 +928,7 @@ const activeStyle =
                           const hiddenForAdmin = [
                             'Current Stock',
                             'Order Placement',
+                            'Reorder Functionality',
                             'Outstanding Tracking',
                             'Ledger Access',
                             'Invoice Download',
