@@ -11,6 +11,9 @@ export interface RetailerOrderRecord {
   orderDate: string;
   totalAmount: number;
   status: string;
+  expectedDeliveryDate?: string;
+  deliveryAddress?: string;
+  remarks?: string;
   createdAt?: string;
   retailer?: {
     id?: number;
@@ -73,6 +76,17 @@ export const retailerOrderService = {
     }
   },
 
+  async createRetailerOrderStrict(order: Record<string, unknown>): Promise<RetailerOrderRecord> {
+    const response = await apiRequest<{ success: boolean; data: RetailerOrderRecord; message?: string }>('/retailer-orders', {
+      method: 'POST',
+      bodyData: order,
+    });
+    if (!response?.success || !response.data) {
+      throw new Error(response?.message || 'Failed to submit retailer order');
+    }
+    return response.data;
+  },
+
   async updateRetailerOrder(id: number | string, data: Partial<{ status: string; totalAmount: number; [key: string]: any }>): Promise<any> {
     try {
       const response = await apiRequest<{ success: boolean; data: any }>(`/retailer-orders/${id}`, {
@@ -87,6 +101,23 @@ export const retailerOrderService = {
       console.error('Failed to update retailer order on backend API:', e);
       return null;
     }
+  },
+
+  async updateRetailerOrderStrict(
+    id: number | string,
+    data: Partial<{ status: string; totalAmount: number; remarks: string }>
+  ): Promise<RetailerOrderRecord> {
+    const response = await apiRequest<{ success: boolean; data: RetailerOrderRecord; message?: string }>(
+      `/retailer-orders/${id}`,
+      {
+        method: 'PUT',
+        bodyData: data,
+      }
+    );
+    if (!response?.success || !response.data) {
+      throw new Error(response?.message || 'Failed to update retailer order');
+    }
+    return response.data;
   },
 
   async deleteRetailerOrder(id: number | string): Promise<boolean> {

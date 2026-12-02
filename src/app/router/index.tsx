@@ -93,6 +93,7 @@ import RetailerOffers from '../../modules/retailers/Offers';
 import SchemeVisibility from '../../modules/retailers/SchemeVisibility';
 import RetailerOrders from '../../modules/retailers/Orders';
 import Reorders from '../../modules/retailers/Reorders';
+import RetailerCurrentStock from '../../modules/retailers/CurrentStock';
 import RetailerInvoices from '../../modules/retailers/Invoices';
 import Payments from '../../modules/retailers/Payments';
 import RetailerCreditNotes from '../../modules/retailers/CreditNotes';
@@ -480,6 +481,7 @@ export const router = createBrowserRouter([
           { path: 'scheme-visibility', element: <SchemeVisibility /> },
           { path: 'orders', element: <RetailerOrders /> },
           { path: 'reorders', element: <Reorders /> },
+          { path: 'current-stock', element: <RetailerCurrentStock /> },
           { path: 'invoices', element: <RetailerInvoices /> },
           { path: 'payments', element: <Payments /> },
           { path: 'credit-notes', element: <RetailerCreditNotes /> },

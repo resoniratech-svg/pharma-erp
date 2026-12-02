@@ -301,6 +301,8 @@ export default function RetailerOrders() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [viewOrder, setViewOrder] = useState<RetailerOrder | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [isUpdating, setIsUpdating] = useState(false);
 
   const [showExportMenu, setShowExportMenu] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement>(null);
@@ -320,17 +322,28 @@ export default function RetailerOrders() {
     localStorage.setItem('pharma_erp_retailer_orders', JSON.stringify(updatedOrders));
   };
 
-  const updateOrderStatus = (orderId: string, newStatus: OrderStatus) => {
-    const updated = orders.map(o => o.id === orderId ? { ...o, status: newStatus } : o);
-    saveOrders(updated);
-    setViewOrder(null);
+  const updateOrderStatus = async (orderId: string, newStatus: OrderStatus) => {
+    if (isUpdating) return;
+    setActionError(null);
 
     const numId = Number(orderId);
     if (!isNaN(numId) && numId > 0) {
-      retailerOrderService.updateRetailerOrder(numId, { status: newStatus }).catch(err => {
-        console.warn("Could not sync order status to backend API:", err);
-      });
+      const backendStatus =
+        newStatus === 'Approved' ? 'APPROVED' : newStatus === 'Rejected' ? 'REJECTED' : String(newStatus).toUpperCase();
+      setIsUpdating(true);
+      try {
+        await retailerOrderService.updateRetailerOrderStrict(numId, { status: backendStatus });
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : 'Failed to update retailer order.');
+        setIsUpdating(false);
+        return;
+      }
+      setIsUpdating(false);
     }
+
+    const updated = orders.map(o => o.id === orderId ? { ...o, status: newStatus } : o);
+    saveOrders(updated);
+    setViewOrder(null);
   };
 
   const updateOrderPaymentStatus = (orderId: string, newStatus: string) => {
@@ -695,6 +708,15 @@ export default function RetailerOrders() {
         }
       />
 
+      {actionError && (
+        <div className="mb-4 flex items-center justify-between gap-3 px-4 py-3 bg-rose-50 border border-rose-200 rounded-xl text-sm text-rose-700">
+          <span className="font-medium">{actionError}</span>
+          <button onClick={() => setActionError(null)} className="text-rose-600 hover:text-rose-800 text-xs font-semibold">
+            Dismiss
+          </button>
+        </div>
+      )}
+
       <FilterBar>
         <SearchInput value={search} onChange={setSearch} placeholder="Search order no or retailer..." />
         <div className="w-px h-6 bg-slate-200 mx-2 hidden sm:block" />
@@ -729,7 +751,7 @@ export default function RetailerOrders() {
       </TableCard>
 
       {/* --- View Drawer --- */}
-      <Drawer open={!!viewOrder} onClose={() => setViewOrder(null)} title="Retailer Order Details">
+      <Drawer open={!!viewOrder} onClose={() => { setViewOrder(null); setActionError(null); }} title="Retailer Order Details">
         {viewOrder && (() => {
           const retailerDetails = getRetailerDetails(viewOrder.retailerCode);
           const currentStatus = getOrderCurrentStatus(viewOrder);
@@ -813,11 +835,17 @@ export default function RetailerOrders() {
                 </div>
               </div>
 
+              {actionError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs font-medium text-rose-700">
+                  {actionError}
+                </div>
+              )}
+
               <div className="pt-6 border-t border-slate-100 flex justify-end gap-3">
                 {(currentStatus === 'Pending Approval' || currentStatus === 'Pending') && (
                   <>
-                    <ActionButton variant="secondary" onClick={() => updateOrderStatus(viewOrder.id, 'Rejected')}>Reject Order</ActionButton>
-                    <ActionButton onClick={() => updateOrderStatus(viewOrder.id, 'Approved')}>Approve Order</ActionButton>
+                    <ActionButton variant="secondary" onClick={() => updateOrderStatus(viewOrder.id, 'Rejected')}>{isUpdating ? 'Updating...' : 'Reject Order'}</ActionButton>
+                    <ActionButton onClick={() => updateOrderStatus(viewOrder.id, 'Approved')}>{isUpdating ? 'Processing...' : 'Approve Order'}</ActionButton>
                   </>
                 )}
                 {currentStatus === 'Approved' && (

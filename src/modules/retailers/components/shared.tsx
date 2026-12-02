@@ -58,7 +58,7 @@ export function SelectFilter({ value, onChange, options, placeholder = 'All' }: 
   );
 }
 
-export function ActionButton({ onClick, variant = 'primary', children, icon, className = '' }: { onClick?: () => void; variant?: 'primary' | 'secondary' | 'ghost'; children: ReactNode; icon?: ReactNode; className?: string; }) {
+export function ActionButton({ onClick, variant = 'primary', children, icon, className = '', disabled = false }: { onClick?: () => void; variant?: 'primary' | 'secondary' | 'ghost'; children: ReactNode; icon?: ReactNode; className?: string; disabled?: boolean; }) {
   const styles = {
     primary: 'bg-[#163c78] hover:bg-[#112d59] text-white shadow-sm shadow-[#163c78]/30',
     secondary: 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200',
@@ -68,7 +68,8 @@ export function ActionButton({ onClick, variant = 'primary', children, icon, cla
   return (
     <button
       onClick={onClick}
-      className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all duration-200 outline-none focus-visible:ring-2 focus-visible:ring-violet-500 focus-visible:ring-offset-1 ${styles[variant]} ${className}`}
+      disabled={disabled}
+      className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all duration-200 outline-none focus-visible:ring-2 focus-visible:ring-violet-500 focus-visible:ring-offset-1 ${styles[variant]} ${disabled ? 'opacity-50 cursor-not-allowed pointer-events-none' : ''} ${className}`}
     >
       {icon}
       {children}

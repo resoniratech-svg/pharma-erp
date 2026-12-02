@@ -159,6 +159,7 @@ const NavModules = {
       { label: 'Scheme Visibility', path: '/workspace/retailers/scheme-visibility' },
       { label: 'Order Placement', path: '/workspace/retailers/orders' },
       { label: 'Reorder Functionality', path: '/workspace/retailers/reorders' },
+      { label: 'Current Stock', path: '/workspace/retailers/current-stock' },
       { label: 'Invoice Access', path: '/workspace/retailers/invoices' },
       { label: 'Payment Tracking', path: '/workspace/retailers/payments' },
       { label: 'Credit Notes', path: '/workspace/retailers/credit-notes' },
@@ -950,6 +951,7 @@ const activeStyle =
                             'Scheme Visibility',
                             'Order Placement',
                             'Reorder Functionality',
+                            'Current Stock',
                             'Invoice Access',
                             'Payment Tracking'
                           ];
