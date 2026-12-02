@@ -342,6 +342,32 @@ const updateRetailerOrder = async (req, res) => {
       if (req.body.retailerId !== undefined) updateData.retailerId = Number(req.body.retailerId);
     }
 
+    const existingStatusUpperPre = String(existing.status || "").trim().toUpperCase();
+    if (existingStatusUpperPre === "DRAFT" && Array.isArray(req.body.orderItems) && req.body.orderItems.length > 0) {
+      const replacementItems = [];
+      for (const item of req.body.orderItems) {
+        let prodId = item.productId ? Number(item.productId) : undefined;
+        if (isNaN(prodId)) prodId = undefined;
+        if (!prodId && item.productCode) {
+          const p = await prisma.product.findFirst({ where: { code: item.productCode } });
+          if (p) prodId = p.id;
+        }
+        if (!prodId && item.productName) {
+          const p = await prisma.product.findFirst({ where: { name: item.productName } });
+          if (p) prodId = p.id;
+        }
+        if (prodId) {
+          const quantity = Number(item.quantity) || 1;
+          const rate = Number(item.rate ?? item.unitPrice ?? 0);
+          const amount = Number(item.amount ?? item.lineTotal ?? quantity * rate);
+          replacementItems.push({ productId: prodId, quantity, rate, amount });
+        }
+      }
+      if (replacementItems.length > 0) {
+        updateData.orderItems = { deleteMany: {}, create: replacementItems };
+      }
+    }
+
     const isDistributorPurchaseOrder = Boolean(
       existing.stockistId && !existing.retailerId && !existing.chemistId && !existing.hospitalId
     );

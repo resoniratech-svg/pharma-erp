@@ -72,6 +72,17 @@ const updateRetailerOrderRepo =
     return prisma.retailerOrder.update({
       where: { id },
       data,
+      include: {
+        retailer: true,
+        chemist: true,
+        hospital: true,
+        stockist: true,
+        orderItems: {
+          include: {
+            product: true
+          }
+        },
+      },
     });
 
   };
