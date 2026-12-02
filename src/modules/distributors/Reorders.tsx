@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
 import {
-  RefreshCw, Eye, X, Download, ChevronDown, CheckCircle2, AlertCircle, Package
+  RefreshCw, Eye, X, Download, ChevronDown, CheckCircle2, AlertCircle, Package, Clock
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -8,6 +8,7 @@ import {
 } from './components/shared';
 import { productService, type Product } from '../../services/productService';
 import { inventoryService, type InventoryRecord } from '../../services/inventoryService';
+import { distributorStockService, type DistributorStockRecord } from '../../services/distributorStockService';
 import { orderService } from '../../services/orderService';
 import { schemeService, type SchemeMaster } from '../../services/schemeService';
 import authService from '../../services/authService';
@@ -17,6 +18,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 
 interface ReorderOrderItem {
+  productId?: number | string;
   productCode?: string;
   productName?: string;
   quantity?: number | string;
@@ -26,6 +28,7 @@ interface OrderRecordLike {
   orderNo?: string;
   date?: string;
   createdAt?: string;
+  status?: string;
   distributorCode?: string;
   distributorName?: string;
   items?: ReorderOrderItem[];
@@ -48,20 +51,24 @@ interface ReorderProductRow {
   packType: string;
   mrp: number;
   ptr: number;
+  myStockQty: number;
   overallQty: number;
   reorderLevel: number;
   schemeLabel: string;
   lastOrderNo: string;
   lastOrderDate: string;
   lastOrderedQty: number;
-  stockStatus: 'Available' | 'Low Stock' | 'Out Of Stock';
+  inProcessOrderNo: string;
+  inProcessQty: number;
+  stockStatus: 'Low Stock' | 'Out Of Stock';
 }
 
 const stockVariant: Record<ReorderProductRow['stockStatus'], BadgeVariant> = {
-  Available: 'success',
   'Low Stock': 'warning',
   'Out Of Stock': 'danger',
 };
+
+const IN_PROCESS_STATUSES = new Set(['Pending', 'On Hold', 'Partially Paid', 'Processing']);
 
 const getYYYYMMDD = (date: Date) => {
   const y = date.getFullYear();
@@ -94,6 +101,7 @@ const getDefaultExpectedDate = () => {
 
 export default function DistributorReorders() {
   const [products, setProducts] = useState<Product[]>([]);
+  const [distributorStocks, setDistributorStocks] = useState<DistributorStockRecord[]>([]);
   const [inventory, setInventory] = useState<InventoryRecord[]>([]);
   const [orders, setOrders] = useState<OrderRecordLike[]>([]);
   const [schemes, setSchemes] = useState<SchemeLike[]>([]);
@@ -122,20 +130,23 @@ export default function DistributorReorders() {
   const loadData = async (silent = false) => {
     if (!silent) setIsLoading(true);
     try {
-      const [prods, inv, ords, schms, masters] = await Promise.all([
+      const [prods, distStock, inv, ords, schms, masters] = await Promise.all([
         productService.loadProducts(),
+        distributorStockService.loadDistributorStock().catch(() => [] as DistributorStockRecord[]),
         inventoryService.loadInventory(),
         orderService.loadOrders(),
         schemeService.getAll().catch(() => [] as SchemeMaster[]),
         distributorMasterService.load().catch(() => distributorMasterService.getAll()),
       ]);
       setProducts(Array.isArray(prods) ? prods : []);
+      setDistributorStocks(Array.isArray(distStock) ? distStock : []);
       setInventory(Array.isArray(inv) ? inv : []);
       setOrders(Array.isArray(ords) ? (ords as OrderRecordLike[]) : []);
       setSchemes(Array.isArray(schms) ? (schms as SchemeLike[]) : []);
       setMasterDistributors(Array.isArray(masters) ? masters : []);
     } catch {
       setProducts([]);
+      setDistributorStocks([]);
       setInventory([]);
       setOrders([]);
       setSchemes([]);
@@ -148,14 +159,16 @@ export default function DistributorReorders() {
     let cancelled = false;
     Promise.all([
       productService.loadProducts(),
+      distributorStockService.loadDistributorStock().catch(() => [] as DistributorStockRecord[]),
       inventoryService.loadInventory(),
       orderService.loadOrders(),
       schemeService.getAll().catch(() => [] as SchemeMaster[]),
       distributorMasterService.load().catch(() => distributorMasterService.getAll()),
     ])
-      .then(([prods, inv, ords, schms, masters]) => {
+      .then(([prods, distStock, inv, ords, schms, masters]) => {
         if (cancelled) return;
         setProducts(Array.isArray(prods) ? prods : []);
+        setDistributorStocks(Array.isArray(distStock) ? distStock : []);
         setInventory(Array.isArray(inv) ? inv : []);
         setOrders(Array.isArray(ords) ? (ords as OrderRecordLike[]) : []);
         setSchemes(Array.isArray(schms) ? (schms as SchemeLike[]) : []);
@@ -164,6 +177,7 @@ export default function DistributorReorders() {
       .catch(() => {
         if (cancelled) return;
         setProducts([]);
+        setDistributorStocks([]);
         setInventory([]);
         setOrders([]);
         setSchemes([]);
@@ -219,79 +233,107 @@ export default function DistributorReorders() {
   };
 
   const rows: ReorderProductRow[] = useMemo(() => {
-    const qtyByProductCode = new Map<string, number>();
+    const myStockByCode = new Map<string, DistributorStockRecord>();
+    for (const st of distributorStocks) {
+      const code = (st.productCode || '').trim().toUpperCase();
+      if (code) myStockByCode.set(code, st);
+    }
+
+    const companyQtyByCode = new Map<string, number>();
     for (const inv of inventory) {
       const code = (inv.productCode || '').trim().toUpperCase();
       if (!code) continue;
-      qtyByProductCode.set(code, (qtyByProductCode.get(code) || 0) + (Number(inv.availableQty) || 0));
+      companyQtyByCode.set(code, (companyQtyByCode.get(code) || 0) + (Number(inv.availableQty) || 0));
     }
 
     const lastOrderByCode = new Map<string, { orderNo: string; date: string; qty: number }>();
+    const inProcessByCode = new Map<string, { orderNo: string; qty: number }>();
+
     for (const ord of orders) {
       const items = Array.isArray(ord.items) ? ord.items : [];
+      const ordStatus = ord.status || '';
       for (const item of items) {
         const code = (item.productCode || '').trim().toUpperCase();
-        if (!code || lastOrderByCode.has(code)) continue;
-        lastOrderByCode.set(code, {
-          orderNo: ord.orderNo || '—',
-          date: ord.date || '—',
-          qty: Number(item.quantity) || 0,
-        });
+        if (!code) continue;
+        if (!lastOrderByCode.has(code)) {
+          lastOrderByCode.set(code, {
+            orderNo: ord.orderNo || '—',
+            date: ord.date || '—',
+            qty: Number(item.quantity) || 0,
+          });
+        }
+        if (IN_PROCESS_STATUSES.has(ordStatus) && !inProcessByCode.has(code)) {
+          inProcessByCode.set(code, {
+            orderNo: ord.orderNo || 'Pending',
+            qty: Number(item.quantity) || 0,
+          });
+        }
       }
     }
 
-    return products
-      .filter((p) => p.status === 'Active')
-      .map((p) => {
-        const codeKey = (p.code || '').trim().toUpperCase();
-        const overallQty = Math.max(0, qtyByProductCode.get(codeKey) || 0);
-        const reorderLevel = p.reorderLevel ? Number(p.reorderLevel) : 50;
+    const result: ReorderProductRow[] = [];
 
-        let stockStatus: ReorderProductRow['stockStatus'] = 'Available';
-        if (overallQty <= 0) {
-          stockStatus = 'Out Of Stock';
-        } else if (overallQty <= reorderLevel) {
-          stockStatus = 'Low Stock';
-        }
+    for (const p of products) {
+      if (p.status !== 'Active') continue;
+      const codeKey = (p.code || '').trim().toUpperCase();
+      const myRecord = myStockByCode.get(codeKey);
+      const myStockQty = Math.max(0, Number(myRecord?.availableQty || 0));
+      const reorderLevel = Number(myRecord?.reorderLevel || p.reorderLevel || p.minimumStock || 50);
 
-        const activeScheme = schemes.find((s) => {
-          if (s.status && s.status !== 'Active') return false;
-          if (s.productId !== undefined && Number(s.productId) === Number(p.id)) return true;
-          if (s.applicableTo === 'All Products') return true;
-          if (s.applicableTo === 'Product' && typeof s.applicableSelection === 'string' && s.applicableSelection.includes(p.code)) return true;
-          if (s.applicableTo === 'Category' && typeof s.applicableSelection === 'string' && s.applicableSelection.includes(p.category)) return true;
-          return false;
-        });
+      // Reorder screen focuses strictly on distributor's Low Stock and Out Of Stock products
+      if (myStockQty > reorderLevel) {
+        continue;
+      }
 
-        let schemeLabel = p.scheme || 'No Scheme';
-        if (activeScheme) {
-          if (activeScheme.buyQty && activeScheme.freeQty) {
-            schemeLabel = `${activeScheme.buyQty}+${activeScheme.freeQty} Free`;
-          } else if (activeScheme.name) {
-            schemeLabel = activeScheme.name;
-          }
-        }
+      const stockStatus: ReorderProductRow['stockStatus'] =
+        myStockQty <= 0 ? 'Out Of Stock' : 'Low Stock';
+      const overallQty = Math.max(0, companyQtyByCode.get(codeKey) || 0);
 
-        const lastInfo = lastOrderByCode.get(codeKey);
-        return {
-          id: String(p.id),
-          productCode: p.code || 'N/A',
-          productName: p.name || 'Unnamed Product',
-          company: p.manufacturer || 'General Pharma',
-          category: p.category || 'General',
-          packType: p.packingType ? `${p.packingType} (${p.unitsPerPack || 1}s)` : 'Pack',
-          mrp: Number(p.mrp) || 0,
-          ptr: Number(p.ptr) || 0,
-          overallQty,
-          reorderLevel,
-          schemeLabel,
-          lastOrderNo: lastInfo ? lastInfo.orderNo : '—',
-          lastOrderDate: lastInfo ? lastInfo.date : '—',
-          lastOrderedQty: lastInfo ? lastInfo.qty : 0,
-          stockStatus,
-        };
+      const activeScheme = schemes.find((s) => {
+        if (s.status && s.status !== 'Active') return false;
+        if (s.productId !== undefined && Number(s.productId) === Number(p.id)) return true;
+        if (s.applicableTo === 'All Products') return true;
+        if (s.applicableTo === 'Product' && typeof s.applicableSelection === 'string' && s.applicableSelection.includes(p.code)) return true;
+        if (s.applicableTo === 'Category' && typeof s.applicableSelection === 'string' && s.applicableSelection.includes(p.category)) return true;
+        return false;
       });
-  }, [products, inventory, orders, schemes]);
+
+      let schemeLabel = p.scheme || 'No Scheme';
+      if (activeScheme) {
+        if (activeScheme.buyQty && activeScheme.freeQty) {
+          schemeLabel = `${activeScheme.buyQty}+${activeScheme.freeQty} Free`;
+        } else if (activeScheme.name) {
+          schemeLabel = activeScheme.name;
+        }
+      }
+
+      const lastInfo = lastOrderByCode.get(codeKey);
+      const inProcessInfo = inProcessByCode.get(codeKey);
+
+      result.push({
+        id: String(p.id),
+        productCode: p.code || 'N/A',
+        productName: p.name || 'Unnamed Product',
+        company: p.manufacturer || 'General Pharma',
+        category: p.category || 'General',
+        packType: p.packingType ? `${p.packingType} (${p.unitsPerPack || 1}s)` : 'Pack',
+        mrp: Number(p.mrp) || 0,
+        ptr: Number(p.ptr) || 0,
+        myStockQty,
+        overallQty,
+        reorderLevel,
+        schemeLabel,
+        lastOrderNo: lastInfo ? lastInfo.orderNo : '—',
+        lastOrderDate: lastInfo ? lastInfo.date : '—',
+        lastOrderedQty: lastInfo ? lastInfo.qty : 0,
+        inProcessOrderNo: inProcessInfo ? inProcessInfo.orderNo : '',
+        inProcessQty: inProcessInfo ? inProcessInfo.qty : 0,
+        stockStatus,
+      });
+    }
+
+    return result;
+  }, [products, distributorStocks, inventory, orders, schemes]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -302,7 +344,11 @@ export default function DistributorReorders() {
         r.productCode.toLowerCase().includes(q) ||
         r.company.toLowerCase().includes(q) ||
         r.category.toLowerCase().includes(q);
-      const matchStatus = !statusFilter || r.stockStatus === statusFilter;
+      const matchStatus =
+        !statusFilter ||
+        (statusFilter === 'In Process'
+          ? Boolean(r.inProcessOrderNo)
+          : r.stockStatus === statusFilter);
       return matchSearch && matchStatus;
     });
   }, [rows, search, statusFilter]);
@@ -349,11 +395,11 @@ export default function DistributorReorders() {
       return;
     }
     if (reorderTarget.overallQty <= 0) {
-      setFormError(`${reorderTarget.productName} is currently Out Of Stock (Overall Quantity: 0 Units).`);
+      setFormError(`${reorderTarget.productName} has 0 available company stock (Overall Quantity: 0 Units).`);
       return;
     }
     if (parsedReorderQty > reorderTarget.overallQty) {
-      setFormError(`Reorder Quantity (${parsedReorderQty}) exceeds available Overall Quantity (${reorderTarget.overallQty} Units).`);
+      setFormError(`Reorder Quantity (${parsedReorderQty}) exceeds available company Overall Quantity (${reorderTarget.overallQty} Units).`);
       return;
     }
     if (!expectedDate) {
@@ -387,6 +433,7 @@ export default function DistributorReorders() {
         remarks: remarks.trim() || `Reorder: ${reorderTarget.productName}`,
         items: [
           {
+            productId: Number(reorderTarget.id),
             productCode: reorderTarget.productCode,
             productName: reorderTarget.productName,
             packType: reorderTarget.packType,
@@ -404,9 +451,9 @@ export default function DistributorReorders() {
       setReorderModalOpen(false);
       setReorderTarget(null);
       setSuccessMsg(
-        `Reorder ${createdOrderNo} placed for ${parsedReorderQty} Units of ${reorderTarget.productName} (Pending Approval).`
+        `Reorder ${createdOrderNo} submitted for ${parsedReorderQty} Units of ${reorderTarget.productName}. Status: In Process (waiting for Super Admin acceptance).`
       );
-      setTimeout(() => setSuccessMsg(null), 6000);
+      setTimeout(() => setSuccessMsg(null), 7000);
       await loadData(true);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to submit reorder. Please try again.');
@@ -422,11 +469,10 @@ export default function DistributorReorders() {
       'Product Name': r.productName,
       'Pack Type': r.packType,
       'PTR Rate (Rs.)': r.ptr,
+      'My Current Stock (Units)': r.myStockQty,
       'Overall Quantity (Units)': r.overallQty,
-      'Active Scheme': r.schemeLabel,
-      'Last Ordered Qty': r.lastOrderedQty || 0,
-      'Last Order No': r.lastOrderNo,
       'Stock Status': r.stockStatus,
+      'Reorder Status': r.inProcessOrderNo ? `In Process (${r.inProcessOrderNo} - ${r.inProcessQty} Units)` : 'Needs Reorder',
     }));
 
     if (format === 'csv') {
@@ -447,18 +493,17 @@ export default function DistributorReorders() {
     } else {
       const doc = new jsPDF();
       doc.setFontSize(14);
-      doc.text('Distributor Reorder Catalog', 14, 18);
+      doc.text('Distributor Low & Out of Stock Reorders', 14, 18);
       autoTable(doc, {
         startY: 26,
-        head: [['Code', 'Product Name', 'Pack', 'PTR', 'Overall Qty', 'Last Qty', 'Status']],
+        head: [['Code', 'Product Name', 'My Stock', 'Overall Qty', 'Stock Status', 'Reorder Status']],
         body: filtered.map((r) => [
           r.productCode,
           r.productName,
-          r.packType,
-          `Rs. ${r.ptr.toFixed(2)}`,
+          `${r.myStockQty} Units`,
           `${r.overallQty} Units`,
-          r.lastOrderedQty ? `${r.lastOrderedQty} Units` : '—',
           r.stockStatus,
+          r.inProcessOrderNo ? `In Process (${r.inProcessOrderNo})` : 'Needs Reorder',
         ]),
         styles: { fontSize: 8 },
         headStyles: { fillColor: [22, 60, 120] },
@@ -484,52 +529,45 @@ export default function DistributorReorders() {
       render: (r) => <span className="font-mono text-xs text-slate-600">{r.productCode}</span>,
     },
     {
-      key: 'packType',
-      label: 'Pack Type',
-      render: (r) => <span className="text-slate-600">{r.packType}</span>,
-    },
-    {
       key: 'ptr',
       label: 'PTR Rate',
       render: (r) => <span className="font-semibold text-slate-800">₹{r.ptr.toLocaleString('en-IN')}</span>,
     },
     {
+      key: 'myStockQty',
+      label: 'My Stock',
+      render: (r) => (
+        <div>
+          <span className={`font-semibold ${r.myStockQty <= 0 ? 'text-rose-600' : 'text-amber-600'}`}>
+            {r.myStockQty.toLocaleString('en-IN')} Units
+          </span>
+          <p className="text-[11px] text-slate-400">Min: {r.reorderLevel}</p>
+        </div>
+      ),
+    },
+    {
       key: 'overallQty',
       label: 'Overall Quantity',
       render: (r) => (
-        <span
-          className={`font-semibold ${
-            r.overallQty <= 0
-              ? 'text-rose-600'
-              : r.overallQty <= r.reorderLevel
-              ? 'text-amber-600'
-              : 'text-emerald-700'
-          }`}
-        >
+        <span className={`font-semibold ${r.overallQty <= 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
           {r.overallQty.toLocaleString('en-IN')} Units
         </span>
       ),
     },
     {
-      key: 'lastOrderedQty',
-      label: 'Last Ordered',
+      key: 'stockStatus',
+      label: 'Stock / Process',
       render: (r) => (
-        <div className="text-xs">
-          {r.lastOrderedQty > 0 ? (
-            <>
-              <p className="font-semibold text-slate-700">{r.lastOrderedQty} Units</p>
-              <p className="text-slate-400">{r.lastOrderNo}</p>
-            </>
-          ) : (
-            <span className="text-slate-400">No prior order</span>
+        <div className="flex flex-col gap-1 items-start">
+          <Badge variant={stockVariant[r.stockStatus]}>{r.stockStatus}</Badge>
+          {r.inProcessOrderNo && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+              <Clock className="w-3 h-3" />
+              In Process ({r.inProcessOrderNo} · {r.inProcessQty}u)
+            </span>
           )}
         </div>
       ),
-    },
-    {
-      key: 'stockStatus',
-      label: 'Status',
-      render: (r) => <Badge variant={stockVariant[r.stockStatus]}>{r.stockStatus}</Badge>,
     },
     {
       key: 'actions',
@@ -564,7 +602,7 @@ export default function DistributorReorders() {
     <div className="max-w-7xl mx-auto">
       <PageHeader
         title="Reorder Functionality"
-        subtitle="Check overall product availability and quickly place manual reorder requests."
+        subtitle="Low stock and out-of-stock products requiring replenishment. Reorders remain In Process until Super Admin approves."
         actions={
           <div className="flex items-center gap-2.5 flex-wrap">
             <div className="relative" ref={exportRef}>
@@ -630,23 +668,23 @@ export default function DistributorReorders() {
         <SelectFilter
           value={statusFilter}
           onChange={setStatusFilter}
-          placeholder="All Stock Status"
+          placeholder="All Low & Out of Stock"
           options={[
-            { label: 'Available', value: 'Available' },
             { label: 'Low Stock', value: 'Low Stock' },
             { label: 'Out Of Stock', value: 'Out Of Stock' },
+            { label: 'In Process Reorders', value: 'In Process' },
           ]}
         />
       </FilterBar>
 
       <TableCard>
         {isLoading ? (
-          <div className="py-16 text-center text-sm text-slate-500">Loading products and overall stock availability...</div>
+          <div className="py-16 text-center text-sm text-slate-500">Loading your current stock and company availability...</div>
         ) : (
           <DataTable
             columns={columns}
             data={filtered}
-            emptyMessage="No active products matched your filter criteria."
+            emptyMessage="All active products are sufficiently stocked above their reorder threshold."
           />
         )}
       </TableCard>
@@ -663,8 +701,17 @@ export default function DistributorReorders() {
             <DrawerField label="Manufacturer / Category" value={`${selectedRow.company} · ${selectedRow.category}`} />
             <DrawerField label="Pack Type" value={selectedRow.packType} />
             <DrawerField label="MRP / PTR Rate" value={`₹${selectedRow.mrp.toLocaleString('en-IN')} / ₹${selectedRow.ptr.toLocaleString('en-IN')}`} />
-            <DrawerField label="Overall Quantity" value={`${selectedRow.overallQty.toLocaleString('en-IN')} Units`} />
+            <DrawerField label="My Current Stock" value={`${selectedRow.myStockQty.toLocaleString('en-IN')} Units (Min: ${selectedRow.reorderLevel})`} />
+            <DrawerField label="Overall Quantity (Company)" value={`${selectedRow.overallQty.toLocaleString('en-IN')} Units`} />
             <DrawerField label="Active Scheme" value={selectedRow.schemeLabel} />
+            <DrawerField
+              label="Reorder Process Status"
+              value={
+                selectedRow.inProcessOrderNo
+                  ? `In Process — ${selectedRow.inProcessOrderNo} (${selectedRow.inProcessQty} Units awaiting Super Admin acceptance)`
+                  : 'No active pending reorder'
+              }
+            />
             <DrawerField
               label="Last Order Info"
               value={
@@ -737,6 +784,15 @@ export default function DistributorReorders() {
                     </div>
                   )}
 
+                  {reorderTarget.inProcessOrderNo && (
+                    <div className="flex items-start gap-2 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs font-medium text-amber-800">
+                      <Clock className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                      <span>
+                        Reorder <strong>{reorderTarget.inProcessOrderNo}</strong> ({reorderTarget.inProcessQty} Units) is currently <strong>In Process</strong> waiting for Super Admin approval.
+                      </span>
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
                     <div>
                       <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Overall Quantity</p>
@@ -744,12 +800,16 @@ export default function DistributorReorders() {
                         className={`text-base font-bold mt-0.5 ${
                           reorderTarget.overallQty <= 0
                             ? 'text-rose-600'
-                            : reorderTarget.overallQty <= reorderTarget.reorderLevel
-                            ? 'text-amber-600'
                             : 'text-emerald-700'
                         }`}
                       >
                         {reorderTarget.overallQty.toLocaleString('en-IN')} Units
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">My Stock</p>
+                      <p className={`text-sm font-bold mt-0.5 ${reorderTarget.myStockQty <= 0 ? 'text-rose-600' : 'text-amber-600'}`}>
+                        {reorderTarget.myStockQty.toLocaleString('en-IN')} Units
                       </p>
                     </div>
                     <div>
@@ -760,12 +820,6 @@ export default function DistributorReorders() {
                       <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Scheme</p>
                       <p className="text-sm font-semibold text-[#163c78] mt-0.5 truncate" title={reorderTarget.schemeLabel}>
                         {reorderTarget.schemeLabel}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Last Ordered</p>
-                      <p className="text-sm font-semibold text-slate-700 mt-0.5">
-                        {reorderTarget.lastOrderedQty > 0 ? `${reorderTarget.lastOrderedQty} Units` : '—'}
                       </p>
                     </div>
                   </div>
@@ -785,7 +839,7 @@ export default function DistributorReorders() {
                       className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#163c78]/25 focus:border-[#163c78]"
                     />
                     <p className="text-[11px] text-slate-500 mt-1">
-                      Maximum available to order: {reorderTarget.overallQty.toLocaleString('en-IN')} Units
+                      Maximum available from company inventory: {reorderTarget.overallQty.toLocaleString('en-IN')} Units
                     </p>
                   </div>
 

@@ -45,6 +45,7 @@ interface OrderData {
   deliveryLocation: string;
   warehouse: string;
   remarks: string;
+  amountPaid?: number;
 }
 
 interface OutstandingRecord {
@@ -84,8 +85,11 @@ const parseOrderDate = (dStr: string) => {
 export default function DistributorOrders() {
   const [orders, setOrders] = useState<OrderData[]>([]);
   const [outstandingRecords, setOutstandingRecords] = useState<OutstandingRecord[]>([]);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [isUpdating, setIsUpdating] = useState(false);
 
   useEffect(() => {
+    inventoryService.loadInventory().catch(() => []);
     orderService.loadOrders().then(allOrders => {
       const nonDraft = allOrders.filter((o: any) => o.status !== 'Draft');
       nonDraft.sort((a: any, b: any) => parseOrderDate(b.date) - parseOrderDate(a.date));
@@ -243,15 +247,17 @@ export default function DistributorOrders() {
     };
   };
 
-  const handleUpdateStatus = (newStatus: OrderStatus) => {
-    if (!viewOrder) return;
-    
+  const handleUpdateStatus = async (newStatus: OrderStatus) => {
+    if (!viewOrder || isUpdating) return;
+    setActionError(null);
+    setRemarksError('');
+
     const numericId = String(viewOrder.id).replace(/\D/g, '');
     let finalStatus = newStatus;
 
     if (numericId) {
       let backendStatus = 'PENDING';
-      
+
       if (newStatus === 'Approved') {
         const grandTotal = currentFinancials ? currentFinancials.grandTotal : getOrderGrandTotal(viewOrder);
         const totalPaidSoFar = viewOrder.amountPaid || 0;
@@ -272,28 +278,34 @@ export default function DistributorOrders() {
       else if (newStatus === 'Rejected') backendStatus = 'REJECTED';
       else if (newStatus === 'On Hold') backendStatus = 'ON_HOLD';
 
-      apiRequest(`/retailer-orders/${numericId}`, {
-        method: 'PUT',
-        bodyData: { status: backendStatus }
-      }).catch(console.warn);
+      setIsUpdating(true);
+      try {
+        await apiRequest(`/retailer-orders/${numericId}`, {
+          method: 'PUT',
+          bodyData: { status: backendStatus, remarks: approvalRemarks || undefined }
+        });
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : 'Failed to update order status.');
+        setIsUpdating(false);
+        return;
+      }
     }
 
-    const savedOrders = localStorage.getItem("pharma_erp_orders");
-    if (savedOrders) {
-      let allOrders = JSON.parse(savedOrders) as OrderData[];
-      allOrders = allOrders.map(o => o.id === viewOrder.id ? { 
-        ...o, 
-        status: finalStatus, 
-        remarks: approvalRemarks,
-        paymentType: (finalStatus === 'Approved' || finalStatus === 'Partially Paid') ? paymentType : undefined,
-        amountPaid: (finalStatus === 'Approved' || finalStatus === 'Partially Paid') ? ((o.amountPaid || 0) + (Number(amountPaid) || 0)) : undefined
-      } : o);
-      
-      localStorage.setItem("pharma_erp_orders", JSON.stringify(allOrders));
-      const nonDraft = allOrders.filter(o => o.status !== 'Draft');
-      nonDraft.sort((a: any, b: any) => parseOrderDate(b.date) - parseOrderDate(a.date));
-      setOrders(nonDraft);
-      
+    try {
+      const savedOrders = localStorage.getItem("pharma_erp_orders");
+      if (savedOrders) {
+        let allOrders = JSON.parse(savedOrders) as OrderData[];
+        allOrders = allOrders.map(o => o.id === viewOrder.id ? {
+          ...o,
+          status: finalStatus,
+          remarks: approvalRemarks,
+          paymentType: (finalStatus === 'Approved' || finalStatus === 'Partially Paid') ? paymentType : undefined,
+          amountPaid: (finalStatus === 'Approved' || finalStatus === 'Partially Paid') ? ((o.amountPaid || 0) + (Number(amountPaid) || 0)) : undefined
+        } : o);
+
+        localStorage.setItem("pharma_erp_orders", JSON.stringify(allOrders));
+      }
+
       if (finalStatus === 'Approved' || finalStatus === 'Partially Paid') {
         distributorOrderApprovalService.updateOutstanding(viewOrder);
         const updatedOut = localStorage.getItem("pharma_erp_outstanding_records");
@@ -301,13 +313,23 @@ export default function DistributorOrders() {
           setOutstandingRecords(JSON.parse(updatedOut));
         }
       }
+
+      const [, refreshedOrders] = await Promise.all([
+        inventoryService.loadInventory().catch(() => []),
+        orderService.loadOrders(),
+      ]);
+      const nonDraft = refreshedOrders.filter((o: any) => o.status !== 'Draft');
+      nonDraft.sort((a: any, b: any) => parseOrderDate(b.date) - parseOrderDate(a.date));
+      setOrders(nonDraft);
+
+      setViewOrder(null);
+      setApprovalRemarks('');
+      setRemarksError('');
+      setPaymentType('UPI');
+      setAmountPaid('');
+    } finally {
+      setIsUpdating(false);
     }
-    
-    setViewOrder(null);
-    setApprovalRemarks('');
-    setRemarksError('');
-    setPaymentType('UPI');
-    setAmountPaid('');
   };
 
   const currentFinancials = viewOrder ? getFinancialSummary(viewOrder.items) : null;
@@ -384,7 +406,7 @@ export default function DistributorOrders() {
 
       <Drawer
         open={viewOrder !== null}
-        onClose={() => { setViewOrder(null); setApprovalRemarks(''); setRemarksError(''); }}
+        onClose={() => { setViewOrder(null); setApprovalRemarks(''); setRemarksError(''); setActionError(null); }}
         title="Distributor Order Details"
       >
         {viewOrder && currentDistributor && currentFinancials && currentInventory && (
@@ -503,14 +525,20 @@ export default function DistributorOrders() {
                     </span>
                   </div>
 
+                  {actionError && (
+                    <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs font-medium text-rose-700">
+                      {actionError}
+                    </div>
+                  )}
+
                   <div className="flex flex-col sm:flex-row gap-3 pt-2">
-                    <ActionButton variant="primary" onClick={() => handleUpdateStatus('Approved')} icon={<CheckCircle className="w-4 h-4" />}>
-                      Approve
+                    <ActionButton variant="primary" disabled={isUpdating} onClick={() => handleUpdateStatus('Approved')} icon={<CheckCircle className="w-4 h-4" />}>
+                      {isUpdating ? 'Processing...' : 'Approve'}
                     </ActionButton>
-                    <ActionButton variant="secondary" onClick={() => handleUpdateStatus('On Hold')} icon={<PauseCircle className="w-4 h-4" />}>
+                    <ActionButton variant="secondary" disabled={isUpdating} onClick={() => handleUpdateStatus('On Hold')} icon={<PauseCircle className="w-4 h-4" />}>
                       Hold
                     </ActionButton>
-                    <ActionButton variant="secondary" className="text-rose-600 border-rose-200 hover:bg-rose-50" onClick={() => handleUpdateStatus('Rejected')} icon={<XCircle className="w-4 h-4" />}>
+                    <ActionButton variant="secondary" disabled={isUpdating} className="text-rose-600 border-rose-200 hover:bg-rose-50" onClick={() => handleUpdateStatus('Rejected')} icon={<XCircle className="w-4 h-4" />}>
                       Reject
                     </ActionButton>
                   </div>

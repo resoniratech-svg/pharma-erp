@@ -71,8 +71,11 @@ export const orderService = {
             paymentType: localExisting?.paymentType,
             amountPaid: localExisting?.amountPaid,
             date: o.createdAt ? new Date(o.createdAt).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
-            expectedDeliveryDate: o.expectedDeliveryDate || new Date().toISOString().split('T')[0],
+            expectedDeliveryDate: o.expectedDeliveryDate || localExisting?.expectedDeliveryDate || new Date().toISOString().split('T')[0],
+            deliveryLocation: o.deliveryAddress || localExisting?.deliveryLocation || '',
+            remarks: o.remarks || localExisting?.remarks || '',
             totalAmount: Number(o.totalAmount || 0),
+            isDistributorOrder: Boolean(o.stockistId && !o.retailerId && !o.chemistId && !o.hospitalId),
             status: o.status === 'PENDING' ? 'Pending' : o.status === 'APPROVED' ? 'Approved' : o.status === 'REJECTED' ? 'Rejected' : o.status === 'ON_HOLD' ? 'On Hold' : o.status === 'PARTIALLY_PAID' ? 'Partially Paid' : (o.status || 'Pending'),
             items: (o.orderItems || o.items || []).map((i: any) => ({
               productId: i.productId,
@@ -142,9 +145,14 @@ export const orderService = {
     }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(orders));
 
+    const token = localStorage.getItem('authToken') || '';
+    const isLocalDemo = !token || token.startsWith('local_token_');
+
     try {
       const formattedItems = (order.items || []).map((i: any) => ({
-        productId: i.productId ? Number(i.productId) : 1,
+        productId: i.productId ? Number(i.productId) : undefined,
+        productCode: i.productCode,
+        productName: i.productName,
         quantity: Number(i.quantity || 1),
         rate: Number(i.ptr || i.rate || 100),
         amount: Number(i.amount || (i.quantity || 1) * (i.ptr || i.rate || 100))
@@ -156,6 +164,9 @@ export const orderService = {
         method: 'POST',
         bodyData: {
           totalAmount: totalAmount,
+          expectedDeliveryDate: order.expectedDeliveryDate,
+          deliveryAddress: order.deliveryLocation || order.deliveryAddress,
+          remarks: order.remarks,
           orderItems: formattedItems
         }
       });
@@ -166,8 +177,15 @@ export const orderService = {
           order.orderNo = response.data.orderNumber;
         }
         localStorage.setItem(STORAGE_KEY, JSON.stringify(orders));
+      } else if (!isLocalDemo) {
+        throw new Error('Failed to create order');
       }
     } catch (e) {
+      if (!isLocalDemo) {
+        const rolledBack = orderService.getAll().filter((o: any) => o.id !== order.id && o.orderNo !== order.orderNo);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(rolledBack));
+        throw e;
+      }
       console.warn("Backend order creation warning:", e);
     }
 

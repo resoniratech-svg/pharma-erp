@@ -13,11 +13,9 @@ import {
 import { type Column, type BadgeVariant } from './components/shared';
 
 // Import existing production services
-import { inventoryService, type InventoryRecord } from '../../services/inventoryService';
+import { distributorStockService, type DistributorStockRecord } from '../../services/distributorStockService';
 import { productService } from '../../services/productService';
 import { batchService } from '../../services/batchService';
-import authService from '../../services/authService';
-import { orderService } from '../../services/orderService';
 
 interface StockRow {
   id: string;
@@ -36,7 +34,7 @@ interface StockRow {
   ptr: number;
   status: 'In Stock' | 'Low Stock' | 'Out of Stock' | 'Near Expiry';
   isAvailableForOrdering: boolean;
-  rawRecord: InventoryRecord;
+  rawRecord: DistributorStockRecord;
 }
 
 export default function CurrentStock() {
@@ -46,97 +44,56 @@ export default function CurrentStock() {
   const [batchFilter, setBatchFilter] = useState('');
   const [expiryFilter, setExpiryFilter] = useState('');
 
-  const [rawInventory, setRawInventory] = useState<InventoryRecord[]>([]);
+  const [rawInventory, setRawInventory] = useState<DistributorStockRecord[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
 
-  const loggedInDistributorInfo = useMemo(() => {
-    const user = authService.getCurrentUser();
-    const role = localStorage.getItem('activeRole') || (user as any)?.role || '';
-    const code = (user as any)?.linkedDistributorCode || (user as any)?.distributorCode || '';
-    const name = user?.fullName || user?.name || (user as any)?.distributorName || '';
-    const email = user?.email || '';
-    return { role, code, name, email };
-  }, []);
   useEffect(() => {
-    const fetchData = async () => {
-      const allOrders = await orderService.loadOrders();
-      const approvedStatuses = ['Approved', 'Partially Paid', 'Processing', 'Partially Fulfilled', 'Fulfilled'];
-
-      const approvedOrders = allOrders.filter(o => {
-        if (!approvedStatuses.includes(o.status)) return false;
-
-        // If Super Admin, show all approved orders
-        if (loggedInDistributorInfo.role === 'SUPER_ADMIN') return true;
-
-        // Match logged in distributor by code or name
-        if (loggedInDistributorInfo.code && o.distributorCode === loggedInDistributorInfo.code) return true;
-        if (loggedInDistributorInfo.name && o.distributorName && o.distributorName.toLowerCase() === loggedInDistributorInfo.name.toLowerCase()) return true;
-
-        return false;
-      });
-
-      const products = productService.getProducts();
-      const stockMap = new Map<string, any>();
-      
-      approvedOrders.forEach(order => {
-        (order.items || []).forEach(item => {
-          const pCode = item.productCode || `PRD-${item.productId}`;
-          const product = products.find(p => p.code === pCode || p.id === item.productId);
-          const pName = item.productName || product?.name || 'Unknown Product';
-          
-          if (!stockMap.has(pCode)) {
-            stockMap.set(pCode, {
-              id: pCode,
-              productCode: pCode,
-              productName: pName,
-              batchNo: item.batchNo || 'N/A',
-              availableQty: 0,
-              mrp: item.mrp || product?.mrp || 0,
-              ptr: item.ptr || product?.ptr || 0,
-              warehouseId: loggedInDistributorInfo.code || 'DIST',
-              warehouseCode: loggedInDistributorInfo.code || 'DIST',
-              isAvailableForOrdering: true
-            });
-          }
-          const record = stockMap.get(pCode);
-          record.availableQty += (Number(item.quantity) || 0);
-        });
-      });
-
-      // Merge with live backend inventory records if present
-      const defaultInventory = await inventoryService.loadInventory();
-      defaultInventory.forEach(inv => {
-        if (!stockMap.has(inv.productCode) && inv.availableQty > 0) {
-          stockMap.set(inv.productCode, {
-            id: inv.productCode,
-            productCode: inv.productCode,
-            productName: inv.productName,
-            batchNo: inv.batchNo || 'N/A',
-            availableQty: inv.availableQty,
-            mrp: inv.ptr || 0,
-            ptr: inv.ptr || 0,
-            warehouseId: inv.warehouseCode,
-            warehouseCode: inv.warehouseCode,
-            isAvailableForOrdering: true
-          });
+    let cancelled = false;
+    Promise.all([
+      distributorStockService.loadDistributorStock(),
+      productService.loadProducts().catch(() => []),
+      batchService.loadBatches().catch(() => []),
+    ])
+      .then(([stockRows]) => {
+        if (!cancelled) {
+          setRawInventory(Array.isArray(stockRows) ? stockRows : []);
         }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRawInventory([]);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false);
       });
-      
-      setRawInventory(Array.from(stockMap.values()));
-    };
-    
-    fetchData();
-  }, [loggedInDistributorInfo]);
 
-  const handleToggleRetailAvailability = (id: string) => {
-    setRawInventory(prev => prev.map(record => {
-      if (record.id === id || record.productCode === id) {
-        return {
-          ...record,
-          isAvailableForOrdering: !(record as any).isAvailableForOrdering
-        };
-      }
-      return record;
-    }));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleToggleRetailAvailability = async (id: string) => {
+    const existing = rawInventory.find((r) => r.id === id);
+    if (!existing) return;
+    const nextValue = !existing.isAvailableForOrdering;
+    setRawInventory((prev) =>
+      prev.map((record) =>
+        record.id === id ? { ...record, isAvailableForOrdering: nextValue } : record
+      )
+    );
+    try {
+      const updated = await distributorStockService.toggleRetailAvailability(id, nextValue);
+      setRawInventory((prev) =>
+        prev.map((record) => (record.id === id ? updated : record))
+      );
+    } catch {
+      setRawInventory((prev) =>
+        prev.map((record) =>
+          record.id === id ? { ...record, isAvailableForOrdering: existing.isAvailableForOrdering } : record
+        )
+      );
+    }
   };
 
   const stockData = useMemo<StockRow[]>(() => {
@@ -144,31 +101,30 @@ export default function CurrentStock() {
     const batches = batchService.getAll();
 
     return rawInventory.map(inv => {
-      const product = products.find(p => p.code === inv.productCode || p.id === inv.productCode);
-      const batch = batches.find(b => 
-        (inv.batchNo && inv.batchNo !== 'N/A' && b.batchNo === inv.batchNo) ||
-        (b.productCode && b.productCode === inv.productCode) ||
-        (b.productName && inv.productName && b.productName.toLowerCase() === inv.productName.toLowerCase())
+      const product = products.find(p => p.code === inv.productCode || Number(p.id) === inv.productId);
+      const batch = batches.find(b =>
+        (inv.batchNo && inv.batchNo !== '—' && b.batchNo === inv.batchNo) ||
+        (b.productCode && b.productCode === inv.productCode)
       );
 
-      const resolvedBatchNumber = (inv.batchNo && inv.batchNo !== 'N/A') 
-        ? inv.batchNo 
-        : (batch?.batchNo || `BAT-${inv.productCode.replace(/\D/g, '').slice(-6) || '0001'}`);
+      const resolvedBatchNumber = (inv.batchNo && inv.batchNo !== '—')
+        ? inv.batchNo
+        : (batch?.batchNo || '—');
 
-      const packType = product?.packingType || (product as any)?.packType || ((product as any)?.packingType ? `${(product as any).packingType}` : 'Pack');
+      const packType = inv.packType || product?.packingType || 'Pack';
 
-      const minStock = product?.minimumStock ? Number(product.minimumStock) : 50;
+      const minStock = inv.reorderLevel || (product?.reorderLevel ? Number(product.reorderLevel) : 50);
       let status: StockRow['status'] = 'In Stock';
-      
-      const rawExpiryDate = batch?.expDate || (batch as any)?.expiryDate || (product as any)?.expDate || '2027-12-31';
-      
-      if (inv.availableQty === 0) {
+
+      const rawExpiryDate = inv.expiryDate || batch?.expDate || '';
+
+      if (inv.availableQty <= 0) {
         status = 'Out of Stock';
       } else if (rawExpiryDate) {
         const today = new Date();
         const exp = new Date(rawExpiryDate);
         const daysToExpiry = Math.ceil((exp.getTime() - today.getTime()) / (1000 * 3600 * 24));
-        if (daysToExpiry <= 90 && daysToExpiry > 0) {
+        if (!isNaN(daysToExpiry) && daysToExpiry <= 90 && daysToExpiry > 0) {
           status = 'Near Expiry';
         } else if (inv.availableQty <= minStock) {
           status = 'Low Stock';
@@ -178,7 +134,7 @@ export default function CurrentStock() {
       }
 
       const formatExpDate = (dateStr: string) => {
-        if (!dateStr || dateStr === 'N/A') return '31/12/2027';
+        if (!dateStr || dateStr === 'N/A') return '—';
         const d = new Date(dateStr);
         if (isNaN(d.getTime())) return dateStr;
         const day = String(d.getDate()).padStart(2, '0');
@@ -187,32 +143,26 @@ export default function CurrentStock() {
         return `${day}/${month}/${year}`;
       };
 
-      const damagedQuantity = ('damagedQty' in inv) ? Number((inv as any).damagedQty || 0) : 0;
-      const quarantineQuantity = ('blockedQty' in inv) ? Number((inv as any).blockedQty || 0) : 0;
-      const isAvailableForOrdering = (inv as any).isAvailableForOrdering !== undefined 
-        ? (inv as any).isAvailableForOrdering 
-        : true;
-
-      const mrpVal = (product?.mrp && Number(product.mrp) > 0) ? Number(product.mrp) : (inv.mrp || batch?.mrp || (inv.ptr ? inv.ptr * 1.5 : 15.00));
-      const ptrVal = (product?.ptr && Number(product.ptr) > 0) ? Number(product.ptr) : (inv.ptr || batch?.ptr || 2.00);
+      const mrpVal = inv.mrp > 0 ? inv.mrp : (product?.mrp ? Number(product.mrp) : 0);
+      const ptrVal = inv.ptr > 0 ? inv.ptr : (product?.ptr ? Number(product.ptr) : 0);
 
       return {
         id: inv.id,
         productCode: inv.productCode,
         productName: inv.productName || product?.name || 'Unknown Product',
         batchNumber: resolvedBatchNumber,
-        category: product?.category || (product as any)?.category || 'General',
-        packType: packType === 'N/A' ? 'Pack' : packType,
+        category: inv.category || product?.category || 'General',
+        packType,
         availableQuantity: Math.max(0, inv.availableQty || 0),
-        reservedQuantity: inv.reservedQty || 0,
+        reservedQuantity: 0,
         freeQuantity: 0,
-        damagedQuantity,
-        quarantineQuantity,
+        damagedQuantity: 0,
+        quarantineQuantity: 0,
         expiryDate: formatExpDate(rawExpiryDate),
         mrp: mrpVal,
         ptr: ptrVal,
         status,
-        isAvailableForOrdering,
+        isAvailableForOrdering: inv.isAvailableForOrdering,
         rawRecord: inv
       };
     });
@@ -407,10 +357,15 @@ export default function CurrentStock() {
           />
         </FilterBar>
 
-        <DataTable
-          columns={columns}
-          data={filteredData}
-        />
+        {isLoading ? (
+          <div className="py-16 text-center text-sm text-slate-500">Loading current distributor stock from database...</div>
+        ) : (
+          <DataTable
+            columns={columns}
+            data={filteredData}
+            emptyMessage="No stock in distributor inventory yet. Approved purchase orders and reorders will replenish your stock here."
+          />
+        )}
       </TableCard>
     </div>
   );
