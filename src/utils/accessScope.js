@@ -307,7 +307,13 @@ function canAccessInvoice(scope, invoice) {
   if (!invoice) return false;
   if (scope.isAdmin || scope.isOperationalStaff) return true;
   if (scope.isRetailer) {
-    return Boolean(scope.retailer && invoice.retailerId === scope.retailer.id);
+    if (!scope.retailer) return false;
+    if (invoice.retailerId === scope.retailer.id) return true;
+    const retCode = normalizeText(scope.retailer.code);
+    if (retCode && (normalizeText(invoice.retailer?.code) === retCode || normalizeText(invoice.jsonPayload?.retailerCode) === retCode)) {
+      return true;
+    }
+    return false;
   }
   if (scope.isDistributor) {
     if (scope.stockist && invoice.retailer?.stockistId === scope.stockist.id) return true;

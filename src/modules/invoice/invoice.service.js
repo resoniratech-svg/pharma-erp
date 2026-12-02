@@ -1,12 +1,59 @@
 const prisma = require("../../config/db");
 const repository = require("./invoice.repository");
 
+const buildJsonPayload = (data, existingPayload = null) => {
+  const base = existingPayload && typeof existingPayload === "object" ? { ...existingPayload } : {};
+  const fields = [
+    "items",
+    "customerName",
+    "paymentMode",
+    "orderNo",
+    "dispatchNo",
+    "distributorName",
+    "distributorCode",
+    "retailerCode",
+    "dueDate",
+    "cgstTotal",
+    "sgstTotal",
+    "igstTotal",
+    "roundOff",
+    "transportMode",
+    "transportCompany",
+    "vehicleNo",
+    "lrNumber",
+    "packages",
+  ];
+  let hasAny = Object.keys(base).length > 0;
+  for (const key of fields) {
+    if (data[key] !== undefined) {
+      base[key] = data[key];
+      hasAny = true;
+    }
+  }
+  return hasAny ? base : undefined;
+};
+
 const createInvoiceService = async (data) => {
   let retailerId = data.retailerId && !isNaN(parseInt(data.retailerId, 10)) ? parseInt(data.retailerId, 10) : null;
   
   if (retailerId) {
     const exists = await prisma.retailer.findUnique({ where: { id: retailerId } });
     if (!exists) retailerId = null;
+  }
+
+  if (!retailerId && data.orderNo) {
+    const linkedOrder = await prisma.retailerOrder.findFirst({
+      where: { orderNumber: String(data.orderNo) },
+      select: { retailerId: true },
+    });
+    if (linkedOrder?.retailerId) retailerId = linkedOrder.retailerId;
+  }
+
+  if (!retailerId && data.retailerCode) {
+    const foundByCode = await prisma.retailer.findFirst({
+      where: { code: { equals: String(data.retailerCode), mode: 'insensitive' } }
+    });
+    if (foundByCode) retailerId = foundByCode.id;
   }
 
   if (!retailerId && data.customerName) {
@@ -42,14 +89,36 @@ const createInvoiceService = async (data) => {
     retailerId = fallbackRetailer.id;
   }
 
+  let invoiceNumber = data.invoiceNumber || data.invoiceNo || `GST-${Date.now()}`;
+  const existingInv = await prisma.invoice.findUnique({ where: { invoiceNumber } });
+  const existingOrderNo = existingInv?.jsonPayload && typeof existingInv.jsonPayload === "object"
+    ? existingInv.jsonPayload.orderNo
+    : null;
+
+  const jsonPayload = buildJsonPayload(data, existingInv?.jsonPayload);
+
+  if (existingInv) {
+    if (!data.orderNo || !existingOrderNo || existingOrderNo === data.orderNo) {
+      return repository.updateInvoiceRepo(existingInv.id, {
+        retailerId,
+        subTotal: Number(data.subTotal || 0),
+        gstAmount: Number(data.gstAmount || 0),
+        totalAmount: Number(data.totalAmount || data.grandTotal || 0),
+        status: data.status || existingInv.status || 'PENDING',
+        ...(jsonPayload ? { jsonPayload } : {}),
+      });
+    }
+    invoiceNumber = `${invoiceNumber}-${String(Date.now()).slice(-4)}`;
+  }
+
   const payload = {
-    invoiceNumber: data.invoiceNumber || data.invoiceNo || `GST-${Date.now()}`,
+    invoiceNumber,
     retailerId: retailerId,
     subTotal: Number(data.subTotal || 0),
     gstAmount: Number(data.gstAmount || 0),
     totalAmount: Number(data.totalAmount || data.grandTotal || 0),
     status: data.status || 'PENDING',
-    jsonPayload: data.items ? { items: data.items, customerName: data.customerName, paymentMode: data.paymentMode } : undefined
+    jsonPayload
   };
 
   return repository.createInvoiceRepo(payload);
@@ -80,12 +149,9 @@ const updateInvoiceService =
     if (data.totalAmount !== undefined) payload.totalAmount = Number(data.totalAmount);
     if (data.retailerId) payload.retailerId = Number(data.retailerId);
 
-    if (data.items || data.customerName || data.paymentMode || data.jsonPayload) {
-      payload.jsonPayload = data.jsonPayload || {
-        items: data.items,
-        customerName: data.customerName,
-        paymentMode: data.paymentMode
-      };
+    const nextPayload = data.jsonPayload || buildJsonPayload(data);
+    if (nextPayload) {
+      payload.jsonPayload = nextPayload;
     }
 
     return repository

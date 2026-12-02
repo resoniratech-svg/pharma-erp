@@ -368,10 +368,12 @@ const updateRetailerOrder = async (req, res) => {
       }
     }
 
+    const effectiveStockistId = existing.stockistId || existing.retailer?.stockistId || null;
     const isDistributorPurchaseOrder = Boolean(
       existing.stockistId && !existing.retailerId && !existing.chemistId && !existing.hospitalId
     );
-    const isRetailerOrderToDistributor = Boolean(existing.retailerId && existing.stockistId);
+    const isRetailerOrder = Boolean(existing.retailerId);
+    const isRetailerOrderToDistributor = Boolean(isRetailerOrder && effectiveStockistId);
     const incomingStatusUpper =
       req.body.status !== undefined ? String(req.body.status).trim().toUpperCase() : "";
     const existingStatusUpper = String(existing.status || "").trim().toUpperCase();
@@ -386,23 +388,53 @@ const updateRetailerOrder = async (req, res) => {
       !existing.stockTransferred &&
       !ALREADY_TRANSFERRED_STATUSES.has(existingStatusUpper);
 
-    if (shouldTransferDistributorStock && !(scope.isAdmin || scope.isOperationalStaff)) {
+    const DISTRIBUTOR_ADMIN_ACTION_STATUSES = new Set([
+      "APPROVED",
+      "PARTIALLY_PAID",
+      "FULFILLED",
+      "REJECTED",
+      "ON_HOLD",
+    ]);
+    if (
+      isDistributorPurchaseOrder &&
+      DISTRIBUTOR_ADMIN_ACTION_STATUSES.has(incomingStatusUpper) &&
+      !(scope.isAdmin || scope.isOperationalStaff)
+    ) {
       return res.status(403).json({
         success: false,
         message: "Only Super Admin or authorized operations staff can approve distributor orders.",
       });
     }
 
-    if (shouldTransferRetailerStock) {
+    const RETAILER_DISTRIBUTOR_ACTION_STATUSES = new Set([
+      "APPROVED",
+      "PARTIALLY_PAID",
+      "FULFILLED",
+      "REJECTED",
+      "ON_HOLD",
+      "INVOICE GENERATED",
+      "INVOICED",
+      "DISPATCHED",
+      "DELIVERED",
+    ]);
+    if (isRetailerOrder && RETAILER_DISTRIBUTOR_ACTION_STATUSES.has(incomingStatusUpper)) {
+      const ownStockist = scope.isDistributor ? await ensureStockistForDistributor(scope) : null;
       const canApproveRetailerOrder =
         scope.isAdmin ||
         scope.isOperationalStaff ||
-        (scope.isDistributor && (await ensureStockistForDistributor(scope))?.id === existing.stockistId);
+        Boolean(
+          scope.isDistributor &&
+            ownStockist &&
+            (!effectiveStockistId || ownStockist.id === effectiveStockistId)
+        );
       if (!canApproveRetailerOrder) {
         return res.status(403).json({
           success: false,
-          message: "Only the distributor linked to this retailer can approve this order.",
+          message: "Only the assigned distributor or authorized staff can approve this retailer order.",
         });
+      }
+      if (scope.isDistributor && ownStockist && !existing.stockistId) {
+        updateData.stockistId = ownStockist.id;
       }
     }
 
@@ -539,12 +571,13 @@ const updateRetailerOrder = async (req, res) => {
     }
 
     if (shouldTransferRetailerStock) {
-      await syncApprovedOrdersToDistributorStock(existing.stockistId);
+      await syncApprovedOrdersToDistributorStock(effectiveStockistId);
 
       const result = await prisma.$transaction(async (tx) => {
         const order = await tx.retailerOrder.findUnique({
           where: { id },
           include: {
+            retailer: true,
             orderItems: {
               include: { product: true },
             },
@@ -553,6 +586,7 @@ const updateRetailerOrder = async (req, res) => {
         if (!order) {
           throw new Error("Order not found");
         }
+        const txStockistId = order.stockistId || order.retailer?.stockistId || effectiveStockistId;
         const currentStatusUpper = String(order.status || "").trim().toUpperCase();
         if (order.stockTransferred || ALREADY_TRANSFERRED_STATUSES.has(currentStatusUpper)) {
           return tx.retailerOrder.update({
@@ -575,7 +609,7 @@ const updateRetailerOrder = async (req, res) => {
           const distStock = await tx.distributorStock.findUnique({
             where: {
               stockistId_productId: {
-                stockistId: order.stockistId,
+                stockistId: txStockistId,
                 productId: item.productId,
               },
             },
