@@ -155,11 +155,11 @@ const NavModules = {
     subItems: [
       { label: 'Retailer Master', path: '/workspace/retailers/master' },
       { label: 'Product Browsing', path: '/workspace/retailers/catalog' },
+      { label: 'Current Stock', path: '/workspace/retailers/current-stock' },
       // { label: 'Offer Visibility', path: '/workspace/retailers/offers' },
       { label: 'Scheme Visibility', path: '/workspace/retailers/scheme-visibility' },
       { label: 'Order Placement', path: '/workspace/retailers/orders' },
       { label: 'Reorder Functionality', path: '/workspace/retailers/reorders' },
-      { label: 'Current Stock', path: '/workspace/retailers/current-stock' },
       { label: 'Invoice Access', path: '/workspace/retailers/invoices' },
       { label: 'Payment Tracking', path: '/workspace/retailers/payments' },
       { label: 'Credit Notes', path: '/workspace/retailers/credit-notes' },

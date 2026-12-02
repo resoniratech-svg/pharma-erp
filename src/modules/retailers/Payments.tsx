@@ -1,7 +1,6 @@
 // PaymentTracking.tsx
 import { useState, useRef, useEffect, useMemo } from 'react';
-import { Download, Filter, ReceiptText, ChevronDown, Printer, CreditCard } from 'lucide-react';
-import RetailerPaymentModal, { type PaymentTarget } from './components/RetailerPaymentModal';
+import { Download, Filter, ReceiptText, ChevronDown, Printer } from 'lucide-react';
 import { resolveGstInclusiveOrderTotal } from '../../utils/orderPricing';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
@@ -61,7 +60,6 @@ export default function Payments() {
   const [dateFilter, setDateFilter] = useState('');
   
   const [viewReceipt, setViewReceipt] = useState<any | null>(null);
-  const [paymentTarget, setPaymentTarget] = useState<PaymentTarget | null>(null);
 
   const [showExportMenu, setShowExportMenu] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement>(null);
@@ -431,10 +429,17 @@ export default function Payments() {
         const syncedInvoiceMap = new Map(syncedInvoices.map(inv => [inv.invoiceNo, inv]));
         const syncedOrderMap = new Map(syncedInvoices.filter(inv => inv.orderNo).map(inv => [inv.orderNo, inv]));
         const myPayments: any[] = [];
+        const seenPaymentKeys = new Set<string>();
 
         for (const p of relevantPayments) {
           const inv = syncedInvoiceMap.get(p.invoiceNo) || (p.orderNo ? syncedOrderMap.get(p.orderNo) : undefined);
           const pAmt = Number(p.amount) || 0;
+          const resolvedInvNo = inv?.invoiceNo || p.invoiceNo;
+          const resolvedReceiptNo = p.receiptNo || p.transactionRef || `RCP-${p.id}`;
+          const dedupKey = `${resolvedInvNo}|${resolvedReceiptNo}|${pAmt}`;
+          if (seenPaymentKeys.has(dedupKey)) continue;
+          seenPaymentKeys.add(dedupKey);
+
           const invAmt = inv ? Number(inv.grandTotal || inv.amount || 0) : pAmt;
           const totalPaid = (inv ? invoicePayments.get(inv.invoiceNo) : undefined) || pAmt;
 
@@ -449,7 +454,7 @@ export default function Payments() {
           myPayments.push({
             ...p,
             amount: pAmt,
-            receiptNo: p.receiptNo || p.transactionRef || `RCP-${p.id}`,
+            receiptNo: resolvedReceiptNo,
             txnReference: p.transactionRef || `RCP-${p.id}`,
             bankName: p.bankName || (p.paymentMethod === 'UPI' ? 'UPI' : 'HDFC Bank'),
             status: displayStatus,
@@ -672,28 +677,6 @@ export default function Payments() {
       label: 'Actions',
       render: (row) => (
         <div className="flex items-center gap-2" onClick={e => e.stopPropagation()}>
-          {(row.status === 'Pending' || row.status === 'Overdue' || Number(row.outstandingAfter || 0) > 0) && (
-            <button
-              type="button"
-              onClick={() =>
-                setPaymentTarget({
-                  invoiceId: row.invoiceId,
-                  invoiceNo: row.invoiceNo,
-                  orderId: row.orderId,
-                  orderNo: row.orderNo,
-                  retailerId: row.retailerId,
-                  retailerCode: row.retailerCode,
-                  retailerName: row.retailerName,
-                  distributorName: row.distributorName,
-                  totalAmount: Number(row.invoiceAmount || 0),
-                  paidAmount: Math.max(0, Number(row.invoiceAmount || 0) - Number(row.outstandingAfter ?? row.invoiceAmount ?? 0)),
-                })
-              }
-              className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-md transition-colors shadow-sm"
-            >
-              <CreditCard className="w-3.5 h-3.5" /> Pay Now
-            </button>
-          )}
           <ActionButton variant="ghost" className="text-brand-primary text-xs px-2 py-1" onClick={() => setViewReceipt(row)}>
             <ReceiptText className="w-4 h-4 mr-1" /> View Receipt
           </ActionButton>
@@ -979,13 +962,6 @@ export default function Payments() {
           </div>
         )}
       </Drawer>
-
-      <RetailerPaymentModal
-        open={!!paymentTarget}
-        target={paymentTarget}
-        onClose={() => setPaymentTarget(null)}
-        onSuccess={() => window.dispatchEvent(new Event('invoicesUpdated'))}
-      />
     </div>
   );
 }

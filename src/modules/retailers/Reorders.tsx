@@ -42,12 +42,13 @@ interface ReorderProductRow {
   lastOrderedQty: number;
   inProcessOrderNo: string;
   inProcessQty: number;
-  stockStatus: 'Low Stock' | 'Out Of Stock';
+  stockStatus: 'Low Stock' | 'Out Of Stock' | 'In Stock';
 }
 
 const stockVariant: Record<ReorderProductRow['stockStatus'], BadgeVariant> = {
   'Low Stock': 'warning',
   'Out Of Stock': 'danger',
+  'In Stock': 'success',
 };
 
 const IN_PROCESS_API_STATUSES = new Set([
@@ -230,6 +231,7 @@ export default function RetailerReorders() {
 
     const distQtyByCode = new Map<string, { qty: number; distCode: string; distName: string }>();
     for (const ds of distStocks) {
+      if (ds.isAvailableForOrdering === false) continue;
       const code = (ds.productCode || '').trim().toUpperCase();
       if (!code) continue;
       const prev = distQtyByCode.get(code);
@@ -278,18 +280,22 @@ export default function RetailerReorders() {
       if (p.status !== 'Active') continue;
       const codeKey = (p.code || '').trim().toUpperCase();
       const myRecord = myStockByCode.get(codeKey);
-      const myStockQty = Math.max(0, Number(myRecord?.availableQty || 0));
-      const reorderLevel = Number(myRecord?.reorderLevel || p.reorderLevel || p.minimumStock || 50);
-
-      // Reorder screen focuses on retailer's Low Stock and Out Of Stock products
-      if (myStockQty > reorderLevel) {
+      const existsInRetailer = Boolean(myRecord) || lastOrderByCode.has(codeKey);
+      if (!existsInRetailer) {
         continue;
       }
 
-      const stockStatus: ReorderProductRow['stockStatus'] =
-        myStockQty <= 0 ? 'Out Of Stock' : 'Low Stock';
       const distInfo = distQtyByCode.get(codeKey);
       const overallQty = Math.max(0, distInfo?.qty || 0);
+      if (!distInfo || overallQty <= 0) {
+        continue;
+      }
+
+      const myStockQty = Math.max(0, Number(myRecord?.availableQty || 0));
+      const reorderLevel = Number(myRecord?.reorderLevel || p.reorderLevel || p.minimumStock || 50);
+
+      const stockStatus: ReorderProductRow['stockStatus'] =
+        myStockQty <= 0 ? 'Out Of Stock' : myStockQty <= reorderLevel ? 'Low Stock' : 'In Stock';
 
       const activeScheme = schemes.find((s) => {
         if (s.status && s.status !== 'Active') return false;
@@ -540,7 +546,7 @@ export default function RetailerReorders() {
       label: 'My Stock',
       render: (r) => (
         <div>
-          <span className={`font-semibold ${r.myStockQty <= 0 ? 'text-rose-600' : 'text-amber-600'}`}>
+          <span className={`font-semibold ${r.myStockQty <= 0 ? 'text-rose-600' : r.myStockQty > r.reorderLevel ? 'text-emerald-600' : 'text-amber-600'}`}>
             {r.myStockQty.toLocaleString('en-IN')} Units
           </span>
           <p className="text-[11px] text-slate-400">Min: {r.reorderLevel}</p>
@@ -673,8 +679,9 @@ export default function RetailerReorders() {
         <SelectFilter
           value={statusFilter}
           onChange={setStatusFilter}
-          placeholder="All Low & Out of Stock"
+          placeholder="All Reorderable Products"
           options={[
+            { label: 'In Stock', value: 'In Stock' },
             { label: 'Low Stock', value: 'Low Stock' },
             { label: 'Out Of Stock', value: 'Out Of Stock' },
             { label: 'In Process Reorders', value: 'In Process' },
@@ -689,7 +696,7 @@ export default function RetailerReorders() {
           <DataTable
             columns={columns}
             data={filtered}
-            emptyMessage="All active products are sufficiently stocked above their reorder threshold."
+            emptyMessage="No previously ordered or existing retailer products are currently available in distributor stock for reorder."
           />
         )}
       </TableCard>
