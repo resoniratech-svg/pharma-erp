@@ -1,16 +1,32 @@
 const prisma = require("../../config/db");
 const { resolveUserScope } = require("../../utils/accessScope");
 
+const APPROVED_DISTRIBUTOR_ORDER_STATUSES = [
+  "APPROVED",
+  "PARTIALLY_PAID",
+  "PROCESSING",
+  "PARTIALLY_FULFILLED",
+  "FULFILLED",
+  "Approved",
+  "Partially Paid",
+  "Processing",
+  "Partially Fulfilled",
+  "Fulfilled",
+];
+
 const ensureStockistForDistributor = async (scope) => {
   if (scope.stockist) return scope.stockist;
   if (!scope.distributor) return null;
   const dist = scope.distributor;
-  let stockist = await prisma.stockist.findFirst({ where: { code: dist.code } });
+  let stockist = null;
+  if (dist.code) {
+    stockist = await prisma.stockist.findFirst({ where: { code: dist.code } });
+  }
   if (!stockist) {
     stockist = await prisma.stockist.create({
       data: {
         name: dist.name,
-        code: dist.code,
+        code: dist.code || null,
         mobile: dist.mobile || "0000000000",
         email: dist.email || null,
         address: dist.address || null,
@@ -22,6 +38,93 @@ const ensureStockistForDistributor = async (scope) => {
   return stockist;
 };
 
+/**
+ * Idempotently syncs any pre-existing approved distributor purchase orders
+ * (stockistId set, retailerId/chemistId/hospitalId null, stockTransferred=false)
+ * into DistributorStock for that specific distributor without double-counting
+ * orders that already have an OUTWARD_DISTRIBUTOR_ORDER movement.
+ */
+const syncApprovedOrdersToDistributorStock = async (stockistId) => {
+  if (!stockistId) return;
+
+  const pendingSyncOrders = await prisma.retailerOrder.findMany({
+    where: {
+      stockistId: Number(stockistId),
+      retailerId: null,
+      chemistId: null,
+      hospitalId: null,
+      stockTransferred: false,
+      status: { in: APPROVED_DISTRIBUTOR_ORDER_STATUSES },
+    },
+    select: { id: true },
+  });
+
+  if (pendingSyncOrders.length === 0) return;
+
+  await prisma.$transaction(async (tx) => {
+    const ordersToSync = await tx.retailerOrder.findMany({
+      where: {
+        stockistId: Number(stockistId),
+        retailerId: null,
+        chemistId: null,
+        hospitalId: null,
+        stockTransferred: false,
+        status: { in: APPROVED_DISTRIBUTOR_ORDER_STATUSES },
+      },
+      include: {
+        orderItems: {
+          include: { product: true },
+        },
+      },
+      orderBy: { id: "asc" },
+    });
+
+    for (const order of ordersToSync) {
+      const existingMovement = order.orderNumber
+        ? await tx.stockMovement.findFirst({
+            where: {
+              movementType: "OUTWARD_DISTRIBUTOR_ORDER",
+              remarks: { contains: order.orderNumber },
+            },
+            select: { id: true },
+          })
+        : null;
+
+      if (!existingMovement) {
+        for (const item of order.orderItems || []) {
+          const qty = Number(item.quantity || 0);
+          if (qty <= 0 || !item.productId) continue;
+
+          await tx.distributorStock.upsert({
+            where: {
+              stockistId_productId: {
+                stockistId: Number(stockistId),
+                productId: item.productId,
+              },
+            },
+            create: {
+              companyId: order.companyId || 1,
+              stockistId: Number(stockistId),
+              productId: item.productId,
+              quantity: qty,
+              reorderLevel: item.product?.reorderLevel ?? 50,
+              isAvailableForRetailer: true,
+            },
+            update: {
+              quantity: { increment: qty },
+            },
+          });
+        }
+      }
+
+      await tx.retailerOrder.update({
+        where: { id: order.id },
+        data: { stockTransferred: true },
+      });
+    }
+  });
+};
+
 const getDistributorStock = async (req, res) => {
   try {
     const scope = await resolveUserScope(req);
@@ -29,7 +132,9 @@ const getDistributorStock = async (req, res) => {
 
     if (scope.isAdmin || scope.isOperationalStaff) {
       if (req.query.stockistId) {
-        where.stockistId = Number(req.query.stockistId);
+        const targetId = Number(req.query.stockistId);
+        await syncApprovedOrdersToDistributorStock(targetId);
+        where.stockistId = targetId;
       } else if (req.query.distributorCode) {
         const s = await prisma.stockist.findFirst({
           where: { code: String(req.query.distributorCode) },
@@ -37,18 +142,40 @@ const getDistributorStock = async (req, res) => {
         if (!s) {
           return res.status(200).json({ success: true, data: [] });
         }
+        await syncApprovedOrdersToDistributorStock(s.id);
         where.stockistId = s.id;
+      } else {
+        const untransferred = await prisma.retailerOrder.findMany({
+          where: {
+            stockTransferred: false,
+            stockistId: { not: null },
+            retailerId: null,
+            chemistId: null,
+            hospitalId: null,
+            status: { in: APPROVED_DISTRIBUTOR_ORDER_STATUSES },
+          },
+          select: { stockistId: true },
+          distinct: ["stockistId"],
+        });
+        for (const row of untransferred) {
+          if (row.stockistId) {
+            await syncApprovedOrdersToDistributorStock(row.stockistId);
+          }
+        }
       }
     } else if (scope.isDistributor) {
+      // Strictly ignore any client query parameters; isolate strictly to logged-in distributor
       const ownStockist = await ensureStockistForDistributor(scope);
       if (!ownStockist) {
         return res.status(200).json({ success: true, data: [] });
       }
+      await syncApprovedOrdersToDistributorStock(ownStockist.id);
       where = { stockistId: ownStockist.id };
     } else if (scope.isRetailer) {
       if (!scope.retailer?.stockistId) {
         return res.status(200).json({ success: true, data: [] });
       }
+      await syncApprovedOrdersToDistributorStock(scope.retailer.stockistId);
       where = {
         stockistId: scope.retailer.stockistId,
         isAvailableForRetailer: true,
@@ -127,4 +254,5 @@ const toggleRetailAvailability = async (req, res) => {
 module.exports = {
   getDistributorStock,
   toggleRetailAvailability,
+  syncApprovedOrdersToDistributorStock,
 };

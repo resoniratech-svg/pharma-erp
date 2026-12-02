@@ -38,24 +38,33 @@ function isOperationalRole(role) {
   return OPERATIONAL_ROLES.has(role);
 }
 
+function isRealIdentifier(value) {
+  const normalized = normalizeText(value);
+  return Boolean(normalized && normalized !== "0000000000" && normalized !== "n/a");
+}
+
 async function findMatchingDistributor(user) {
   if (!user) return null;
-  if (user.linkedDistributorCode) {
+  if (isRealIdentifier(user.linkedDistributorCode)) {
     const byCode = await prisma.distributor.findFirst({
       where: { code: user.linkedDistributorCode },
     });
     if (byCode) return byCode;
   }
   const orClauses = [];
-  if (user.email) orClauses.push({ email: { equals: user.email, mode: "insensitive" } });
-  if (user.mobile) orClauses.push({ mobile: user.mobile });
-  if (user.name) orClauses.push({ name: { equals: user.name, mode: "insensitive" } });
+  if (isRealIdentifier(user.email)) orClauses.push({ email: { equals: user.email, mode: "insensitive" } });
+  if (isRealIdentifier(user.mobile)) orClauses.push({ mobile: user.mobile });
+  if (isRealIdentifier(user.name)) orClauses.push({ name: { equals: user.name, mode: "insensitive" } });
   if (orClauses.length === 0) return null;
   return prisma.distributor.findFirst({ where: { OR: orClauses } });
 }
 
 async function findMatchingStockist(user, distributor) {
-  const code = user?.linkedDistributorCode || distributor?.code;
+  const code = isRealIdentifier(user?.linkedDistributorCode)
+    ? user.linkedDistributorCode
+    : isRealIdentifier(distributor?.code)
+      ? distributor.code
+      : null;
   if (code) {
     const byCode = await prisma.stockist.findFirst({ where: { code } });
     if (byCode) return byCode;
@@ -64,9 +73,9 @@ async function findMatchingStockist(user, distributor) {
   const email = distributor?.email || user?.email;
   const mobile = distributor?.mobile || user?.mobile;
   const name = distributor?.name || user?.name;
-  if (email) orClauses.push({ email: { equals: email, mode: "insensitive" } });
-  if (mobile) orClauses.push({ mobile });
-  if (name) orClauses.push({ name: { equals: name, mode: "insensitive" } });
+  if (isRealIdentifier(email)) orClauses.push({ email: { equals: email, mode: "insensitive" } });
+  if (isRealIdentifier(mobile)) orClauses.push({ mobile });
+  if (isRealIdentifier(name)) orClauses.push({ name: { equals: name, mode: "insensitive" } });
   if (orClauses.length === 0) return null;
   return prisma.stockist.findFirst({ where: { OR: orClauses } });
 }

@@ -467,6 +467,7 @@ model RetailerOrder {
   orderDate            DateTime            @default(now())
   totalAmount          Float
   status               String              @default("PENDING")
+  stockTransferred     Boolean             @default(false)
   expectedDeliveryDate String?
   deliveryAddress      String?
   remarks              String?

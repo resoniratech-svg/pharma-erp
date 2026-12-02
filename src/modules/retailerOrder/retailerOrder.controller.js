@@ -348,6 +348,7 @@ const updateRetailerOrder = async (req, res) => {
     const shouldTransferDistributorStock =
       isDistributorPurchaseOrder &&
       APPROVAL_STATUSES.has(incomingStatusUpper) &&
+      !existing.stockTransferred &&
       !ALREADY_TRANSFERRED_STATUSES.has(existingStatusUpper);
 
     if (shouldTransferDistributorStock && !(scope.isAdmin || scope.isOperationalStaff)) {
@@ -371,7 +372,7 @@ const updateRetailerOrder = async (req, res) => {
           throw new Error("Order not found");
         }
         const currentStatusUpper = String(order.status || "").trim().toUpperCase();
-        if (ALREADY_TRANSFERRED_STATUSES.has(currentStatusUpper)) {
+        if (order.stockTransferred || ALREADY_TRANSFERRED_STATUSES.has(currentStatusUpper)) {
           return tx.retailerOrder.update({
             where: { id },
             data: updateData,
@@ -469,7 +470,10 @@ const updateRetailerOrder = async (req, res) => {
 
         return tx.retailerOrder.update({
           where: { id },
-          data: updateData,
+          data: {
+            ...updateData,
+            stockTransferred: true,
+          },
           include: {
             retailer: true,
             chemist: true,
