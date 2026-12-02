@@ -8,6 +8,7 @@ import { billingService } from '../../services/billingService';
 import { paymentService } from '../../services/paymentService';
 import { retailerOrderService } from '../../services/retailerOrderService';
 import { apiRequest } from '../../services/apiClient';
+import { calculateOrderPricing, resolveGstInclusiveOrderTotal } from '../../utils/orderPricing';
 
 import {
   PageHeader, FilterBar, SearchInput, SelectFilter, ActionButton,
@@ -271,6 +272,16 @@ export default function RetailerOrders() {
                                 item.retailer?.code === 'RET-001' || 
                                 (item.retailer?.name && item.retailer.name.toLowerCase().includes('arun'));
 
+            const pricing = calculateOrderPricing(items);
+            const gstInclusiveTotal = resolveGstInclusiveOrderTotal(items, item.totalAmount);
+            const rawPayStatus = String(item.paymentStatus || '').toUpperCase();
+            const uiPaymentStatus: 'Paid' | 'Unpaid' | 'Partial' =
+              rawPayStatus === 'PAID'
+                ? 'Paid'
+                : rawPayStatus === 'PARTIALLY_PAID'
+                  ? 'Partial'
+                  : 'Unpaid';
+
             return {
               id: String(item.id),
               orderNo: item.orderNumber,
@@ -280,14 +291,14 @@ export default function RetailerOrders() {
               mobileNumber: isArunOrder ? (item.retailer?.mobile || '9876543210') : (item.retailer?.mobile || ''),
               address: isArunOrder ? (item.retailer?.address || '123 Health Ave, Bangalore, 560001') : (item.retailer?.address || ''),
               date: formattedDate,
-              paymentStatus: 'Unpaid',
+              paymentStatus: uiPaymentStatus,
               status: orderStatus,
               items: items,
               distributorCode: isArunOrder ? 'DIST-001' : (item.stockist?.code || ''),
               distributorId: isArunOrder ? 'DIST-001' : String(item.stockistId || ''),
-              netAmount: item.totalAmount || 0,
-              grossAmount: item.totalAmount || 0,
-              amount: item.totalAmount || 0
+              netAmount: gstInclusiveTotal,
+              grossAmount: pricing.grossAmount > 0 ? pricing.grossAmount : (item.totalAmount || 0),
+              amount: gstInclusiveTotal
             };
           });
 
@@ -417,12 +428,12 @@ export default function RetailerOrders() {
         stock: 9999
       })),
       subTotal: order.grossAmount ?? order.amount ?? 0,
-      cgstTotal: (order.grossAmount ?? order.amount ?? 0) * 0.06,
-      sgstTotal: (order.grossAmount ?? order.amount ?? 0) * 0.06,
+      cgstTotal: (order.grossAmount ?? 0) * 0.06,
+      sgstTotal: (order.grossAmount ?? 0) * 0.06,
       igstTotal: 0,
-      grandTotal: order.netAmount,
+      grandTotal: calculateOrderPricing(order.items).netAmount || order.netAmount,
       paymentMode: 'Credit',
-      status: 'Unpaid'
+      status: order.paymentStatus === 'Paid' ? 'Paid' : 'Unpaid'
     };
 
     billingService.saveInvoice(gstInvoice);

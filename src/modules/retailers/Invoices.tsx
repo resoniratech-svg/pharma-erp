@@ -1,5 +1,7 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
-import { Download, Filter, ReceiptText, ChevronDown, Printer } from 'lucide-react';
+import { Download, Filter, ReceiptText, ChevronDown, Printer, CreditCard } from 'lucide-react';
+import RetailerPaymentModal, { type PaymentTarget } from './components/RetailerPaymentModal';
+import { calculateOrderPricing, resolveGstInclusiveOrderTotal } from '../../utils/orderPricing';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -101,6 +103,7 @@ export default function Invoices() {
   const [statusFilter, setStatusFilter] = useState('');
   const [distributorFilter, setDistributorFilter] = useState('');
   const [viewInvoice, setViewInvoice] = useState<any | null>(null);
+  const [paymentTarget, setPaymentTarget] = useState<PaymentTarget | null>(null);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement>(null);
   
@@ -185,12 +188,19 @@ export default function Invoices() {
           if (!invNo || seenInvoiceNos.has(invNo)) return;
 
           const matchedOrder = inv.orderNo ? apiOrderMap.get(String(inv.orderNo)) : undefined;
+          const isOrderPaid = String(matchedOrder?.paymentStatus || '').toUpperCase() === 'PAID';
           const isForArun = isDemoArun || inv.customerId === 'RET-001' || inv.customerId === '25' ||
                             inv.retailerCode === 'RET-001' ||
                             (inv.customerName && inv.customerName.toLowerCase().includes('arun'));
 
           seenInvoiceNos.add(invNo);
           if (inv.orderNo) seenOrderNos.add(String(inv.orderNo));
+
+          const invGrandTotal = Number(inv.grandTotal || inv.totalAmount || 0);
+          const invStatusUpper = String(inv.status || '').toUpperCase();
+          const isPaid = invStatusUpper === 'PAID' || isOrderPaid;
+          const isPartial = !isPaid && (invStatusUpper === 'PARTIALLY_PAID' || invStatusUpper === 'PARTIALLY PAID');
+          const paidAmt = isPaid ? invGrandTotal : isPartial ? Number(matchedOrder?.paidAmount || 0) : 0;
 
           combined.push({
             id: String(inv.id),
@@ -206,12 +216,12 @@ export default function Invoices() {
             date: inv.date || new Date().toISOString().split('T')[0],
             dueDate: inv.dueDate || new Date(Date.now() + 15 * 86400000).toISOString().split('T')[0],
             roundOff: Number(inv.roundOff || 0),
-            amount: Number(inv.grandTotal || inv.totalAmount || 0),
+            amount: invGrandTotal,
             subtotal: Number(inv.subTotal || 0),
             gstAmount: Number(inv.cgstTotal || 0) + Number(inv.sgstTotal || 0) + Number(inv.igstTotal || 0),
-            paidAmount: inv.status === 'Paid' || inv.status === 'PAID' ? Number(inv.grandTotal || inv.totalAmount || 0) : 0,
-            outstandingAmount: inv.status === 'Paid' || inv.status === 'PAID' ? 0 : Number(inv.grandTotal || inv.totalAmount || 0),
-            status: (inv.status === 'Paid' || inv.status === 'PAID') ? 'Paid' : 'Unpaid',
+            paidAmount: paidAmt,
+            outstandingAmount: Math.max(0, invGrandTotal - paidAmt),
+            status: isPaid ? 'Paid' : isPartial ? 'Partially Paid' : 'Unpaid',
             transportMode: inv.transportMode,
             transportCompany: inv.transportCompany,
             vehicleNo: inv.vehicleNo,
@@ -316,9 +326,12 @@ export default function Invoices() {
           dueDateObj.setDate(dueDateObj.getDate() + 15);
           const dueDate = dueDateObj.toISOString().split('T')[0];
 
-          const netAmt = Number(order.totalAmount || 0);
-          const subTotal = Math.round((netAmt / 1.12) * 100) / 100;
-          const gstAmt = Math.round((netAmt - subTotal) * 100) / 100;
+          const pricing = calculateOrderPricing(order.orderItems || []);
+          const netAmt = resolveGstInclusiveOrderTotal(order.orderItems || [], order.totalAmount);
+          const subTotal = pricing.grossAmount > 0 ? pricing.afterDiscount : Math.round((netAmt / 1.12) * 100) / 100;
+          const gstAmt = pricing.grossAmount > 0 ? pricing.gstAmount : Math.round((netAmt - subTotal) * 100) / 100;
+          const isOrderPaid = String(order.paymentStatus || '').toUpperCase() === 'PAID';
+          const paidAmt = isOrderPaid ? netAmt : Number(order.paidAmount || 0);
 
           const items: InvoiceItem[] = Array.isArray(order.orderItems) ? order.orderItems.map((oi: any, idx: number) => ({
             id: String(oi.id || idx),
@@ -348,9 +361,9 @@ export default function Invoices() {
             amount: netAmt,
             subtotal: subTotal,
             gstAmount: gstAmt,
-            paidAmount: 0,
-            outstandingAmount: netAmt,
-            status: 'Unpaid',
+            paidAmount: paidAmt,
+            outstandingAmount: Math.max(0, netAmt - paidAmt),
+            status: isOrderPaid ? 'Paid' : paidAmt > 0 ? 'Partially Paid' : 'Unpaid',
             isMyApiOrder: true,
             items: items
           });
@@ -480,6 +493,26 @@ export default function Invoices() {
           <button onClick={() => setViewInvoice(row)} className="text-[#163c78] hover:text-[#0c1f3d] text-xs px-2 py-1 flex items-center bg-[#163c78]/10 rounded-md font-medium">
             <ReceiptText className="w-3.5 h-3.5 mr-1" /> View
           </button>
+          {row.status !== 'Paid' && (
+            <button
+              onClick={() =>
+                setPaymentTarget({
+                  invoiceId: !isNaN(Number(row.id)) && row.fromDbApi ? row.id : undefined,
+                  invoiceNo: row.invoiceNo,
+                  orderNo: row.orderNo,
+                  retailerId: row.retailerId,
+                  retailerCode: row.retailerCode,
+                  retailerName: row.retailer,
+                  distributorName: row.distributorName,
+                  totalAmount: row.amount,
+                  paidAmount: row.paidAmount,
+                })
+              }
+              className="text-white bg-emerald-600 hover:bg-emerald-700 text-xs px-2.5 py-1 flex items-center gap-1 rounded-md font-semibold shadow-sm"
+            >
+              <CreditCard className="w-3.5 h-3.5" /> Pay Now
+            </button>
+          )}
           <button onClick={() => generatePDF(row)} className="text-slate-500 hover:text-slate-700 p-1">
             <Download className="w-4 h-4" />
           </button>
@@ -741,6 +774,29 @@ export default function Invoices() {
             </div>
 
             <div className="flex gap-3 pt-4 border-t border-slate-200">
+              {viewInvoice.status !== 'Paid' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const inv = viewInvoice;
+                    setViewInvoice(null);
+                    setPaymentTarget({
+                      invoiceId: !isNaN(Number(inv.id)) && inv.fromDbApi ? inv.id : undefined,
+                      invoiceNo: inv.invoiceNo,
+                      orderNo: inv.orderNo,
+                      retailerId: inv.retailerId,
+                      retailerCode: inv.retailerCode,
+                      retailerName: inv.retailer,
+                      distributorName: inv.distributorName,
+                      totalAmount: inv.amount,
+                      paidAmount: inv.paidAmount,
+                    });
+                  }}
+                  className="flex-1 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-semibold flex items-center justify-center gap-1.5"
+                >
+                  <CreditCard className="w-4 h-4" /> Pay Now
+                </button>
+              )}
               <ActionButton className="flex-1" icon={<Download className="w-4 h-4" />} onClick={() => generatePDF(viewInvoice)}>
                 Download PDF
               </ActionButton>
@@ -751,6 +807,13 @@ export default function Invoices() {
           </div>
         )}
       </Drawer>
+
+      <RetailerPaymentModal
+        open={!!paymentTarget}
+        target={paymentTarget}
+        onClose={() => setPaymentTarget(null)}
+        onSuccess={() => window.dispatchEvent(new Event('invoicesUpdated'))}
+      />
     </div>
   );
 }

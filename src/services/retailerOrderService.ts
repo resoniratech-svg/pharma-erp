@@ -11,6 +11,11 @@ export interface RetailerOrderRecord {
   orderDate: string;
   totalAmount: number;
   status: string;
+  paymentStatus?: string;
+  paidAmount?: number;
+  paymentMode?: string;
+  paymentRef?: string;
+  paidAt?: string;
   expectedDeliveryDate?: string;
   deliveryAddress?: string;
   remarks?: string;

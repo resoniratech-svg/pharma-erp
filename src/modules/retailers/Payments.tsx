@@ -1,6 +1,8 @@
 // PaymentTracking.tsx
 import { useState, useRef, useEffect, useMemo } from 'react';
-import { Download, Filter, ReceiptText, ChevronDown, Printer } from 'lucide-react';
+import { Download, Filter, ReceiptText, ChevronDown, Printer, CreditCard } from 'lucide-react';
+import RetailerPaymentModal, { type PaymentTarget } from './components/RetailerPaymentModal';
+import { resolveGstInclusiveOrderTotal } from '../../utils/orderPricing';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -59,6 +61,7 @@ export default function Payments() {
   const [dateFilter, setDateFilter] = useState('');
   
   const [viewReceipt, setViewReceipt] = useState<any | null>(null);
+  const [paymentTarget, setPaymentTarget] = useState<PaymentTarget | null>(null);
 
   const [showExportMenu, setShowExportMenu] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement>(null);
@@ -176,7 +179,12 @@ export default function Payments() {
         for (const ord of localOrders) {
           if (ord.paymentStatus === 'Paid' || ord.paymentStatus === 'Partial') {
             const invNo = ord.invoiceNo || ord.orderNo;
-            const exists = currentPayments.some(p => p.invoiceNo === invNo || p.transactionRef === `TXN-${ord.id}`);
+            const exists = currentPayments.some(
+              p =>
+                p.invoiceNo === invNo ||
+                (ord.orderNo && p.orderNo === ord.orderNo) ||
+                p.transactionRef === `TXN-${ord.id}`
+            );
             if (!exists) {
               const created = await paymentService.create({
                 invoiceNo: invNo,
@@ -195,12 +203,83 @@ export default function Payments() {
           }
         }
 
-        // 3. Build unified invoice list (DB Retailer Orders + DB Billing Invoices + Local Sales Invoices + Local Orders)
+        // 3. Build unified invoice list (DB Billing Invoices -> Local Sales Invoices -> DB Retailer Orders fallback)
         const allInvoices: any[] = [];
         const seenInvoiceNos = new Set<string>();
         const seenOrderNos = new Set<string>();
+        const apiOrderByNo = new Map<string, any>();
+        (apiOrders || []).forEach((o: any) => {
+          if (o?.orderNumber) apiOrderByNo.set(String(o.orderNumber), o);
+        });
 
-        // Priority 1: DB Retailer Orders that have an invoice or are approved/dispatched/delivered
+        // Priority 1: DB Invoices from billingService
+        (dbInvoices || []).forEach((inv: any) => {
+          const invNo = inv.invoiceNo || inv.invoiceNumber;
+          if (!invNo || seenInvoiceNos.has(invNo)) return;
+
+          const matchedOrder = inv.orderNo ? apiOrderByNo.get(String(inv.orderNo)) : undefined;
+          const isForArun = isDemoArun && (
+            inv.customerId === 'RET-001' ||
+            inv.customerId === '25' ||
+            inv.retailerCode === 'RET-001' ||
+            (inv.customerName && inv.customerName.toLowerCase().includes('arun'))
+          );
+          if (!isForArun && !matchedOrder && !matchesRetailer({
+            retailerId: inv.retailerId || inv.customerId,
+            retailerCode: inv.retailerCode || inv.customerId,
+            retailerName: inv.customerName,
+            orderNo: inv.orderNo
+          })) {
+            return;
+          }
+
+          seenInvoiceNos.add(invNo);
+          if (inv.orderNo) seenOrderNos.add(String(inv.orderNo));
+
+          const invStatusUpper = String(inv.status || '').toUpperCase();
+          const isOrderPaid = String(matchedOrder?.paymentStatus || '').toUpperCase() === 'PAID';
+          const isPaid = invStatusUpper === 'PAID' || isOrderPaid;
+          const isPartial = !isPaid && (invStatusUpper === 'PARTIAL' || invStatusUpper === 'PARTIALLY PAID' || invStatusUpper === 'PARTIALLY_PAID');
+          allInvoices.push({
+            id: String(inv.id),
+            invoiceId: !isNaN(Number(inv.id)) ? Number(inv.id) : undefined,
+            invoiceNo: invNo,
+            orderId: matchedOrder?.id,
+            orderNo: inv.orderNo || `RET-ORD-${invNo.replace(/[^0-9]/g, '').slice(-6)}`,
+            dispatchNo: inv.dispatchNo || '-',
+            date: inv.date || new Date().toISOString().split('T')[0],
+            dueDate: inv.dueDate || new Date(Date.now() + 15 * 86400000).toISOString().split('T')[0],
+            distributorId: 'DIST-001',
+            distributorCode: inv.distributorCode || 'DIST-001',
+            distributorName: inv.distributorName || matchedOrder?.stockist?.name || 'Metro Pharma Distributors',
+            retailerId: isForArun ? '25' : String(inv.retailerId || matchedOrder?.retailerId || inv.customerId || ''),
+            retailerCode: inv.retailerCode || (isForArun ? 'RET-001' : (inv.customerId || '')),
+            retailerName: isForArun ? 'Arun Patel' : (inv.customerName || 'Retailer'),
+            paymentMode: inv.paymentMode || 'UPI',
+            grandTotal: Number(inv.grandTotal || inv.totalAmount || 0),
+            paymentStatus: isPaid ? 'Paid' : isPartial ? 'Partial' : 'Pending',
+          });
+        });
+
+        // Priority 2: Local sales invoices
+        const localSalesInvoices = salesInvoiceService.getAll();
+        localSalesInvoices.forEach((si: any) => {
+          if (si.invoiceNo && !seenInvoiceNos.has(si.invoiceNo) && (!si.orderNo || !seenOrderNos.has(si.orderNo)) && matchesRetailer(si)) {
+            const isMock2023 = si.invoiceNo?.startsWith('SAL-INV-2023');
+            if (isMock2023 && allInvoices.length > 0) return;
+            const matchedOrder = si.orderNo ? apiOrderByNo.get(String(si.orderNo)) : undefined;
+            const isOrderPaid = String(matchedOrder?.paymentStatus || '').toUpperCase() === 'PAID';
+            seenInvoiceNos.add(si.invoiceNo);
+            if (si.orderNo) seenOrderNos.add(String(si.orderNo));
+            allInvoices.push({
+              ...si,
+              orderId: matchedOrder?.id,
+              paymentStatus: isOrderPaid ? 'Paid' : si.paymentStatus || 'Pending',
+            });
+          }
+        });
+
+        // Priority 3: DB Retailer Orders that are Approved / Dispatched / Invoiced without an explicit invoice yet
         (apiOrders || []).forEach((order: any) => {
           if (isDemoArun) {
             const isArunOrder = order.orderNumber?.startsWith('RET-ORD-') ||
@@ -227,16 +306,20 @@ export default function Payments() {
 
           const invSeq = ordNo.replace(/[^0-9]/g, '').slice(-6) || String(order.id).padStart(4, '0');
           const invNo = `INV-2026-${invSeq}`;
+          if (seenInvoiceNos.has(invNo)) return;
           seenInvoiceNos.add(invNo);
 
           const ordDate = order.orderDate ? new Date(order.orderDate).toISOString().split('T')[0] : new Date().toISOString().split('T')[0];
           const dueDateObj = new Date(ordDate);
           dueDateObj.setDate(dueDateObj.getDate() + 15);
           const dueDate = dueDateObj.toISOString().split('T')[0];
-          const netAmt = Number(order.totalAmount || 0);
+          const netAmt = resolveGstInclusiveOrderTotal(order.orderItems || [], order.totalAmount);
+          const isPaid = String(order.paymentStatus || '').toUpperCase() === 'PAID' || rawStatus === 'PAID';
+          const isPartial = !isPaid && String(order.paymentStatus || '').toUpperCase() === 'PARTIALLY_PAID';
 
           allInvoices.push({
             id: String(order.id),
+            orderId: order.id,
             invoiceNo: invNo,
             orderNo: ordNo,
             dispatchNo: `DSP-${invSeq}`,
@@ -251,61 +334,8 @@ export default function Payments() {
             billingAddress: order.retailer?.address || userRetailerContext.address || '',
             gstNumber: order.retailer?.gstNumber || userRetailerContext.gstNumber || '',
             grandTotal: netAmt,
-            paymentStatus: rawStatus === 'PAID' ? 'Paid' : 'Unpaid',
+            paymentStatus: isPaid ? 'Paid' : isPartial ? 'Partial' : 'Unpaid',
           });
-        });
-
-        // Priority 2: DB Invoices from billingService
-        (dbInvoices || []).forEach((inv: any) => {
-          const invNo = inv.invoiceNo || inv.invoiceNumber;
-          if (!invNo || seenInvoiceNos.has(invNo)) return;
-
-          const isForArun = isDemoArun && (
-            inv.customerId === 'RET-001' ||
-            inv.customerId === '25' ||
-            (inv.customerName && inv.customerName.toLowerCase().includes('arun'))
-          );
-          if (!isForArun && !matchesRetailer({
-            retailerId: inv.customerId,
-            retailerCode: inv.customerId,
-            retailerName: inv.customerName,
-            orderNo: inv.orderNo
-          })) {
-            return;
-          }
-
-          seenInvoiceNos.add(invNo);
-          const invStatusUpper = String(inv.status || '').toUpperCase();
-          const isPaid = invStatusUpper === 'PAID';
-          const isPartial = invStatusUpper === 'PARTIAL' || invStatusUpper === 'PARTIALLY PAID';
-          allInvoices.push({
-            id: String(inv.id),
-            invoiceNo: invNo,
-            orderNo: inv.orderNo || `RET-ORD-${invNo.replace(/[^0-9]/g, '').slice(-6)}`,
-            dispatchNo: inv.dispatchNo || '-',
-            date: inv.date || new Date().toISOString().split('T')[0],
-            dueDate: inv.dueDate || new Date(Date.now() + 15 * 86400000).toISOString().split('T')[0],
-            distributorId: 'DIST-001',
-            distributorCode: 'DIST-001',
-            distributorName: inv.distributorName || 'Metro Pharma Distributors',
-            retailerId: isForArun ? '25' : String(inv.customerId || ''),
-            retailerCode: isForArun ? 'RET-001' : (inv.customerId || ''),
-            retailerName: isForArun ? 'Arun Patel' : (inv.customerName || 'Retailer'),
-            paymentMode: inv.paymentMode || 'Bank Transfer',
-            grandTotal: Number(inv.grandTotal || inv.totalAmount || 0),
-            paymentStatus: isPaid ? 'Paid' : isPartial ? 'Partial' : 'Pending',
-          });
-        });
-
-        // Priority 3: Local sales invoices & local orders
-        const localSalesInvoices = salesInvoiceService.getAll();
-        localSalesInvoices.forEach((si: any) => {
-          if (!seenInvoiceNos.has(si.invoiceNo) && matchesRetailer(si)) {
-            const isMock2023 = si.invoiceNo?.startsWith('SAL-INV-2023');
-            if (isMock2023 && allInvoices.length > 0) return;
-            seenInvoiceNos.add(si.invoiceNo);
-            allInvoices.push(si);
-          }
         });
 
         localOrders.forEach((ord: any) => {
@@ -367,12 +397,19 @@ export default function Payments() {
           }
         });
 
-        // Calculate Total Paid per invoice
+        // Calculate Total Paid per invoice (or linked orderNo)
         const invoicePayments = new Map<string, number>();
         relevantPayments.forEach(p => {
           if (p.status === 'Completed' || p.status === 'Partially Paid') {
-            const current = invoicePayments.get(p.invoiceNo) || 0;
-            invoicePayments.set(p.invoiceNo, current + (Number(p.amount) || 0));
+            if (p.invoiceNo && p.invoiceNo !== 'N/A') {
+              invoicePayments.set(p.invoiceNo, (invoicePayments.get(p.invoiceNo) || 0) + (Number(p.amount) || 0));
+            }
+            if (p.orderNo && p.orderNo !== p.invoiceNo) {
+              const matchingInv = myInvoices.find(i => i.orderNo === p.orderNo);
+              if (matchingInv) {
+                invoicePayments.set(matchingInv.invoiceNo, (invoicePayments.get(matchingInv.invoiceNo) || 0) + (Number(p.amount) || 0));
+              }
+            }
           }
         });
 
@@ -384,7 +421,7 @@ export default function Payments() {
           const outstanding = Math.max(0, invAmt - totalPaid);
 
           let newStatus = inv.paymentStatus;
-          if (totalPaid >= invAmt && invAmt > 0) newStatus = 'Paid';
+          if (totalPaid >= invAmt - 0.5 && invAmt > 0) newStatus = 'Paid';
           else if (totalPaid > 0) newStatus = 'Partial';
           else newStatus = 'Pending';
 
@@ -392,13 +429,14 @@ export default function Payments() {
         });
 
         const syncedInvoiceMap = new Map(syncedInvoices.map(inv => [inv.invoiceNo, inv]));
+        const syncedOrderMap = new Map(syncedInvoices.filter(inv => inv.orderNo).map(inv => [inv.orderNo, inv]));
         const myPayments: any[] = [];
 
         for (const p of relevantPayments) {
-          const inv = syncedInvoiceMap.get(p.invoiceNo);
+          const inv = syncedInvoiceMap.get(p.invoiceNo) || (p.orderNo ? syncedOrderMap.get(p.orderNo) : undefined);
           const pAmt = Number(p.amount) || 0;
           const invAmt = inv ? Number(inv.grandTotal || inv.amount || 0) : pAmt;
-          const totalPaid = invoicePayments.get(p.invoiceNo) || pAmt;
+          const totalPaid = (inv ? invoicePayments.get(inv.invoiceNo) : undefined) || pAmt;
 
           const outstandingAfter = Math.max(0, invAmt - totalPaid);
           const outstandingBefore = outstandingAfter + pAmt;
@@ -411,23 +449,27 @@ export default function Payments() {
           myPayments.push({
             ...p,
             amount: pAmt,
-            receiptNo: p.transactionRef || `RCP-${p.id}`,
+            receiptNo: p.receiptNo || p.transactionRef || `RCP-${p.id}`,
             txnReference: p.transactionRef || `RCP-${p.id}`,
             bankName: p.bankName || (p.paymentMethod === 'UPI' ? 'UPI' : 'HDFC Bank'),
             status: displayStatus,
             date: p.paymentDate || p.date || new Date().toISOString().split('T')[0],
             mode: p.paymentMethod || p.mode || 'Bank Transfer',
+            invoiceId: inv?.invoiceId,
+            invoiceNo: inv?.invoiceNo || p.invoiceNo,
             invoiceAmount: invAmt,
             outstandingBefore,
             outstandingAfter,
             distributorName: inv?.distributorName || 'Metro Pharma Distributors',
             distributorCode: inv?.distributorCode || 'DIST-001',
-            orderNo: inv?.orderNo || p.invoiceNo,
+            orderId: inv?.orderId || p.orderId,
+            orderNo: inv?.orderNo || p.orderNo || p.invoiceNo,
             dispatchNo: inv?.dispatchNo || '-',
             invoiceDate: inv?.date || p.paymentDate,
             dueDate: inv?.dueDate || '-',
             billingAddress: inv?.billingAddress || userRetailerContext.address || '',
             gstin: inv?.gstNumber || userRetailerContext.gstNumber || '',
+            retailerId: inv?.retailerId || p.retailerId,
             retailerCode: p.retailerCode || inv?.retailerCode || userRetailerContext.code || 'RET-001',
             retailerName: p.retailerName || inv?.retailerName || userRetailerContext.name || 'Retailer',
           });
@@ -435,7 +477,7 @@ export default function Payments() {
 
         // Also surface unpaid / overdue invoices that do not have any payment entry yet so pending settlements are visible
         syncedInvoices.forEach((inv) => {
-          const hasAnyRow = myPayments.some(p => p.invoiceNo === inv.invoiceNo);
+          const hasAnyRow = myPayments.some(p => p.invoiceNo === inv.invoiceNo || (inv.orderNo && p.orderNo === inv.orderNo));
           if (!hasAnyRow && inv.outstandingAmount > 0) {
             const isOverdue = inv.dueDate && new Date(inv.dueDate) < new Date();
             myPayments.push({
@@ -443,7 +485,9 @@ export default function Payments() {
               receiptNo: `DUE-${inv.invoiceNo}`,
               txnReference: 'Pending Settlement',
               bankName: '-',
+              invoiceId: inv.invoiceId,
               invoiceNo: inv.invoiceNo,
+              orderId: inv.orderId,
               amount: 0,
               status: isOverdue ? 'Overdue' : 'Pending',
               date: inv.date || new Date().toISOString().split('T')[0],
@@ -459,6 +503,7 @@ export default function Payments() {
               dueDate: inv.dueDate || '-',
               billingAddress: inv.billingAddress || userRetailerContext.address || '',
               gstin: inv.gstNumber || userRetailerContext.gstNumber || '',
+              retailerId: inv.retailerId,
               retailerCode: inv.retailerCode || userRetailerContext.code || 'RET-001',
               retailerName: inv.retailerName || userRetailerContext.name || 'Retailer',
             });
@@ -627,6 +672,28 @@ export default function Payments() {
       label: 'Actions',
       render: (row) => (
         <div className="flex items-center gap-2" onClick={e => e.stopPropagation()}>
+          {(row.status === 'Pending' || row.status === 'Overdue' || Number(row.outstandingAfter || 0) > 0) && (
+            <button
+              type="button"
+              onClick={() =>
+                setPaymentTarget({
+                  invoiceId: row.invoiceId,
+                  invoiceNo: row.invoiceNo,
+                  orderId: row.orderId,
+                  orderNo: row.orderNo,
+                  retailerId: row.retailerId,
+                  retailerCode: row.retailerCode,
+                  retailerName: row.retailerName,
+                  distributorName: row.distributorName,
+                  totalAmount: Number(row.invoiceAmount || 0),
+                  paidAmount: Math.max(0, Number(row.invoiceAmount || 0) - Number(row.outstandingAfter ?? row.invoiceAmount ?? 0)),
+                })
+              }
+              className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-md transition-colors shadow-sm"
+            >
+              <CreditCard className="w-3.5 h-3.5" /> Pay Now
+            </button>
+          )}
           <ActionButton variant="ghost" className="text-brand-primary text-xs px-2 py-1" onClick={() => setViewReceipt(row)}>
             <ReceiptText className="w-4 h-4 mr-1" /> View Receipt
           </ActionButton>
@@ -912,6 +979,13 @@ export default function Payments() {
           </div>
         )}
       </Drawer>
+
+      <RetailerPaymentModal
+        open={!!paymentTarget}
+        target={paymentTarget}
+        onClose={() => setPaymentTarget(null)}
+        onSuccess={() => window.dispatchEvent(new Event('invoicesUpdated'))}
+      />
     </div>
   );
 }

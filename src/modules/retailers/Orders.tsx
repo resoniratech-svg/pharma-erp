@@ -1,5 +1,7 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
-import { Search, Plus, Trash2, Download, Eye, FileText, Filter, Edit, ChevronDown } from 'lucide-react';
+import { Search, Plus, Trash2, Download, Eye, FileText, Filter, Edit, ChevronDown, CreditCard } from 'lucide-react';
+import RetailerPaymentModal, { type PaymentTarget } from './components/RetailerPaymentModal';
+import { calculateOrderPricing } from '../../utils/orderPricing';
 import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -20,6 +22,8 @@ type OrderStatus =
   | 'Draft'
   | 'Pending'
   | 'Approved'
+  | 'Dispatched'
+  | 'Invoice Generated'
   | 'Rejected'
   | 'Processing'
   | 'Partially Fulfilled'
@@ -40,6 +44,7 @@ interface OrderItem {
 interface RetailerOrderRow {
   id: string;
   orderNo: string;
+  retailerId?: number | string;
   retailerName: string;
   retailerCode: string;
   distributorName: string;
@@ -47,6 +52,8 @@ interface RetailerOrderRow {
   date: string;
   expectedDeliveryDate: string;
   status: OrderStatus;
+  paymentStatus: 'Unpaid' | 'Partially Paid' | 'Paid';
+  paidAmount: number;
   items: OrderItem[];
   deliveryLocation: string;
   remarks: string;
@@ -131,6 +138,11 @@ const mapApiStatusToUi = (status?: string): OrderStatus => {
       return 'Processing';
     case 'PARTIALLY_FULFILLED':
       return 'Partially Fulfilled';
+    case 'DISPATCHED':
+      return 'Dispatched';
+    case 'INVOICE GENERATED':
+    case 'INVOICED':
+      return 'Invoice Generated';
     case 'FULFILLED':
     case 'DELIVERED':
     case 'COMPLETED':
@@ -142,9 +154,17 @@ const mapApiStatusToUi = (status?: string): OrderStatus => {
   }
 };
 
+const mapApiPaymentStatusToUi = (status?: string): 'Unpaid' | 'Partially Paid' | 'Paid' => {
+  const upper = String(status || '').trim().toUpperCase();
+  if (upper === 'PAID' || upper === 'COMPLETED') return 'Paid';
+  if (upper === 'PARTIALLY_PAID' || upper === 'PARTIAL') return 'Partially Paid';
+  return 'Unpaid';
+};
+
 const mapRecordToOrderRow = (rec: RetailerOrderRecord): RetailerOrderRow => ({
   id: String(rec.id),
   orderNo: rec.orderNumber || `RET-ORD-${rec.id}`,
+  retailerId: rec.retailerId || rec.retailer?.id,
   retailerName: rec.retailer?.name || 'Retailer',
   retailerCode: rec.retailer?.code || '',
   distributorName: rec.stockist?.name || 'Linked Distributor',
@@ -152,6 +172,8 @@ const mapRecordToOrderRow = (rec: RetailerOrderRecord): RetailerOrderRow => ({
   date: formatApiDateToDisplay(rec.orderDate || rec.createdAt),
   expectedDeliveryDate: rec.expectedDeliveryDate || 'Pending',
   status: mapApiStatusToUi(rec.status),
+  paymentStatus: mapApiPaymentStatusToUi(rec.paymentStatus),
+  paidAmount: Number(rec.paidAmount || 0),
   deliveryLocation: rec.deliveryAddress || rec.retailer?.address || '',
   remarks: rec.remarks || '',
   items: Array.isArray(rec.orderItems)
@@ -186,6 +208,7 @@ export default function Orders() {
   const [viewOrder, setViewOrder] = useState<RetailerOrderRow | null>(null);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [deleteOrder, setDeleteOrder] = useState<RetailerOrderRow | null>(null);
+  const [paymentTarget, setPaymentTarget] = useState<PaymentTarget | null>(null);
 
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
   const [newOrderItems, setNewOrderItems] = useState<OrderItem[]>([]);
@@ -461,15 +484,14 @@ export default function Orders() {
   }, [orders, search, statusFilter]);
 
   const getOrderSummary = (items: OrderItem[]) => {
-    const grossAmount = items.reduce((sum, i) => sum + i.amount, 0);
-    const schemeDiscount = items.reduce(
-      (sum, i) => (i.scheme === '5% Off' ? sum + i.amount * 0.05 : sum),
-      0
-    );
-    const afterDiscount = grossAmount - schemeDiscount;
-    const gst = afterDiscount * 0.12;
-    const netAmount = afterDiscount + gst;
-    return { totalItems: items.length, grossAmount, schemeDiscount, gst, netAmount };
+    const pricing = calculateOrderPricing(items);
+    return {
+      totalItems: items.length,
+      grossAmount: pricing.grossAmount,
+      schemeDiscount: pricing.schemeDiscount,
+      gst: pricing.gstAmount,
+      netAmount: pricing.netAmount,
+    };
   };
 
   const handleExportExcel = () => {
@@ -478,9 +500,10 @@ export default function Orders() {
       'Order Date': row.date,
       'Linked Distributor': row.distributorName,
       'Total Items': row.items.length,
-      'Order Value': row.items.reduce((sum, i) => sum + i.amount, 0),
+      'Order Value': getOrderSummary(row.items).netAmount,
       'Expected Delivery': row.expectedDeliveryDate,
       Status: row.status,
+      'Payment Status': row.paymentStatus,
     }));
     const worksheet = XLSX.utils.json_to_sheet(exportData);
     const workbook = XLSX.utils.book_new();
@@ -721,7 +744,7 @@ export default function Orders() {
       if (editingOrderId) {
         await retailerOrderService.updateRetailerOrderStrict(editingOrderId, {
           status: backendStatus,
-          totalAmount: summary.grossAmount,
+          totalAmount: summary.netAmount,
           expectedDeliveryDate: formattedExpected,
           deliveryAddress: deliveryLocation.trim(),
           remarks: remarks.trim(),
@@ -738,7 +761,7 @@ export default function Orders() {
           expectedDeliveryDate: formattedExpected,
           deliveryAddress: deliveryLocation.trim(),
           remarks: remarks.trim(),
-          totalAmount: summary.grossAmount,
+          totalAmount: summary.netAmount,
           status: backendStatus,
           orderItems: payloadItems,
         });
@@ -767,10 +790,28 @@ export default function Orders() {
 
   const getStatusBadgeVariant = (status: OrderStatus): BadgeVariant => {
     if (status === 'Approved' || status === 'Fulfilled') return 'success';
-    if (status === 'Pending' || status === 'Processing' || status === 'Partially Fulfilled') return 'info';
+    if (status === 'Pending' || status === 'Processing' || status === 'Partially Fulfilled' || status === 'Dispatched' || status === 'Invoice Generated') return 'info';
     if (status === 'Draft') return 'warning';
     return 'danger';
   };
+
+  const openOrderPaymentModal = (order: RetailerOrderRow) => {
+    const netTotal = getOrderSummary(order.items).netAmount;
+    setPaymentTarget({
+      orderId: order.id,
+      orderNo: order.orderNo,
+      retailerId: order.retailerId,
+      retailerCode: order.retailerCode || loggedInRetailer.code,
+      retailerName: order.retailerName || loggedInRetailer.name,
+      distributorName: order.distributorName,
+      totalAmount: netTotal,
+      paidAmount: order.paidAmount || 0,
+    });
+  };
+
+  const canPayOrder = (row: RetailerOrderRow) =>
+    ['Approved', 'Processing', 'Dispatched', 'Invoice Generated', 'Fulfilled'].includes(row.status) &&
+    row.paymentStatus !== 'Paid';
 
   const columns: Column<RetailerOrderRow>[] = [
     { key: 'orderNo', label: 'Order No', render: (row) => <span className="font-semibold text-slate-900">{row.orderNo}</span> },
@@ -781,6 +822,15 @@ export default function Orders() {
       key: 'amount',
       label: 'Total Amount',
       render: (row) => <span className="font-semibold text-slate-900">{formatCurrency(getOrderSummary(row.items).netAmount)}</span>,
+    },
+    {
+      key: 'paymentStatus',
+      label: 'Payment',
+      render: (row) => (
+        <Badge variant={row.paymentStatus === 'Paid' ? 'success' : row.paymentStatus === 'Partially Paid' ? 'info' : 'warning'}>
+          {row.paymentStatus}
+        </Badge>
+      ),
     },
     {
       key: 'status',
@@ -800,6 +850,17 @@ export default function Orders() {
           >
             <Eye className="w-4 h-4" />
           </button>
+          {canPayOrder(row) && (
+            <button
+              type="button"
+              onClick={() => openOrderPaymentModal(row)}
+              className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-md transition-colors shadow-sm"
+              title="Complete Payment"
+            >
+              <CreditCard className="w-3.5 h-3.5" />
+              Pay Now
+            </button>
+          )}
           {row.status === 'Draft' ? (
             <>
               <button
@@ -1002,9 +1063,25 @@ export default function Orders() {
                   </ActionButton>
                 </>
               ) : (
-                <ActionButton variant="secondary" onClick={() => setViewOrder(null)}>
-                  Close
-                </ActionButton>
+                <>
+                  {canPayOrder(viewOrder) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetOrder = viewOrder;
+                        setViewOrder(null);
+                        openOrderPaymentModal(targetOrder);
+                      }}
+                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-semibold flex items-center gap-1.5 shadow-sm"
+                    >
+                      <CreditCard className="w-4 h-4" />
+                      Pay Now
+                    </button>
+                  )}
+                  <ActionButton variant="secondary" onClick={() => setViewOrder(null)}>
+                    Close
+                  </ActionButton>
+                </>
               )}
             </div>
           </div>
@@ -1326,6 +1403,12 @@ export default function Orders() {
           </div>
         </div>
       )}
+      <RetailerPaymentModal
+        open={!!paymentTarget}
+        target={paymentTarget}
+        onClose={() => setPaymentTarget(null)}
+        onSuccess={reloadOrdersAndProducts}
+      />
     </div>
   );
 }

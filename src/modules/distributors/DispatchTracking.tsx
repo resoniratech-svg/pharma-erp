@@ -29,6 +29,7 @@ import { distributorMasterService } from '../../services/distributorMasterServic
 import { retailerMasterService } from '../../services/retailerMasterService';
 import { apiRequest } from '../../services/apiClient';
 import authService from '../../services/authService';
+import { resolveGstInclusiveOrderTotal } from '../../utils/orderPricing';
 
 interface Milestone {
   status: string;
@@ -358,6 +359,14 @@ export default function DispatchTracking() {
             effectiveStatus = 'Invoice Generated';
           }
 
+          const payUpper = String(item.paymentStatus || '').toUpperCase();
+          const mappedPaymentStatus =
+            payUpper === 'PAID'
+              ? 'Paid'
+              : payUpper === 'PARTIALLY_PAID'
+                ? 'Partially Paid'
+                : 'Pending';
+
           return {
             id: String(item.id),
             apiId: item.id,
@@ -368,12 +377,12 @@ export default function DispatchTracking() {
             expectedDeliveryDate: item.expectedDeliveryDate || '',
             updatedAt: item.createdAt || item.orderDate || new Date().toISOString().split('T')[0],
             status: effectiveStatus,
-            paymentStatus: 'Pending',
+            paymentStatus: mappedPaymentStatus,
             retailerName: isArunOrder ? 'Arun Patel' : (item.retailer?.name || 'Retailer'),
             retailerCode: isArunOrder ? 'RET-001' : (item.retailer?.code || ''),
             distributorCode: item.stockist?.code || (isArunOrder ? 'DIST-001' : ''),
             distributorId: item.stockistId ? String(item.stockistId) : (isArunOrder ? 'DIST-001' : ''),
-            totalAmount: Number(item.totalAmount || 0),
+            totalAmount: resolveGstInclusiveOrderTotal(item.orderItems || [], item.totalAmount),
             items: Array.isArray(item.orderItems)
               ? item.orderItems.map((oi: any, idx: number) => ({
                   id: String(oi.id || `${item.id}-${idx}`),
@@ -909,6 +918,10 @@ export default function DispatchTracking() {
   };
 
   const openCreateDispatch = (order?: any) => {
+    if (order && order.paymentStatus !== 'Paid') {
+      alert('Retailer payment must be completed before creating dispatch for this order.');
+      return;
+    }
     setIsCreateDrawerOpen(true);
     const ts = Date.now().toString().slice(-6);
     setDispatchFormData({
@@ -1063,6 +1076,16 @@ export default function DispatchTracking() {
 
     const totalDispatchQty = dispatchedItems.reduce((sum: number, item: any) => sum + (Number(item.dispatchQty) || 0), 0);
 
+    const numericOrderId = Number(createDispatchOrder.apiId ?? createDispatchOrder.id);
+    if (!isNaN(numericOrderId) && numericOrderId > 0) {
+      try {
+        await retailerOrderService.updateRetailerOrderStrict(numericOrderId, { status: 'DISPATCHED' });
+      } catch (err) {
+        alert(err instanceof Error ? err.message : 'Unable to mark order as Dispatched.');
+        return;
+      }
+    }
+
     try {
       const apiRes = await apiRequest<{ success: boolean; data: any }>('/dispatches', {
         method: 'POST',
@@ -1093,13 +1116,6 @@ export default function DispatchTracking() {
       }
     } catch (err) {
       console.warn('Could not persist outbound dispatch to backend API, saving locally:', err);
-    }
-
-    const numericOrderId = Number(createDispatchOrder.apiId ?? createDispatchOrder.id);
-    if (!isNaN(numericOrderId) && numericOrderId > 0) {
-      retailerOrderService.updateRetailerOrder(numericOrderId, { status: 'DISPATCHED' }).catch((err) => {
-        console.warn('Could not update retailer order status to DISPATCHED:', err);
-      });
     }
 
     // 3, 4, 5. Update Inventory and Orders
@@ -1153,6 +1169,9 @@ export default function DispatchTracking() {
     setOutboundDispatches(updatedOutboundDispatches);
     setDistributorInventory(updatedInventory);
     setBatchInventory(updatedBatches);
+
+    // Automatically generate Paid GST Invoice upon dispatch
+    createInvoiceForDispatch(newDispatch, createDispatchOrder, { silent: true });
 
     setIsCreateDrawerOpen(false);
     setSelectedOrderId('');
@@ -1240,32 +1259,36 @@ export default function DispatchTracking() {
     setViewOutboundDispatch(null);
   };
 
-  const handleGenerateInvoice = (dispatchRecord: any) => {
+  const createInvoiceForDispatch = (
+    dispatchRecord: any,
+    explicitOrder?: any,
+    options: { silent?: boolean } = {}
+  ) => {
     // 1. Validations
     if (!['Dispatched', 'In Transit', 'Out For Delivery', 'Delivered'].includes(dispatchRecord.dispatchStatus)) {
-      alert("Invoice can only be generated for dispatches that have been shipped (Dispatched or later).");
+      if (!options.silent) alert("Invoice can only be generated for dispatches that have been shipped (Dispatched or later).");
       return;
     }
     
     if (salesInvoiceService.checkInvoiceExists(dispatchRecord.dispatchNo)) {
-      alert("An invoice already exists for this dispatch.");
+      if (!options.silent) alert("An invoice already exists for this dispatch.");
       return;
     }
     
-    const order = retailerOrders.find(o => o.orderId === dispatchRecord.orderNo);
+    const order = explicitOrder || retailerOrders.find(o => o.orderId === dispatchRecord.orderNo);
     if (!order) {
-      alert("Associated Retailer Order not found.");
+      if (!options.silent) alert("Associated Retailer Order not found.");
       return;
     }
     
     if (!dispatchRecord.items || dispatchRecord.items.length === 0) {
-      alert("No products allocated in this dispatch.");
+      if (!options.silent) alert("No products allocated in this dispatch.");
       return;
     }
     
     const totalDispatchQty = dispatchRecord.items.reduce((sum: number, item: any) => sum + (item.dispatchQty || 0), 0);
     if (totalDispatchQty <= 0) {
-      alert("Total dispatch quantity must be greater than zero.");
+      if (!options.silent) alert("Total dispatch quantity must be greater than zero.");
       return;
     }
     
@@ -1317,7 +1340,7 @@ export default function DispatchTracking() {
       const qty = item.dispatchQty || 0;
       if (qty === 0) return null;
       
-      const ptr = item.ptr || item.price || 100;
+      const ptr = item.ptr || item.rate || item.price || 100;
       const baseTotal = qty * ptr;
       const discountPerc = item.discount || 0;
       const discountAmt = baseTotal * (discountPerc / 100);
@@ -1350,13 +1373,14 @@ export default function DispatchTracking() {
     }).filter(Boolean);
     
     const rawTotal = taxableAmount + totalGst;
-    const grandTotal = Math.round(rawTotal);
-    const roundOff = grandTotal - rawTotal;
+    const grandTotal = Math.round(rawTotal * 100) / 100;
+    const roundOff = 0;
+    const isOrderPaid = String(order.paymentStatus || '').toLowerCase() === 'paid';
     
     try {
       const createdSalesInvoice = salesInvoiceService.createSalesInvoice({
         date: new Date().toISOString().split('T')[0],
-        paymentStatus: 'Pending',
+        paymentStatus: isOrderPaid ? 'Paid' : 'Pending',
         dispatchNo: dispatchRecord.dispatchNo,
         orderNo: dispatchRecord.orderNo,
         distributorId: distInfo.id || distInfo.code,
@@ -1414,8 +1438,8 @@ export default function DispatchTracking() {
         igstTotal: 0,
         roundOff,
         grandTotal,
-        paymentMode: 'Credit',
-        status: 'Unpaid',
+        paymentMode: isOrderPaid ? 'UPI' : 'Credit',
+        status: isOrderPaid ? 'Paid' : 'Unpaid',
         transportMode: dispatchRecord.transportMode || 'Road',
         transportCompany: dispatchRecord.transporterName || dispatchRecord.transporter || 'Express Logistics',
         vehicleNo: dispatchRecord.vehicleNumber || dispatchRecord.vehicleNo || '-',
@@ -1428,11 +1452,15 @@ export default function DispatchTracking() {
       // Refresh invoices
       setSalesInvoices(salesInvoiceService.getAll());
       setBillingInvoices(billingService.getInvoices());
-      alert("Invoice generated successfully!");
+      if (!options.silent) alert("Invoice generated successfully!");
       
     } catch (e: any) {
-      alert("Error generating invoice: " + e.message);
+      if (!options.silent) alert("Error generating invoice: " + e.message);
     }
+  };
+
+  const handleGenerateInvoice = (dispatchRecord: any) => {
+    createInvoiceForDispatch(dispatchRecord, undefined, { silent: false });
   };
 
   // ----- COLUMNS -----
@@ -1466,15 +1494,32 @@ export default function DispatchTracking() {
     { key: 'retailerName', label: 'Retailer', render: (row) => <span className="text-slate-600 font-medium">{row.retailerName}</span> },
     { key: 'date', label: 'Order Date', render: (row) => <span className="text-slate-600">{getDDMMYYYY(row.date)}</span> },
     { key: 'totalAmount', label: 'Total Amount', render: (row) => <span className="text-slate-800 font-bold">{formatCurrency(row.totalAmount)}</span> },
+    {
+      key: 'paymentStatus',
+      label: 'Payment Status',
+      render: (row) => (
+        <Badge variant={row.paymentStatus === 'Paid' ? 'success' : 'warning'}>
+          {row.paymentStatus === 'Paid' ? 'Paid' : 'Pending Payment'}
+        </Badge>
+      )
+    },
     { key: 'status', label: 'Order Status', render: (row) => <Badge variant={getDispatchStatusVariant(row.status) as any}>{row.status}</Badge> },
     {
       key: 'actions',
       label: 'Actions',
-      render: (row) => (
-        <ActionButton onClick={() => openCreateDispatch(row)} icon={<Truck className="w-4 h-4" />}>
-          Create Dispatch
-        </ActionButton>
-      )
+      render: (row) =>
+        row.paymentStatus === 'Paid' ? (
+          <ActionButton onClick={() => openCreateDispatch(row)} icon={<Truck className="w-4 h-4" />}>
+            Create Dispatch
+          </ActionButton>
+        ) : (
+          <span
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200 cursor-not-allowed"
+            title="Retailer must complete payment before creating dispatch"
+          >
+            Awaiting Payment
+          </span>
+        )
     }
   ];
 
@@ -2141,10 +2186,12 @@ export default function DispatchTracking() {
                   value={selectedOrderId}
                   onChange={(e) => handleOrderSelect(e.target.value)}
                 >
-                  <option value="">-- Select Approved Order --</option>
-                  {pendingOutboundOrders.map(o => (
-                    <option key={o.orderId} value={o.orderId}>{o.orderId} - {o.retailerName} ({o.retailerCode})</option>
-                  ))}
+                  <option value="">-- Select Paid Approved Order --</option>
+                  {pendingOutboundOrders
+                    .filter(o => o.paymentStatus === 'Paid')
+                    .map(o => (
+                      <option key={o.orderId} value={o.orderId}>{o.orderId} - {o.retailerName} ({o.retailerCode})</option>
+                    ))}
                 </select>
               </div>
 

@@ -2,7 +2,11 @@ export type PaymentStatus = 'Pending' | 'Completed' | 'Partially Paid' | 'Failed
 
 export interface Payment {
   id: string;
+  invoiceId?: string | number;
   invoiceNo: string;
+  orderId?: string | number;
+  orderNo?: string;
+  receiptNo?: string;
   amount: number;
   paymentDate: string;
   paymentMethod: string;
@@ -21,15 +25,24 @@ export const paymentService = {
     try {
       const { apiRequest } = await import('./apiClient');
       const response = await apiRequest<{ success: boolean; data: any[] }>('/payment-collections');
-      if (response && response.success && Array.isArray(response.data) && response.data.length > 0) {
+      if (response && response.success && Array.isArray(response.data)) {
         const mapped = response.data.map(p => ({
           id: String(p.id),
-          invoiceNo: p.invoice?.invoiceNo || p.invoiceNo || 'N/A',
+          invoiceId: p.invoiceId,
+          invoiceNo: p.invoice?.invoiceNumber || p.invoiceNo || p.orderNumber || p.retailerOrder?.orderNumber || 'N/A',
+          orderId: p.retailerOrderId,
+          orderNo: p.orderNumber || p.retailerOrder?.orderNumber || '',
+          receiptNo: p.receiptNumber || p.transactionRef || `RCP-${p.id}`,
           amount: Number(p.amount),
           paymentDate: p.paymentDate ? p.paymentDate.split('T')[0] : new Date().toISOString().split('T')[0],
-          paymentMethod: p.paymentMode || p.paymentMethod || 'Bank Transfer',
-          transactionRef: p.referenceNumber || p.transactionRef || 'N/A',
-          status: p.status || 'Completed',
+          paymentMethod: p.paymentMode || p.paymentMethod || 'UPI',
+          transactionRef: p.transactionRef || p.referenceNumber || p.receiptNumber || 'N/A',
+          status:
+            String(p.status || '').toUpperCase() === 'PARTIALLY_PAID'
+              ? 'Partially Paid'
+              : String(p.status || '').toUpperCase() === 'COMPLETED' || String(p.status || '').toUpperCase() === 'PAID'
+                ? 'Completed'
+                : (p.status || 'Completed'),
           notes: p.remarks || p.notes || '',
           retailerId: String(p.retailerId || ''),
           retailerCode: p.retailer?.code || '',
@@ -94,11 +107,16 @@ export const paymentService = {
     
     try {
       const { apiRequest } = await import('./apiClient');
+      const numericInvId = payment.invoiceId && !isNaN(Number(payment.invoiceId)) ? Number(payment.invoiceId) : undefined;
+      const numericOrderId = payment.orderId && !isNaN(Number(payment.orderId)) ? Number(payment.orderId) : undefined;
       const response = await apiRequest<{ success: boolean; data: any }>('/payment-collections', {
         method: 'POST',
         bodyData: {
-          invoiceId: 1, // Fallback placeholder if missing
-          retailerId: payment.retailerId ? Number(payment.retailerId) : undefined,
+          invoiceId: numericInvId,
+          invoiceNo: payment.invoiceNo && payment.invoiceNo !== 'N/A' ? payment.invoiceNo : undefined,
+          retailerOrderId: numericOrderId,
+          orderNumber: payment.orderNo || undefined,
+          retailerId: payment.retailerId && !isNaN(Number(payment.retailerId)) ? Number(payment.retailerId) : undefined,
           amount: payment.amount,
           paymentDate: payment.paymentDate ? new Date(payment.paymentDate).toISOString() : new Date().toISOString(),
           paymentMode: payment.paymentMethod,
@@ -109,14 +127,13 @@ export const paymentService = {
       });
       if (response && response.success && response.data) {
         newPayment.id = String(response.data.id);
+        newPayment.receiptNo = response.data.receiptNumber || newPayment.transactionRef;
       }
     } catch (e) {
       console.warn("Failed to create payment on API", e);
     }
 
     try {
-      // It's possible getAll() is still executing asynchronously in another context, 
-      // but let's grab the local cache to quickly update the UI
       const stored = localStorage.getItem(STORAGE_KEY);
       const payments = stored ? JSON.parse(stored) : [];
       payments.unshift(newPayment);
@@ -124,5 +141,42 @@ export const paymentService = {
     } catch (e) {}
 
     return newPayment;
+  },
+
+  createStrict: async (payment: Omit<Payment, 'id'>): Promise<Payment> => {
+    const { apiRequest } = await import('./apiClient');
+    const numericInvId = payment.invoiceId && !isNaN(Number(payment.invoiceId)) ? Number(payment.invoiceId) : undefined;
+    const numericOrderId = payment.orderId && !isNaN(Number(payment.orderId)) ? Number(payment.orderId) : undefined;
+    const response = await apiRequest<{ success: boolean; data: any; message?: string }>('/payment-collections', {
+      method: 'POST',
+      bodyData: {
+        invoiceId: numericInvId,
+        invoiceNo: payment.invoiceNo && payment.invoiceNo !== 'N/A' ? payment.invoiceNo : undefined,
+        retailerOrderId: numericOrderId,
+        orderNumber: payment.orderNo || undefined,
+        retailerId: payment.retailerId && !isNaN(Number(payment.retailerId)) ? Number(payment.retailerId) : undefined,
+        amount: payment.amount,
+        paymentDate: payment.paymentDate ? new Date(payment.paymentDate).toISOString() : new Date().toISOString(),
+        paymentMode: payment.paymentMethod,
+        referenceNumber: payment.transactionRef,
+        remarks: payment.notes,
+        status: payment.status
+      }
+    });
+    if (!response?.success || !response.data) {
+      throw new Error(response?.message || 'Payment submission failed.');
+    }
+    const created: Payment = {
+      ...payment,
+      id: String(response.data.id),
+      receiptNo: response.data.receiptNumber || payment.transactionRef,
+    };
+    try {
+      const stored = localStorage.getItem(STORAGE_KEY);
+      const payments = stored ? JSON.parse(stored) : [];
+      payments.unshift(created);
+      paymentService.saveAll(payments);
+    } catch {}
+    return created;
   }
 };

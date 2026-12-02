@@ -435,7 +435,7 @@ export default function RetailerReorders() {
         expectedDeliveryDate: formatDateForDisplay(expectedDate),
         deliveryAddress: trimmedAddress,
         remarks: remarks.trim() || `Reorder: ${reorderTarget.productName}`,
-        totalAmount: reorderTarget.ptr * parsedReorderQty,
+        totalAmount: Math.round(reorderTarget.ptr * parsedReorderQty * 1.12 * 100) / 100,
         status: 'PENDING',
         orderItems: [
           {
