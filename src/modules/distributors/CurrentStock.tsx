@@ -46,6 +46,7 @@ export default function CurrentStock() {
 
   const [rawInventory, setRawInventory] = useState<DistributorStockRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -56,11 +57,13 @@ export default function CurrentStock() {
     ])
       .then(([stockRows]) => {
         if (!cancelled) {
+          setLoadError(null);
           setRawInventory(Array.isArray(stockRows) ? stockRows : []);
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (!cancelled) {
+          setLoadError(err instanceof Error ? err.message : 'Failed to load current stock from server.');
           setRawInventory([]);
         }
       })
@@ -291,6 +294,13 @@ export default function CurrentStock() {
         title="Distributor Inventory"
         subtitle="Manage your inventory levels and control product visibility in the Retailer Product Catalog."
       />
+
+      {loadError && (
+        <div className="flex items-center gap-2.5 px-4 py-3 bg-rose-50 border border-rose-200 rounded-xl text-sm text-rose-700">
+          <AlertCircle className="w-4 h-4 flex-shrink-0" />
+          <span>{loadError}</span>
+        </div>
+      )}
 
       {/* Metrics Row */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-6">
