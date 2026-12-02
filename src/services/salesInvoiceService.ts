@@ -40,6 +40,11 @@ export interface SalesInvoice {
   paidAmount?: number;
   outstandingAmount?: number;
   invoiceType?: 'Sales' | 'Purchase';
+  transportMode?: string;
+  transportCompany?: string;
+  vehicleNo?: string;
+  lrNumber?: string;
+  packages?: number;
 }
 
 const STORAGE_KEY = 'pharma_erp_sales_invoices';
@@ -151,25 +156,63 @@ export const salesInvoiceService = {
     return newInvoice;
   },
 
-  downloadInvoice: (invoiceNo: string, role: string) => {
+  downloadInvoice: (invoiceNo: string, role: string, overrides?: Partial<SalesInvoice>) => {
     const invoice = salesInvoiceService.getAll().find(inv => inv.invoiceNo === invoiceNo);
     if (!invoice) {
       alert("Invoice not found.");
       return;
     }
+    let linkedDispatch: any = null;
+    try {
+      const outbounds = JSON.parse(localStorage.getItem('pharma_erp_outbound_dispatches') || '[]');
+      const allDispatches = JSON.parse(localStorage.getItem('pharma_erp_dispatches') || '[]');
+      const pool = [...(Array.isArray(outbounds) ? outbounds : []), ...(Array.isArray(allDispatches) ? allDispatches : [])];
+      linkedDispatch = pool.find(
+        (d: any) =>
+          (invoice.dispatchNo && (d.dispatchNo === invoice.dispatchNo || d.dispatchId === invoice.dispatchNo)) ||
+          (invoice.orderNo && (d.orderNo === invoice.orderNo || d.orderId === invoice.orderNo))
+      );
+    } catch {}
+    const enrichedInvoice = {
+      ...invoice,
+      transportMode: overrides?.transportMode || invoice.transportMode || linkedDispatch?.transportMode || 'Road',
+      transportCompany: overrides?.transportCompany || invoice.transportCompany || linkedDispatch?.transporterName || linkedDispatch?.transporter || 'Express Logistics',
+      vehicleNo: overrides?.vehicleNo || invoice.vehicleNo || linkedDispatch?.vehicleNumber || linkedDispatch?.vehicleNo || '-',
+      lrNumber: overrides?.lrNumber || invoice.lrNumber || linkedDispatch?.lrNumber || linkedDispatch?.lrNo || '-',
+      packages: overrides?.packages || invoice.packages || linkedDispatch?.numberOfPackages || 1,
+    };
     const doc = new jsPDF();
-    applyInvoiceTemplate(doc, invoice, role);
+    applyInvoiceTemplate(doc, enrichedInvoice, role);
     doc.save(`invoice_${invoiceNo}.pdf`);
   },
 
-  printInvoice: (invoiceNo: string, role: string) => {
+  printInvoice: (invoiceNo: string, role: string, overrides?: Partial<SalesInvoice>) => {
     const invoice = salesInvoiceService.getAll().find(inv => inv.invoiceNo === invoiceNo);
     if (!invoice) {
       alert("Invoice not found.");
       return;
     }
+    let linkedDispatch: any = null;
+    try {
+      const outbounds = JSON.parse(localStorage.getItem('pharma_erp_outbound_dispatches') || '[]');
+      const allDispatches = JSON.parse(localStorage.getItem('pharma_erp_dispatches') || '[]');
+      const pool = [...(Array.isArray(outbounds) ? outbounds : []), ...(Array.isArray(allDispatches) ? allDispatches : [])];
+      linkedDispatch = pool.find(
+        (d: any) =>
+          (invoice.dispatchNo && (d.dispatchNo === invoice.dispatchNo || d.dispatchId === invoice.dispatchNo)) ||
+          (invoice.orderNo && (d.orderNo === invoice.orderNo || d.orderId === invoice.orderNo))
+      );
+    } catch {}
+    const enrichedInvoice = {
+      ...invoice,
+      transportMode: overrides?.transportMode || invoice.transportMode || linkedDispatch?.transportMode || 'Road',
+      transportCompany: overrides?.transportCompany || invoice.transportCompany || linkedDispatch?.transporterName || linkedDispatch?.transporter || 'Express Logistics',
+      vehicleNo: overrides?.vehicleNo || invoice.vehicleNo || linkedDispatch?.vehicleNumber || linkedDispatch?.vehicleNo || '-',
+      lrNumber: overrides?.lrNumber || invoice.lrNumber || linkedDispatch?.lrNumber || linkedDispatch?.lrNo || '-',
+      packages: overrides?.packages || invoice.packages || linkedDispatch?.numberOfPackages || 1,
+    };
     const doc = new jsPDF();
-    applyInvoiceTemplate(doc, invoice, role);
+    applyInvoiceTemplate(doc, enrichedInvoice, role);
     
     // Print logic by opening in new window
     const string = doc.output('dataurlstring');

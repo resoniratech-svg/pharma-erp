@@ -1370,7 +1370,12 @@ export default function DispatchTracking() {
         totalDiscount,
         totalGst,
         roundOff,
-        grandTotal
+        grandTotal,
+        transportMode: dispatchRecord.transportMode || 'Road',
+        transportCompany: dispatchRecord.transporterName || dispatchRecord.transporter || 'Express Logistics',
+        vehicleNo: dispatchRecord.vehicleNumber || dispatchRecord.vehicleNo || '-',
+        lrNumber: dispatchRecord.lrNumber || dispatchRecord.lrNo || '-',
+        packages: dispatchRecord.numberOfPackages || 1
       });
 
       billingService.saveInvoice({
@@ -1481,13 +1486,22 @@ export default function DispatchTracking() {
             )
           : null;
 
+        const transportOverrides = {
+          transportMode: row.transportMode || 'Road',
+          transportCompany: row.transporterName || row.transporter || 'Express Logistics',
+          vehicleNo: row.vehicleNumber || row.vehicleNo || '-',
+          lrNumber: row.lrNumber || row.lrNo || '-',
+          packages: row.numberOfPackages || 1,
+        };
+
         const handleDownload = () => {
           if (salesInv) {
-            salesInvoiceService.downloadInvoice(salesInv.invoiceNo, 'Distributor');
+            salesInvoiceService.downloadInvoice(salesInv.invoiceNo, 'Distributor', transportOverrides);
           } else if (billingInv) {
             generateInvoicePdf(
               {
                 ...billingInv,
+                ...transportOverrides,
                 retailer: billingInv.customerName,
                 retailerCode: linkedOrder?.retailerCode || row.retailerCode || '',
                 subtotal: billingInv.subTotal,
@@ -1518,7 +1532,7 @@ export default function DispatchTracking() {
                 <button onClick={handleDownload} className="text-slate-400 hover:text-[#163c78] transition-colors p-1 flex items-center" title="Download Invoice">
                   <Download className="w-4 h-4" />
                 </button>
-                <button onClick={() => salesInvoiceService.printInvoice(salesInv.invoiceNo, 'Distributor')} className="text-slate-400 hover:text-slate-900 transition-colors p-1 flex items-center" title="Print Invoice">
+                <button onClick={() => salesInvoiceService.printInvoice(salesInv.invoiceNo, 'Distributor', transportOverrides)} className="text-slate-400 hover:text-slate-900 transition-colors p-1 flex items-center" title="Print Invoice">
                   <Printer className="w-4 h-4" />
                 </button>
               </>

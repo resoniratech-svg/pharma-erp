@@ -179,22 +179,22 @@ export const applyInvoiceTemplate = (doc: jsPDF, invoice: any, role: string) => 
   doc.setFont('helvetica', 'bold');
   doc.text('Company:', tX, currentY + 5);
   doc.setFont('helvetica', 'normal');
-  doc.text(invoice.transportCompany || 'Express Logistics', tX + 25, currentY + 5);
+  doc.text(invoice.transportCompany || invoice.transporterName || invoice.transporter || 'Express Logistics', tX + 25, currentY + 5);
 
   doc.setFont('helvetica', 'bold');
   doc.text('Vehicle No:', tX, currentY + 10);
   doc.setFont('helvetica', 'normal');
-  doc.text(invoice.vehicleNo || '-', tX + 25, currentY + 10);
+  doc.text(invoice.vehicleNo || invoice.vehicleNumber || '-', tX + 25, currentY + 10);
 
   doc.setFont('helvetica', 'bold');
   doc.text('LR Number:', tX, currentY + 15);
   doc.setFont('helvetica', 'normal');
-  doc.text(invoice.lrNumber || '-', tX + 25, currentY + 15);
+  doc.text(invoice.lrNumber || invoice.lrNo || '-', tX + 25, currentY + 15);
 
   doc.setFont('helvetica', 'bold');
   doc.text('Packages:', tX, currentY + 20);
   doc.setFont('helvetica', 'normal');
-  doc.text(String(invoice.packagesCount || invoice.packages || '1'), tX + 25, currentY + 20);
+  doc.text(String(invoice.packagesCount || invoice.packages || invoice.numberOfPackages || '1'), tX + 25, currentY + 20);
 
   currentY += 25 + addressHeight;
 
