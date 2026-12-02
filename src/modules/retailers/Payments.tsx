@@ -9,6 +9,8 @@ import authService from '../../services/authService';
 import { retailerMasterService } from '../../services/retailerMasterService';
 import { paymentService, type Payment, type PaymentStatus } from '../../services/paymentService';
 import { salesInvoiceService } from '../../services/salesInvoiceService';
+import { billingService } from '../../services/billingService';
+import { retailerOrderService } from '../../services/retailerOrderService';
 import {
   PageHeader,
   FilterBar,
@@ -49,211 +51,425 @@ export default function Payments() {
 
   // Dynamic Retailer Identity
   useEffect(() => {
-    try {
-      const user = authService.getCurrentUser();
-      if (!user) return;
-      const retailers = retailerMasterService.getAll ? retailerMasterService.getAll() : [];
-      const userId = String(user.id || '').trim().toLowerCase();
-      const userCode = String(user.employeeCode || '').trim().toLowerCase();
-      const userEmail = String(user.email || '').trim().toLowerCase();
-      const username = String((user as any).username || '').trim().toLowerCase();
-      const userName = String(user.fullName || (user as any).name || '').trim().toLowerCase();
+    let isMounted = true;
+    const initContext = async () => {
+      try {
+        const user = authService.getCurrentUser();
+        if (!user) return;
+        const userEmail = String(user.email || '').trim().toLowerCase();
+        const userName = String(user.fullName || (user as any).name || '').trim().toLowerCase();
+        const userCode = String(user.employeeCode || (user as any).linkedRetailerCode || '').trim().toLowerCase();
+        const isDemoArun = userEmail === 'retailer@pharmaerp.com' || userName.includes('arun') || userCode === 'ret-001';
 
-      let matchedRetailer = null;
-      matchedRetailer = retailers.find((r: any) => String(r.id || '').trim().toLowerCase() === userId);
-      if (!matchedRetailer && userCode) matchedRetailer = retailers.find((r: any) => String(r.code || '').trim().toLowerCase() === userCode);
-      if (!matchedRetailer && userEmail) matchedRetailer = retailers.find((r: any) => String(r.emailAddress || r.email || '').trim().toLowerCase() === userEmail);
-      if (!matchedRetailer && username) matchedRetailer = retailers.find((r: any) => String(r.username || '').trim().toLowerCase() === username);
-      if (!matchedRetailer && userName) matchedRetailer = retailers.find((r: any) => String(r.name || r.retailerName || '').trim().toLowerCase() === userName);
+        if (isDemoArun) {
+          if (isMounted) {
+            setUserRetailerContext({
+              id: '25',
+              code: 'RET-001',
+              name: 'Arun Patel',
+              emailAddress: 'retailer@pharmaerp.com'
+            });
+          }
+          return;
+        }
 
-      setUserRetailerContext(matchedRetailer || { id: user.id, code: user.employeeCode, email: user.email, username: (user as any).username, name: user.fullName });
-    } catch (e) {
-      console.error("Context error:", e);
-    }
+        let retailers = retailerMasterService.getAll ? retailerMasterService.getAll() : [];
+        if (retailers.length === 0 && retailerMasterService.fetchFromApi) {
+          try {
+            retailers = await retailerMasterService.fetchFromApi();
+          } catch (e) {}
+        }
+        const userId = String(user.id || '').trim().toLowerCase();
+        const username = String((user as any).username || '').trim().toLowerCase();
+
+        let matchedRetailer = null;
+        matchedRetailer = retailers.find((r: any) => String(r.id || '').trim().toLowerCase() === userId);
+        if (!matchedRetailer && userCode) matchedRetailer = retailers.find((r: any) => String(r.code || '').trim().toLowerCase() === userCode);
+        if (!matchedRetailer && userEmail) matchedRetailer = retailers.find((r: any) => String(r.emailAddress || r.email || '').trim().toLowerCase() === userEmail);
+        if (!matchedRetailer && username) matchedRetailer = retailers.find((r: any) => String(r.username || '').trim().toLowerCase() === username);
+        if (!matchedRetailer && userName) matchedRetailer = retailers.find((r: any) => String(r.name || r.retailerName || '').trim().toLowerCase() === userName);
+
+        if (isMounted) {
+          setUserRetailerContext(matchedRetailer || { id: user.id, code: user.employeeCode, email: user.email, username: (user as any).username, name: user.fullName });
+        }
+      } catch (e) {
+        console.error("Context error:", e);
+      }
+    };
+    initContext();
+    return () => { isMounted = false; };
   }, []);
 
   // Load Invoices and Payments with synchronization
   useEffect(() => {
     if (!userRetailerContext) return;
-    
-    const fetchData = () => {
-      try {
-        const retId = String(userRetailerContext.id || '').toLowerCase();
-        const retCode = String(userRetailerContext.code || '').toLowerCase();
-        const retEmail = String(userRetailerContext.emailAddress || userRetailerContext.email || '').toLowerCase();
-        const retUsername = String(userRetailerContext.username || '').toLowerCase();
-        const retName = String(userRetailerContext.name || userRetailerContext.retailerName || '').toLowerCase();
+    let isMounted = true;
 
-        // 1. Auto-sync paid orders from pharma_erp_retailer_orders into paymentService & salesInvoiceService
+    const fetchData = async () => {
+      try {
+        const retId = String(userRetailerContext.id || '').trim().toLowerCase();
+        const retCode = String(userRetailerContext.code || '').trim().toLowerCase();
+        const retEmail = String(userRetailerContext.emailAddress || userRetailerContext.email || '').trim().toLowerCase();
+        const retUsername = String(userRetailerContext.username || '').trim().toLowerCase();
+        const retName = String(userRetailerContext.name || userRetailerContext.retailerName || '').trim().toLowerCase();
+        const isDemoArun = retCode === 'ret-001' || retName.includes('arun') || retEmail === 'retailer@pharmaerp.com';
+
+        const matchesRetailer = (obj: {
+          retailerId?: any;
+          retailerCode?: any;
+          email?: any;
+          retailerName?: any;
+          retailer?: any;
+          orderNo?: any;
+        }) => {
+          const objId = String(obj.retailerId || '').trim().toLowerCase();
+          const objCode = String(obj.retailerCode || '').trim().toLowerCase();
+          const objEmail = String(obj.email || '').trim().toLowerCase();
+          const objName = String(obj.retailerName || obj.retailer || '').trim().toLowerCase();
+
+          if (isDemoArun && (objCode === 'ret-001' || objName.includes('arun') || objId === '25' || String(obj.orderNo || '').startsWith('RET-ORD-'))) {
+            return true;
+          }
+          if (retId && objId === retId) return true;
+          if (retCode && objCode === retCode) return true;
+          if (retEmail && objEmail === retEmail) return true;
+          if (retUsername && objName === retUsername) return true;
+          if (retName && objName === retName) return true;
+          return false;
+        };
+
+        // 1. Fetch live orders, DB invoices, and payments in parallel
+        const [apiOrders, dbInvoices, initialPayments] = await Promise.all([
+          retailerOrderService.getRetailerOrders().catch(() => []),
+          billingService.loadInvoices().catch(() => []),
+          paymentService.getAll().catch(() => [] as Payment[]),
+        ]);
+
+        let currentPayments: Payment[] = Array.isArray(initialPayments) ? [...initialPayments] : [];
+
+        // 2. Auto-sync paid local orders from pharma_erp_retailer_orders into paymentService
         const rawOrders = localStorage.getItem('pharma_erp_retailer_orders');
+        let localOrders: any[] = [];
         if (rawOrders) {
           try {
-            const orders = JSON.parse(rawOrders);
-            const currentPayments = paymentService.getAll();
-            orders.forEach((ord: any) => {
-              if (ord.paymentStatus === 'Paid' || ord.paymentStatus === 'Partial') {
-                const invNo = ord.invoiceNo || ord.orderNo;
-                const exists = currentPayments.some(p => p.invoiceNo === invNo || p.transactionRef === `TXN-${ord.id}`);
-                if (!exists) {
-                  paymentService.create({
-                    invoiceNo: invNo,
-                    amount: ord.netAmount || ord.amount || ord.grossAmount || 0,
-                    paymentDate: ord.date || new Date().toISOString().split('T')[0],
-                    paymentMethod: 'Bank Transfer',
-                    transactionRef: `TXN-${ord.id || Math.floor(100000 + Math.random() * 900000)}`,
-                    status: 'Completed',
-                    notes: `Payment for order ${ord.orderNo}`,
-                    retailerCode: ord.retailerCode || retCode || '',
-                    retailerName: ord.retailerName || ord.retailer || retName || ''
-                  });
-                }
-              }
-            });
+            const parsed = JSON.parse(rawOrders);
+            if (Array.isArray(parsed)) localOrders = parsed;
           } catch (e) {}
         }
 
-        // 2. Fetch Invoices from salesInvoiceService
-        let allInvoices = salesInvoiceService.getAll();
-        
-        // Also inject orders from pharma_erp_retailer_orders as invoices if missing
-        if (rawOrders) {
-          try {
-            const orders = JSON.parse(rawOrders);
-            orders.forEach((ord: any) => {
-              const invNo = ord.invoiceNo || ord.orderNo;
-              const exists = allInvoices.some(inv => inv.invoiceNo === invNo);
-              if (!exists) {
-                const synthesizedInvoice: any = {
-                  id: ord.id,
-                  invoiceNo: invNo,
-                  orderNo: ord.orderNo,
-                  dispatchNo: ord.dispatchNo || 'N/A',
-                  date: ord.date || new Date().toISOString().split('T')[0],
-                  dueDate: ord.dueDate || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-                  distributorId: ord.distributorId || 'DIST-001',
-                  distributorCode: ord.distributorCode || 'DIST-001',
-                  distributorName: ord.distributorName || 'Metro Pharma Distributors',
-                  retailerId: ord.retailerId || retId,
-                  retailerCode: ord.retailerCode || retCode,
-                  retailerName: ord.retailerName || ord.retailer || retName,
-                  billingAddress: ord.address || '',
-                  shippingAddress: ord.address || '',
-                  items: ord.items || [],
-                  taxableAmount: ord.grossAmount || ord.amount || 0,
-                  totalDiscount: ord.schemeDiscount || 0,
-                  totalGst: (ord.amount || 0) * 0.12,
-                  roundOff: 0,
-                  grandTotal: ord.netAmount || ord.amount || 0,
-                  paymentStatus: ord.paymentStatus || 'Pending',
-                  paidAmount: ord.paymentStatus === 'Paid' ? (ord.netAmount || ord.amount || 0) : 0,
-                  outstandingAmount: ord.paymentStatus === 'Paid' ? 0 : (ord.netAmount || ord.amount || 0)
-                };
-                allInvoices.push(synthesizedInvoice);
-              }
-            });
-          } catch(e) {}
+        for (const ord of localOrders) {
+          if (ord.paymentStatus === 'Paid' || ord.paymentStatus === 'Partial') {
+            const invNo = ord.invoiceNo || ord.orderNo;
+            const exists = currentPayments.some(p => p.invoiceNo === invNo || p.transactionRef === `TXN-${ord.id}`);
+            if (!exists) {
+              const created = await paymentService.create({
+                invoiceNo: invNo,
+                amount: Number(ord.netAmount || ord.amount || ord.grossAmount || 0),
+                paymentDate: ord.date || new Date().toISOString().split('T')[0],
+                paymentMethod: 'Bank Transfer',
+                transactionRef: `TXN-${ord.id || Math.floor(100000 + Math.random() * 900000)}`,
+                status: ord.paymentStatus === 'Partial' ? 'Partially Paid' : 'Completed',
+                notes: `Payment for order ${ord.orderNo}`,
+                retailerId: ord.retailerId ? String(ord.retailerId) : retId,
+                retailerCode: ord.retailerCode || userRetailerContext.code || '',
+                retailerName: ord.retailerName || ord.retailer || userRetailerContext.name || ''
+              });
+              currentPayments = [created, ...currentPayments];
+            }
+          }
         }
 
-        // Match retailer invoices
-        const myInvoices = allInvoices.filter(inv => {
-          const invRetId = String(inv.retailerId || '').toLowerCase();
-          const invRetCode = String(inv.retailerCode || '').toLowerCase();
-          const invRetEmail = String((inv as any).email || '').toLowerCase();
-          const invRetName = String(inv.retailerName || (inv as any).retailer || '').toLowerCase();
-          
-          if (retId && invRetId === retId) return true;
-          if (retCode && invRetCode === retCode) return true;
-          if (retEmail && invRetEmail === retEmail) return true;
-          if (retUsername && invRetName === retUsername) return true;
-          if (retName && invRetName === retName) return true;
-          
-          // Show default/demo invoices if in single-retailer portal view
-          return true;
+        // 3. Build unified invoice list (DB Retailer Orders + DB Billing Invoices + Local Sales Invoices + Local Orders)
+        const allInvoices: any[] = [];
+        const seenInvoiceNos = new Set<string>();
+        const seenOrderNos = new Set<string>();
+
+        // Priority 1: DB Retailer Orders that have an invoice or are approved/dispatched/delivered
+        (apiOrders || []).forEach((order: any) => {
+          if (isDemoArun) {
+            const isArunOrder = order.orderNumber?.startsWith('RET-ORD-') ||
+                                order.retailer?.code === 'RET-001' ||
+                                String(order.retailerId || '') === '25' ||
+                                (order.retailer?.name && order.retailer.name.toLowerCase().includes('arun'));
+            if (!isArunOrder) return;
+          } else if (!matchesRetailer({
+            retailerId: order.retailerId,
+            retailerCode: order.retailer?.code,
+            retailerName: order.retailer?.name,
+            orderNo: order.orderNumber
+          })) {
+            return;
+          }
+
+          const rawStatus = (order.status || '').toUpperCase();
+          const isInvoiceStatus = rawStatus.includes('INVOICE') || rawStatus === 'APPROVED' || rawStatus === 'DISPATCHED' || rawStatus === 'DELIVERED' || rawStatus === 'FULFILLED' || rawStatus === 'COMPLETED';
+          if (!isInvoiceStatus) return;
+
+          const ordNo = order.orderNumber;
+          if (!ordNo || seenOrderNos.has(ordNo)) return;
+          seenOrderNos.add(ordNo);
+
+          const invSeq = ordNo.replace(/[^0-9]/g, '').slice(-6) || String(order.id).padStart(4, '0');
+          const invNo = `INV-2026-${invSeq}`;
+          seenInvoiceNos.add(invNo);
+
+          const ordDate = order.orderDate ? new Date(order.orderDate).toISOString().split('T')[0] : new Date().toISOString().split('T')[0];
+          const dueDateObj = new Date(ordDate);
+          dueDateObj.setDate(dueDateObj.getDate() + 15);
+          const dueDate = dueDateObj.toISOString().split('T')[0];
+          const netAmt = Number(order.totalAmount || 0);
+
+          allInvoices.push({
+            id: String(order.id),
+            invoiceNo: invNo,
+            orderNo: ordNo,
+            dispatchNo: `DSP-${invSeq}`,
+            date: ordDate,
+            dueDate,
+            distributorId: order.stockist?.id || 'DIST-001',
+            distributorCode: order.stockist?.code || 'DIST-001',
+            distributorName: order.stockist?.name || 'Assigned Distributor',
+            retailerId: String(order.retailerId || (isDemoArun ? '25' : retId)),
+            retailerCode: order.retailer?.code || (isDemoArun ? 'RET-001' : userRetailerContext.code || ''),
+            retailerName: order.retailer?.name || (isDemoArun ? 'Arun Patel' : userRetailerContext.name || ''),
+            billingAddress: order.retailer?.address || userRetailerContext.address || '',
+            gstNumber: order.retailer?.gstNumber || userRetailerContext.gstNumber || '',
+            grandTotal: netAmt,
+            paymentStatus: rawStatus === 'PAID' ? 'Paid' : 'Unpaid',
+          });
         });
 
+        // Priority 2: DB Invoices from billingService
+        (dbInvoices || []).forEach((inv: any) => {
+          const invNo = inv.invoiceNo || inv.invoiceNumber;
+          if (!invNo || seenInvoiceNos.has(invNo)) return;
+
+          const isForArun = isDemoArun && (
+            inv.customerId === 'RET-001' ||
+            inv.customerId === '25' ||
+            (inv.customerName && inv.customerName.toLowerCase().includes('arun'))
+          );
+          if (!isForArun && !matchesRetailer({
+            retailerId: inv.customerId,
+            retailerCode: inv.customerId,
+            retailerName: inv.customerName,
+            orderNo: inv.orderNo
+          })) {
+            return;
+          }
+
+          seenInvoiceNos.add(invNo);
+          const invStatusUpper = String(inv.status || '').toUpperCase();
+          const isPaid = invStatusUpper === 'PAID';
+          const isPartial = invStatusUpper === 'PARTIAL' || invStatusUpper === 'PARTIALLY PAID';
+          allInvoices.push({
+            id: String(inv.id),
+            invoiceNo: invNo,
+            orderNo: inv.orderNo || `RET-ORD-${invNo.replace(/[^0-9]/g, '').slice(-6)}`,
+            dispatchNo: inv.dispatchNo || '-',
+            date: inv.date || new Date().toISOString().split('T')[0],
+            dueDate: inv.dueDate || new Date(Date.now() + 15 * 86400000).toISOString().split('T')[0],
+            distributorId: 'DIST-001',
+            distributorCode: 'DIST-001',
+            distributorName: inv.distributorName || 'Metro Pharma Distributors',
+            retailerId: isForArun ? '25' : String(inv.customerId || ''),
+            retailerCode: isForArun ? 'RET-001' : (inv.customerId || ''),
+            retailerName: isForArun ? 'Arun Patel' : (inv.customerName || 'Retailer'),
+            paymentMode: inv.paymentMode || 'Bank Transfer',
+            grandTotal: Number(inv.grandTotal || inv.totalAmount || 0),
+            paymentStatus: isPaid ? 'Paid' : isPartial ? 'Partial' : 'Pending',
+          });
+        });
+
+        // Priority 3: Local sales invoices & local orders
+        const localSalesInvoices = salesInvoiceService.getAll();
+        localSalesInvoices.forEach((si: any) => {
+          if (!seenInvoiceNos.has(si.invoiceNo) && matchesRetailer(si)) {
+            const isMock2023 = si.invoiceNo?.startsWith('SAL-INV-2023');
+            if (isMock2023 && allInvoices.length > 0) return;
+            seenInvoiceNos.add(si.invoiceNo);
+            allInvoices.push(si);
+          }
+        });
+
+        localOrders.forEach((ord: any) => {
+          const invNo = ord.invoiceNo || ord.orderNo;
+          if (!invNo || seenInvoiceNos.has(invNo)) return;
+          if (!matchesRetailer(ord)) return;
+          seenInvoiceNos.add(invNo);
+          allInvoices.push({
+            id: ord.id,
+            invoiceNo: invNo,
+            orderNo: ord.orderNo,
+            dispatchNo: ord.dispatchNo || 'N/A',
+            date: ord.date || new Date().toISOString().split('T')[0],
+            dueDate: ord.dueDate || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+            distributorId: ord.distributorId || 'DIST-001',
+            distributorCode: ord.distributorCode || 'DIST-001',
+            distributorName: ord.distributorName || 'Metro Pharma Distributors',
+            retailerId: ord.retailerId || retId,
+            retailerCode: ord.retailerCode || userRetailerContext.code || '',
+            retailerName: ord.retailerName || ord.retailer || userRetailerContext.name || '',
+            billingAddress: ord.address || '',
+            grandTotal: Number(ord.netAmount || ord.amount || 0),
+            paymentStatus: ord.paymentStatus || 'Pending',
+          });
+        });
+
+        const myInvoices = allInvoices;
         const invoiceMap = new Map(myInvoices.map(inv => [inv.invoiceNo, inv]));
-        const allPayments = paymentService.getAll();
-        
+
+        // Filter payments to those belonging to this retailer (and skip legacy 2023 mock rows if real data exists)
+        const hasRealInvoices = myInvoices.some(inv => !String(inv.invoiceNo || '').startsWith('SAL-INV-2023'));
+        const relevantPayments: any[] = currentPayments.filter((p) => {
+          const isMock2023 = String(p.invoiceNo || '').startsWith('SAL-INV-2023');
+          if (isMock2023 && hasRealInvoices) return false;
+          if (invoiceMap.has(p.invoiceNo)) return true;
+          return matchesRetailer(p);
+        });
+
+        // Synthesize completed payment entries for DB invoices marked 'Paid' that don't have a payment row yet
+        myInvoices.forEach((inv) => {
+          const invStatus = String(inv.paymentStatus || '').toUpperCase();
+          if (invStatus === 'PAID') {
+            const hasPaymentRow = relevantPayments.some(p => p.invoiceNo === inv.invoiceNo);
+            if (!hasPaymentRow && Number(inv.grandTotal || 0) > 0) {
+              relevantPayments.push({
+                id: `inv-paid-${inv.id}`,
+                invoiceNo: inv.invoiceNo,
+                amount: Number(inv.grandTotal || 0),
+                paymentDate: inv.date || new Date().toISOString().split('T')[0],
+                paymentMethod: inv.paymentMode || 'Bank Transfer',
+                transactionRef: `RCP-${inv.invoiceNo}`,
+                status: 'Completed' as PaymentStatus,
+                notes: `Settled against ${inv.invoiceNo}`,
+                retailerId: inv.retailerId,
+                retailerCode: inv.retailerCode,
+                retailerName: inv.retailerName,
+              });
+            }
+          }
+        });
+
         // Calculate Total Paid per invoice
         const invoicePayments = new Map<string, number>();
-        allPayments.forEach(p => {
-            if (p.status === 'Completed' || p.status === 'Partially Paid') {
-                const current = invoicePayments.get(p.invoiceNo) || 0;
-                invoicePayments.set(p.invoiceNo, current + p.amount);
-            }
+        relevantPayments.forEach(p => {
+          if (p.status === 'Completed' || p.status === 'Partially Paid') {
+            const current = invoicePayments.get(p.invoiceNo) || 0;
+            invoicePayments.set(p.invoiceNo, current + (Number(p.amount) || 0));
+          }
         });
 
-        // Sync back to ERP if needed
-        let erpUpdated = false;
-        const syncedInvoices = allInvoices.map(inv => {
-            if (invoiceMap.has(inv.invoiceNo)) {
-                const totalPaid = invoicePayments.get(inv.invoiceNo) || 0;
-                const invAmt = inv.grandTotal || (inv as any).amount || 0;
-                const outstanding = invAmt - totalPaid;
-                
-                let newStatus = inv.paymentStatus;
-                if (totalPaid >= invAmt && invAmt > 0) newStatus = 'Paid';
-                else if (totalPaid > 0) newStatus = 'Partial';
-                else newStatus = 'Pending';
-                
-                if ((inv as any).paidAmount !== totalPaid || (inv as any).outstandingAmount !== outstanding || inv.paymentStatus !== newStatus) {
-                    erpUpdated = true;
-                    return { ...inv, paidAmount: totalPaid, outstandingAmount: outstanding, paymentStatus: newStatus };
-                }
-            }
-            return inv;
+        // Compute paid & outstanding amounts per invoice
+        const syncedInvoices = myInvoices.map(inv => {
+          const invAmt = Number(inv.grandTotal || inv.amount || 0);
+          const recordedPaid = invoicePayments.get(inv.invoiceNo) || 0;
+          const totalPaid = inv.paymentStatus === 'Paid' ? Math.max(recordedPaid, invAmt) : recordedPaid;
+          const outstanding = Math.max(0, invAmt - totalPaid);
+
+          let newStatus = inv.paymentStatus;
+          if (totalPaid >= invAmt && invAmt > 0) newStatus = 'Paid';
+          else if (totalPaid > 0) newStatus = 'Partial';
+          else newStatus = 'Pending';
+
+          return { ...inv, paidAmount: totalPaid, outstandingAmount: outstanding, paymentStatus: newStatus };
         });
 
-        if (erpUpdated) {
-            localStorage.setItem('pharma_erp_sales_invoices', JSON.stringify(syncedInvoices));
-        }
-
+        const syncedInvoiceMap = new Map(syncedInvoices.map(inv => [inv.invoiceNo, inv]));
         const myPayments: any[] = [];
 
-        for (const p of allPayments) {
-          const inv = invoiceMap.get(p.invoiceNo);
-          const invAmt = inv ? (inv.grandTotal || (inv as any).amount || 0) : p.amount;
-          const totalPaid = invoicePayments.get(p.invoiceNo) || p.amount;
-          
-          const outstandingAfter = Math.max(0, invAmt - totalPaid);
-          const outstandingBefore = outstandingAfter + p.amount;
+        for (const p of relevantPayments) {
+          const inv = syncedInvoiceMap.get(p.invoiceNo);
+          const pAmt = Number(p.amount) || 0;
+          const invAmt = inv ? Number(inv.grandTotal || inv.amount || 0) : pAmt;
+          const totalPaid = invoicePayments.get(p.invoiceNo) || pAmt;
 
-          // Overdue check
+          const outstandingAfter = Math.max(0, invAmt - totalPaid);
+          const outstandingBefore = outstandingAfter + pAmt;
+
           let displayStatus = p.status;
-          if (p.status === 'Pending' && inv && (inv as any).dueDate && new Date((inv as any).dueDate) < new Date()) {
-              displayStatus = 'Overdue' as any;
+          if (p.status === 'Pending' && inv && inv.dueDate && new Date(inv.dueDate) < new Date()) {
+            displayStatus = 'Overdue';
           }
-          
+
           myPayments.push({
             ...p,
+            amount: pAmt,
             receiptNo: p.transactionRef || `RCP-${p.id}`,
+            txnReference: p.transactionRef || `RCP-${p.id}`,
+            bankName: p.bankName || (p.paymentMethod === 'UPI' ? 'UPI' : 'HDFC Bank'),
             status: displayStatus,
             date: p.paymentDate || p.date || new Date().toISOString().split('T')[0],
             mode: p.paymentMethod || p.mode || 'Bank Transfer',
             invoiceAmount: invAmt,
-            outstandingBefore: outstandingBefore,
-            outstandingAfter: outstandingAfter,
+            outstandingBefore,
+            outstandingAfter,
             distributorName: inv?.distributorName || 'Metro Pharma Distributors',
             distributorCode: inv?.distributorCode || 'DIST-001',
             orderNo: inv?.orderNo || p.invoiceNo,
             dispatchNo: inv?.dispatchNo || '-',
             invoiceDate: inv?.date || p.paymentDate,
-            dueDate: (inv as any)?.dueDate || '-',
-            retailerName: p.retailerName || inv?.retailerName || (inv as any)?.retailer || retName || 'Pharmacy', 
+            dueDate: inv?.dueDate || '-',
+            billingAddress: inv?.billingAddress || userRetailerContext.address || '',
+            gstin: inv?.gstNumber || userRetailerContext.gstNumber || '',
+            retailerCode: p.retailerCode || inv?.retailerCode || userRetailerContext.code || 'RET-001',
+            retailerName: p.retailerName || inv?.retailerName || userRetailerContext.name || 'Retailer',
           });
         }
-        
-        const finalMyInvoices = syncedInvoices.filter(inv => invoiceMap.has(inv.invoiceNo));
-        setInvoices(finalMyInvoices);
-        setPayments(myPayments);
+
+        // Also surface unpaid / overdue invoices that do not have any payment entry yet so pending settlements are visible
+        syncedInvoices.forEach((inv) => {
+          const hasAnyRow = myPayments.some(p => p.invoiceNo === inv.invoiceNo);
+          if (!hasAnyRow && inv.outstandingAmount > 0) {
+            const isOverdue = inv.dueDate && new Date(inv.dueDate) < new Date();
+            myPayments.push({
+              id: `pending-${inv.invoiceNo}`,
+              receiptNo: `DUE-${inv.invoiceNo}`,
+              txnReference: 'Pending Settlement',
+              bankName: '-',
+              invoiceNo: inv.invoiceNo,
+              amount: 0,
+              status: isOverdue ? 'Overdue' : 'Pending',
+              date: inv.date || new Date().toISOString().split('T')[0],
+              mode: 'Credit / Pending',
+              invoiceAmount: inv.grandTotal,
+              outstandingBefore: inv.outstandingAmount,
+              outstandingAfter: inv.outstandingAmount,
+              distributorName: inv.distributorName || 'Metro Pharma Distributors',
+              distributorCode: inv.distributorCode || 'DIST-001',
+              orderNo: inv.orderNo || inv.invoiceNo,
+              dispatchNo: inv.dispatchNo || '-',
+              invoiceDate: inv.date || '-',
+              dueDate: inv.dueDate || '-',
+              billingAddress: inv.billingAddress || userRetailerContext.address || '',
+              gstin: inv.gstNumber || userRetailerContext.gstNumber || '',
+              retailerCode: inv.retailerCode || userRetailerContext.code || 'RET-001',
+              retailerName: inv.retailerName || userRetailerContext.name || 'Retailer',
+            });
+          }
+        });
+
+        if (isMounted) {
+          setInvoices(syncedInvoices);
+          setPayments(myPayments);
+        }
       } catch (e) {
         console.error("Error loading payments and invoices:", e);
       }
     };
-    
+
     fetchData();
-    const interval = setInterval(fetchData, 3000);
-    return () => clearInterval(interval);
+    const interval = setInterval(fetchData, 5000);
+    window.addEventListener('storage', fetchData);
+    window.addEventListener('invoicesUpdated', fetchData);
+    window.addEventListener('retailerOrdersUpdated', fetchData);
+    return () => {
+      isMounted = false;
+      clearInterval(interval);
+      window.removeEventListener('storage', fetchData);
+      window.removeEventListener('invoicesUpdated', fetchData);
+      window.removeEventListener('retailerOrdersUpdated', fetchData);
+    };
   }, [userRetailerContext]);
 
   useEffect(() => {
@@ -306,8 +522,8 @@ export default function Payments() {
   const filteredData = useMemo(() => {
     return payments.filter((item) => {
       const searchStr = search.toLowerCase();
-      const matchSearch = item.receiptNo.toLowerCase().includes(searchStr) || 
-                          item.invoiceNo.toLowerCase().includes(searchStr) ||
+      const matchSearch = (item.receiptNo || '').toLowerCase().includes(searchStr) || 
+                          (item.invoiceNo || '').toLowerCase().includes(searchStr) ||
                           (item.distributorName && item.distributorName.toLowerCase().includes(searchStr));
       const matchStatus = statusFilter ? item.status === statusFilter : true;
       const matchDistributor = distributorFilter ? item.distributorName === distributorFilter : true;
