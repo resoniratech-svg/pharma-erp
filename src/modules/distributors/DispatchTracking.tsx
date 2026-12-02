@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
-import { Download, Filter, Eye, Map, FileText, ChevronDown, CheckCircle2, Truck, XCircle, Plus, Calendar, Hash, Tag, Package, Box, Layers, Building2, User, Phone, MapPin, Search, Printer } from 'lucide-react';
+import { Download, Filter, Eye, Map, FileText, ChevronDown, CheckCircle2, Truck, XCircle, Calendar, Hash, Tag, Package, Box, Layers, Building2, User, Phone, MapPin, Search, Printer } from 'lucide-react';
 import {
   PageHeader,
   FilterBar,
@@ -1762,14 +1762,9 @@ export default function DispatchTracking() {
       {activeTab === 'outbound' && (
         <>
           <div className="mb-6">
-            <div className="flex justify-between items-start">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900">Distributor → Retailer Dispatch</h2>
-                <p className="text-sm text-slate-500 mt-1 max-w-2xl">Manage dispatch creation, stock allocation, transport documents, LR generation, delivery challans and shipment tracking for approved retailer orders.</p>
-              </div>
-              <ActionButton icon={<Plus className="w-4 h-4" />} onClick={() => openCreateDispatch()}>
-                Create Dispatch
-              </ActionButton>
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">Distributor → Retailer Dispatch</h2>
+              <p className="text-sm text-slate-500 mt-1 max-w-2xl">Manage dispatch creation, stock allocation, transport documents, LR generation, delivery challans and shipment tracking for approved retailer orders.</p>
             </div>
           </div>
 
