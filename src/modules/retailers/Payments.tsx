@@ -33,6 +33,22 @@ const formatCurrency = (amount: number | undefined) => {
   }).format(amount || 0);
 };
 
+const parseLocalDate = (dateStr?: string): Date | null => {
+  if (!dateStr || dateStr === '-') return null;
+  const trimmed = String(dateStr).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
+    const [y, m, d] = trimmed.slice(0, 10).split('-').map(Number);
+    return new Date(y, m - 1, d);
+  }
+  if (/^\d{2}-\d{2}-\d{4}$/.test(trimmed)) {
+    const [d, m, y] = trimmed.split('-').map(Number);
+    return new Date(y, m - 1, d);
+  }
+  const parsed = new Date(trimmed);
+  if (isNaN(parsed.getTime())) return null;
+  return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+};
+
 export default function Payments() {
   const [payments, setPayments] = useState<any[]>([]);
   const [invoices, setInvoices] = useState<any[]>([]);
@@ -501,13 +517,17 @@ export default function Payments() {
   }, [invoices, payments]);
 
   const uniqueDistributors = useMemo(() => {
-    const dists = new Set(payments.map(p => p.distributorName).filter(Boolean));
-    return Array.from(dists).map(d => ({ label: d as string, value: d as string }));
+    const dists = new Set(
+      payments.map(p => String(p.distributorName || '').trim()).filter(Boolean)
+    );
+    return Array.from(dists).map(d => ({ label: d, value: d }));
   }, [payments]);
 
   const uniqueModes = useMemo(() => {
-    const modes = new Set(payments.map(p => p.mode).filter(Boolean));
-    return Array.from(modes).map(m => ({ label: m as string, value: m as string }));
+    const modes = new Set(
+      payments.map(p => String(p.mode || '').trim()).filter(Boolean)
+    );
+    return Array.from(modes).map(m => ({ label: m, value: m }));
   }, [payments]);
 
   const getStatusVariant = (status: PaymentStatus | 'Overdue'): BadgeVariant => {
@@ -520,37 +540,64 @@ export default function Payments() {
   };
 
   const filteredData = useMemo(() => {
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
     return payments.filter((item) => {
-      const searchStr = search.toLowerCase();
-      const matchSearch = (item.receiptNo || '').toLowerCase().includes(searchStr) || 
-                          (item.invoiceNo || '').toLowerCase().includes(searchStr) ||
-                          (item.distributorName && item.distributorName.toLowerCase().includes(searchStr));
-      const matchStatus = statusFilter ? item.status === statusFilter : true;
-      const matchDistributor = distributorFilter ? item.distributorName === distributorFilter : true;
-      const matchMode = modeFilter ? item.mode === modeFilter : true;
-      
+      const searchStr = search.trim().toLowerCase();
+      const matchSearch = !searchStr ||
+                          String(item.receiptNo || '').toLowerCase().includes(searchStr) ||
+                          String(item.invoiceNo || '').toLowerCase().includes(searchStr) ||
+                          String(item.orderNo || '').toLowerCase().includes(searchStr) ||
+                          String(item.txnReference || '').toLowerCase().includes(searchStr) ||
+                          String(item.distributorName || '').toLowerCase().includes(searchStr);
+      const matchStatus = statusFilter
+        ? String(item.status || '').trim().toLowerCase() === statusFilter.trim().toLowerCase()
+        : true;
+      const matchDistributor = distributorFilter
+        ? String(item.distributorName || '').trim().toLowerCase() === distributorFilter.trim().toLowerCase()
+        : true;
+      const matchMode = modeFilter
+        ? String(item.mode || '').trim().toLowerCase() === modeFilter.trim().toLowerCase()
+        : true;
+
       let matchDate = true;
       if (dateFilter) {
-          const paymentDate = new Date(item.date);
-          const today = new Date();
-          if (dateFilter === 'today') {
-              matchDate = paymentDate.toDateString() === today.toDateString();
-          } else if (dateFilter === '7days') {
-              const sevenDaysAgo = new Date(today);
-              sevenDaysAgo.setDate(today.getDate() - 7);
-              matchDate = paymentDate >= sevenDaysAgo;
-          } else if (dateFilter === '30days') {
-              const thirtyDaysAgo = new Date(today);
-              thirtyDaysAgo.setDate(today.getDate() - 30);
-              matchDate = paymentDate >= thirtyDaysAgo;
-          } else if (dateFilter === 'this_month') {
-              matchDate = paymentDate.getMonth() === today.getMonth() && paymentDate.getFullYear() === today.getFullYear();
-          }
+        const paymentDate = parseLocalDate(item.date);
+        if (!paymentDate) {
+          matchDate = false;
+        } else if (dateFilter === 'today') {
+          matchDate = paymentDate.getTime() === todayStart.getTime();
+        } else if (dateFilter === '7days') {
+          const sevenDaysAgo = new Date(todayStart);
+          sevenDaysAgo.setDate(todayStart.getDate() - 7);
+          matchDate = paymentDate >= sevenDaysAgo;
+        } else if (dateFilter === '30days') {
+          const thirtyDaysAgo = new Date(todayStart);
+          thirtyDaysAgo.setDate(todayStart.getDate() - 30);
+          matchDate = paymentDate >= thirtyDaysAgo;
+        } else if (dateFilter === 'this_month') {
+          matchDate = paymentDate.getMonth() === todayStart.getMonth() && paymentDate.getFullYear() === todayStart.getFullYear();
+        }
       }
-      
+
       return matchSearch && matchStatus && matchDistributor && matchMode && matchDate;
-    }).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    }).sort((a, b) => {
+      const timeB = parseLocalDate(b.date)?.getTime() || 0;
+      const timeA = parseLocalDate(a.date)?.getTime() || 0;
+      return timeB - timeA;
+    });
   }, [payments, search, statusFilter, distributorFilter, modeFilter, dateFilter]);
+
+  const hasActiveFilters = Boolean(search || statusFilter || distributorFilter || modeFilter || dateFilter);
+
+  const clearFilters = () => {
+    setSearch('');
+    setStatusFilter('');
+    setDistributorFilter('');
+    setModeFilter('');
+    setDateFilter('');
+  };
 
   const generatePDF = (payment: any | null, isDownload: boolean = true) => {
     if (!payment) return;
@@ -721,7 +768,7 @@ export default function Payments() {
 
       <FilterBar>
         <SearchInput value={search} onChange={setSearch} placeholder="Search receipt, invoice or distributor..." />
-        <div className="w-px h-6 bg-slate-200 mx-2 hidden sm:block" />
+        <div className="w-px h-6 bg-slate-200 mx-1 hidden sm:block" />
         <div className="flex items-center gap-2">
           <Filter className="w-4 h-4 text-slate-400" />
           <span className="text-sm font-medium text-slate-600">Filters:</span>
@@ -730,48 +777,46 @@ export default function Payments() {
           value={statusFilter}
           onChange={setStatusFilter}
           options={[
-            { label: 'All Statuses', value: '' },
             { label: 'Completed', value: 'Completed' },
             { label: 'Pending', value: 'Pending' },
             { label: 'Partially Paid', value: 'Partially Paid' },
             { label: 'Failed', value: 'Failed' },
             { label: 'Overdue', value: 'Overdue' },
           ]}
-          placeholder="Status"
+          placeholder="All Statuses"
         />
-        <div className="w-px h-6 bg-slate-200 mx-1 hidden sm:block" />
         <SelectFilter
           value={distributorFilter}
           onChange={setDistributorFilter}
-          options={[
-            { label: 'All Distributors', value: '' },
-            ...uniqueDistributors
-          ]}
-          placeholder="Distributor"
+          options={uniqueDistributors}
+          placeholder="All Distributors"
         />
-        <div className="w-px h-6 bg-slate-200 mx-1 hidden sm:block" />
         <SelectFilter
           value={modeFilter}
           onChange={setModeFilter}
-          options={[
-            { label: 'All Modes', value: '' },
-            ...uniqueModes
-          ]}
-          placeholder="Mode"
+          options={uniqueModes}
+          placeholder="All Modes"
         />
-        <div className="w-px h-6 bg-slate-200 mx-1 hidden sm:block" />
         <SelectFilter
           value={dateFilter}
           onChange={setDateFilter}
           options={[
-            { label: 'All Dates', value: '' },
             { label: 'Today', value: 'today' },
             { label: 'Last 7 Days', value: '7days' },
             { label: 'Last 30 Days', value: '30days' },
             { label: 'This Month', value: 'this_month' }
           ]}
-          placeholder="Date"
+          placeholder="All Dates"
         />
+        {hasActiveFilters && (
+          <button
+            type="button"
+            onClick={clearFilters}
+            className="text-xs font-medium text-slate-500 hover:text-slate-800 px-2.5 py-2 rounded-lg hover:bg-slate-100 transition-colors"
+          >
+            Clear
+          </button>
+        )}
       </FilterBar>
 
       <TableCard>
