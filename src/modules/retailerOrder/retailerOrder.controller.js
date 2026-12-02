@@ -436,6 +436,19 @@ const updateRetailerOrder = async (req, res) => {
       if (scope.isDistributor && ownStockist && !existing.stockistId) {
         updateData.stockistId = ownStockist.id;
       }
+      if (
+        isRetailerOrderToDistributor &&
+        ["DISPATCHED", "DELIVERED", "INVOICE GENERATED", "INVOICED"].includes(incomingStatusUpper) &&
+        !(scope.isAdmin || scope.isOperationalStaff)
+      ) {
+        const paymentStatusUpper = String(existing.paymentStatus || "UNPAID").trim().toUpperCase();
+        if (paymentStatusUpper !== "PAID") {
+          return res.status(400).json({
+            success: false,
+            message: "Retailer payment must be completed before dispatching this order.",
+          });
+        }
+      }
     }
 
     if (shouldTransferDistributorStock) {

@@ -41,12 +41,15 @@ const createInvoiceService = async (data) => {
     if (!exists) retailerId = null;
   }
 
-  if (!retailerId && data.orderNo) {
-    const linkedOrder = await prisma.retailerOrder.findFirst({
+  let linkedOrderForPayment = null;
+  if (data.orderNo) {
+    linkedOrderForPayment = await prisma.retailerOrder.findFirst({
       where: { orderNumber: String(data.orderNo) },
-      select: { retailerId: true },
+      select: { retailerId: true, paymentStatus: true, paymentMode: true },
     });
-    if (linkedOrder?.retailerId) retailerId = linkedOrder.retailerId;
+    if (!retailerId && linkedOrderForPayment?.retailerId) {
+      retailerId = linkedOrderForPayment.retailerId;
+    }
   }
 
   if (!retailerId && data.retailerCode) {
@@ -97,14 +100,19 @@ const createInvoiceService = async (data) => {
 
   const jsonPayload = buildJsonPayload(data, existingInv?.jsonPayload);
 
+  const isOrderPaid = String(linkedOrderForPayment?.paymentStatus || "").toUpperCase() === "PAID";
+  const resolvedInvoiceStatus = isOrderPaid ? "PAID" : (data.status || "PENDING");
+  const totalAmt = Number(data.totalAmount || data.grandTotal || 0);
+
   if (existingInv) {
     if (!data.orderNo || !existingOrderNo || existingOrderNo === data.orderNo) {
       return repository.updateInvoiceRepo(existingInv.id, {
         retailerId,
         subTotal: Number(data.subTotal || 0),
         gstAmount: Number(data.gstAmount || 0),
-        totalAmount: Number(data.totalAmount || data.grandTotal || 0),
-        status: data.status || existingInv.status || 'PENDING',
+        totalAmount: totalAmt,
+        status: isOrderPaid ? "PAID" : (data.status || existingInv.status || 'PENDING'),
+        outstandingAmount: isOrderPaid ? 0 : totalAmt,
         ...(jsonPayload ? { jsonPayload } : {}),
       });
     }
@@ -116,8 +124,9 @@ const createInvoiceService = async (data) => {
     retailerId: retailerId,
     subTotal: Number(data.subTotal || 0),
     gstAmount: Number(data.gstAmount || 0),
-    totalAmount: Number(data.totalAmount || data.grandTotal || 0),
-    status: data.status || 'PENDING',
+    totalAmount: totalAmt,
+    status: resolvedInvoiceStatus,
+    outstandingAmount: isOrderPaid ? 0 : totalAmt,
     jsonPayload
   };
 

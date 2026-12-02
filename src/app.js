@@ -121,6 +121,9 @@ require("./modules/retailerStock/retailerStock.routes");
 const invoiceRoutes =
 require("./modules/invoice/invoice.routes");
 
+const paymentCollectionRoutes =
+require("./modules/paymentCollection/paymentCollection.routes");
+
 const eInvoiceRoutes = require("./modules/eInvoice/eInvoice.routes");
 
 const retailerOrderRoutes =
@@ -392,6 +395,11 @@ app.use(
 app.use(
   "/api/invoices",
   invoiceRoutes
+);
+
+app.use(
+  "/api/payment-collections",
+  paymentCollectionRoutes
 );
 
 app.use(

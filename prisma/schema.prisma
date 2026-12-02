@@ -391,6 +391,7 @@ model Stockist {
   retailers         Retailer[]
   retailerOrders    RetailerOrder[]
   distributorStocks DistributorStock[]
+  paymentCollections PaymentCollection[]
 }
 
 model Retailer {
@@ -417,6 +418,7 @@ model Retailer {
   stockist          Stockist        @relation(fields: [stockistId], references: [id])
   orders            RetailerOrder[]
   retailerStocks    RetailerStock[]
+  paymentCollections PaymentCollection[]
 }
 
 model Invoice {
@@ -446,6 +448,7 @@ model Invoice {
   creditNotes        CreditNote[]
   retailer           Retailer      @relation(fields: [retailerId], references: [id])
   invoiceItems       InvoiceItem[]
+  paymentCollections PaymentCollection[]
 }
 
 model InvoiceItem {
@@ -469,6 +472,11 @@ model RetailerOrder {
   orderDate            DateTime            @default(now())
   totalAmount          Float
   status               String              @default("PENDING")
+  paymentStatus        String              @default("UNPAID")
+  paidAmount           Float               @default(0)
+  paymentMode          String?
+  paymentRef           String?
+  paidAt               DateTime?
   stockTransferred     Boolean             @default(false)
   expectedDeliveryDate String?
   deliveryAddress      String?
@@ -484,6 +492,30 @@ model RetailerOrder {
   retailer    Retailer?           @relation(fields: [retailerId], references: [id])
   stockist    Stockist?           @relation(fields: [stockistId], references: [id])
   orderItems  RetailerOrderItem[]
+  paymentCollections PaymentCollection[]
+}
+
+model PaymentCollection {
+  id              Int            @id @default(autoincrement())
+  companyId       Int            @default(1)
+  invoiceId       Int?
+  retailerOrderId Int?
+  retailerId      Int?
+  stockistId      Int?
+  orderNumber     String?
+  invoiceNo       String?
+  receiptNumber   String?
+  amount          Float
+  paymentMode     String
+  transactionRef  String?
+  status          String         @default("COMPLETED")
+  paymentDate     DateTime       @default(now())
+  remarks         String?
+  createdAt       DateTime       @default(now())
+  invoice         Invoice?       @relation(fields: [invoiceId], references: [id])
+  retailerOrder   RetailerOrder? @relation(fields: [retailerOrderId], references: [id])
+  retailer        Retailer?      @relation(fields: [retailerId], references: [id])
+  stockist        Stockist?      @relation(fields: [stockistId], references: [id])
 }
 
 model RetailerOrderItem {
