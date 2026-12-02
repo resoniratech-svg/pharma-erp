@@ -1,4 +1,5 @@
 const service = require("./targetAllocation.service");
+const { resolveUserScope } = require("../../utils/accessScope");
 
 // --- National Target Controllers ---
 
@@ -71,6 +72,15 @@ const updateNationalTarget = async (req, res) => {
 
 const allocateTarget = async (req, res) => {
   try {
+    const scope = await resolveUserScope(req);
+    if (!scope.isAdmin && scope.isHierarchyRole) {
+      const targetEmpId = Number(req.body.allocatedToEmployeeId);
+      if (!scope.subordinateEmployeeIds.includes(targetEmpId)) {
+        return res.status(403).json({ success: false, message: "Cannot allocate target to an employee outside your hierarchy." });
+      }
+    } else if (!scope.isAdmin) {
+      return res.status(403).json({ success: false, message: "Access denied" });
+    }
     const result = await service.allocateTargetService(req.body, req.user);
     res.status(201).json({
       success: true,
@@ -87,10 +97,23 @@ const allocateTarget = async (req, res) => {
 
 const getTargetAllocations = async (req, res) => {
   try {
+    const scope = await resolveUserScope(req);
     const result = await service.getTargetAllocationsService(req.query);
+    let filtered = result;
+    if (!scope.isAdmin) {
+      if (scope.isHierarchyRole && scope.employee) {
+        filtered = (result || []).filter(
+          (a) =>
+            scope.allowedEmployeeIds.includes(a.allocatedToEmployeeId) ||
+            a.allocatedByEmployeeId === scope.employee.id
+        );
+      } else {
+        filtered = [];
+      }
+    }
     res.status(200).json({
       success: true,
-      data: result,
+      data: filtered,
     });
   } catch (error) {
     res.status(400).json({
@@ -102,7 +125,18 @@ const getTargetAllocations = async (req, res) => {
 
 const getTargetAllocationById = async (req, res) => {
   try {
+    const scope = await resolveUserScope(req);
     const result = await service.getTargetAllocationByIdService(Number(req.params.id));
+    if (!scope.isAdmin) {
+      const allowed =
+        scope.isHierarchyRole &&
+        scope.employee &&
+        (scope.allowedEmployeeIds.includes(result.allocatedToEmployeeId) ||
+          result.allocatedByEmployeeId === scope.employee.id);
+      if (!allowed) {
+        return res.status(403).json({ success: false, message: "Access denied" });
+      }
+    }
     res.status(200).json({
       success: true,
       data: result,

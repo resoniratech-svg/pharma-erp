@@ -1,5 +1,6 @@
 const prisma = require("../../config/db");
 const service = require("./tourPlan.service");
+const { resolveUserScope } = require("../../utils/accessScope");
 
 const createTourPlan = async (req, res) => {
   try {
@@ -37,11 +38,18 @@ const createTourPlan = async (req, res) => {
 
 const getAllTourPlans = async (req, res) => {
   try {
+    const scope = await resolveUserScope(req);
+    if (scope.isDistributor || scope.isRetailer) {
+      return res.json({ success: true, data: [] });
+    }
     const data = await service.getAllTourPlansService();
+    const filtered = scope.isHierarchyRole
+      ? (data || []).filter((tp) => scope.allowedMrIds.includes(tp.mrId))
+      : data;
 
     res.json({
       success: true,
-      data,
+      data: filtered,
     });
   } catch (error) {
     res.status(400).json({
@@ -53,9 +61,15 @@ const getAllTourPlans = async (req, res) => {
 
 const getTourPlanById = async (req, res) => {
   try {
+    const scope = await resolveUserScope(req);
     const data = await service.getTourPlanByIdService(
       req.params.id
     );
+    if (!scope.isAdmin && !scope.isOperationalStaff) {
+      if (!data || !scope.isHierarchyRole || !scope.allowedMrIds.includes(data.mrId)) {
+        return res.status(403).json({ success: false, message: "Access denied" });
+      }
+    }
 
     res.json({
       success: true,
@@ -71,6 +85,13 @@ const getTourPlanById = async (req, res) => {
 
 const updateTourPlan = async (req, res) => {
   try {
+    const scope = await resolveUserScope(req);
+    const existing = await service.getTourPlanByIdService(req.params.id);
+    if (!scope.isAdmin && !scope.isOperationalStaff) {
+      if (!existing || !scope.isHierarchyRole || !scope.allowedMrIds.includes(existing.mrId)) {
+        return res.status(403).json({ success: false, message: "Access denied" });
+      }
+    }
     const data = await service.updateTourPlanService(
       req.params.id,
       req.body
@@ -90,6 +111,13 @@ const updateTourPlan = async (req, res) => {
 
 const deleteTourPlan = async (req, res) => {
   try {
+    const scope = await resolveUserScope(req);
+    const existing = await service.getTourPlanByIdService(req.params.id);
+    if (!scope.isAdmin && !scope.isOperationalStaff) {
+      if (!existing || !scope.isHierarchyRole || !scope.allowedMrIds.includes(existing.mrId)) {
+        return res.status(403).json({ success: false, message: "Access denied" });
+      }
+    }
     await service.deleteTourPlanService(
       req.params.id
     );
@@ -108,9 +136,14 @@ const deleteTourPlan = async (req, res) => {
 
 const getTourPlansByMr = async (req, res) => {
   try {
+    const scope = await resolveUserScope(req);
     let mrId = Number(req.params.mrId);
-    if (req.user && (req.user.role === 'SUPER_ADMIN' || req.user.role === 'ADMIN')) {
-      if (mrId === 1) mrId = 2;
+    if (scope.isAdmin && mrId === 1) {
+      mrId = 2;
+    } else if (!scope.isAdmin && !scope.isOperationalStaff) {
+      if (!scope.isHierarchyRole || !scope.allowedMrIds.includes(mrId)) {
+        return res.status(403).json({ success: false, message: "Access denied" });
+      }
     }
 
     const data = await service.getTourPlansByMrService(mrId);
@@ -132,14 +165,21 @@ const getTourPlansByDate = async (
   res
 ) => {
   try {
+    const scope = await resolveUserScope(req);
+    if (scope.isDistributor || scope.isRetailer) {
+      return res.json({ success: true, data: [] });
+    }
     const data =
       await service.getTourPlansByDateService(
         req.params.date
       );
+    const filtered = scope.isHierarchyRole
+      ? (data || []).filter((tp) => scope.allowedMrIds.includes(tp.mrId))
+      : data;
 
     res.json({
       success: true,
-      data,
+      data: filtered,
     });
   } catch (error) {
     res.status(400).json({
@@ -196,9 +236,14 @@ const getTodaySchedule = async (
 ) => {
 
   try {
+    const scope = await resolveUserScope(req);
     let mrId = Number(req.params.mrId);
-    if (req.user && (req.user.role === 'SUPER_ADMIN' || req.user.role === 'ADMIN')) {
-      if (mrId === 1) mrId = 2;
+    if (scope.isAdmin && mrId === 1) {
+      mrId = 2;
+    } else if (!scope.isAdmin && !scope.isOperationalStaff) {
+      if (!scope.isHierarchyRole || !scope.allowedMrIds.includes(mrId)) {
+        return res.status(403).json({ success: false, message: "Access denied" });
+      }
     }
 
     const data =
@@ -233,18 +278,10 @@ const getTodaySchedule = async (
 
 const getASMTourPlans = async (req, res) => {
   try {
-    let employeeId = null;
-    if (req.user) {
-      const employee = await prisma.employee.findUnique({
-        where: { userId: req.user.id }
-      });
-      if (employee) {
-        employeeId = employee.id;
-      }
-    }
-    
-    // Fallback for testing: pick the first ASM if none is logged in
-    if (!employeeId) {
+    const scope = await resolveUserScope(req);
+    let employeeId = scope.employee ? scope.employee.id : null;
+
+    if (!employeeId && scope.isAdmin) {
       const asm = await prisma.employee.findFirst({
         where: { designation: "Area Sales Manager", status: "Active" }
       });
@@ -252,7 +289,7 @@ const getASMTourPlans = async (req, res) => {
     }
 
     if (!employeeId) {
-      throw new Error("Could not determine ASM employee ID");
+      return res.json({ success: true, data: [] });
     }
 
     const data = await service.getASMTourPlansService(employeeId);

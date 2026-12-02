@@ -1,5 +1,6 @@
 const prisma = require("../../config/db");
 const service = require("./attendance.service");
+const { resolveUserScope } = require("../../utils/accessScope");
 
 const checkIn =
   async (req, res) => {
@@ -142,13 +143,21 @@ const getAttendances =
   async (req, res) => {
 
     try {
+      const scope = await resolveUserScope(req);
+      if (scope.isDistributor || scope.isRetailer) {
+        return res.status(200).json({ success: true, data: [] });
+      }
 
       const result =
         await service.getAttendancesService();
 
+      const filtered = scope.isHierarchyRole
+        ? (result || []).filter((a) => scope.allowedMrIds.includes(a.mrId))
+        : result;
+
       res.status(200).json({
         success: true,
-        data: result,
+        data: filtered,
       });
 
     } catch (error) {
@@ -176,10 +185,16 @@ const getAttendanceById =
         });
       }
 
+      const scope = await resolveUserScope(req);
       const result =
         await service.getAttendanceByIdService(
           Number(req.params.id)
         );
+      if (!scope.isAdmin && !scope.isOperationalStaff) {
+        if (!result || !scope.isHierarchyRole || !scope.allowedMrIds.includes(result.mrId)) {
+          return res.status(403).json({ success: false, message: "Access denied" });
+        }
+      }
 
       res.status(200).json({
         success: true,
@@ -202,10 +217,17 @@ const getAttendanceByMR =
   async (req, res) => {
 
     try {
+      const scope = await resolveUserScope(req);
+      const targetMrId = Number(req.params.mrId);
+      if (!scope.isAdmin && !scope.isOperationalStaff) {
+        if (!scope.isHierarchyRole || !scope.allowedMrIds.includes(targetMrId)) {
+          return res.status(403).json({ success: false, message: "Access denied" });
+        }
+      }
 
       const result =
         await service.getAttendanceByMRService(
-          Number(req.params.mrId)
+          targetMrId
         );
 
       res.status(200).json({
@@ -227,18 +249,14 @@ const getAttendanceByMR =
 
 const getASMTeamAttendance = async (req, res) => {
   try {
-    let employeeId = null;
-    if (req.user) {
-      const employee = await prisma.employee.findUnique({
-        where: { userId: req.user.id }
-      });
-      if (employee) {
-        employeeId = employee.id;
-      }
+    const scope = await resolveUserScope(req);
+    if (scope.isDistributor || scope.isRetailer || scope.isMR) {
+      return res.status(200).json({ success: true, data: [] });
     }
-    
-    // Fallback for testing: pick the first ASM if none is logged in
-    if (!employeeId) {
+
+    let employeeId = scope.employee ? scope.employee.id : null;
+
+    if (!employeeId && scope.isAdmin) {
       const asm = await prisma.employee.findFirst({
         where: { designation: "Area Sales Manager", status: "Active" }
       });
@@ -246,7 +264,16 @@ const getASMTeamAttendance = async (req, res) => {
     }
 
     let result = [];
-    if (!employeeId) {
+    if (!scope.isAdmin) {
+      if (!employeeId) {
+        result = [];
+      } else if (scope.role === "AREA_SALES_MANAGER") {
+        result = await service.getASMTeamAttendanceService(employeeId);
+      } else {
+        const all = await service.getAttendancesService();
+        result = (all || []).filter((a) => scope.allowedMrIds.includes(a.mrId));
+      }
+    } else if (!employeeId) {
       result = await service.getAttendancesService();
     } else {
       result = await service.getASMTeamAttendanceService(employeeId);
@@ -260,15 +287,13 @@ const getASMTeamAttendance = async (req, res) => {
 
 const getAttendanceStatus = async (req, res) => {
   try {
-    let mrId = null;
-    if (req.user && req.user.id) {
-      let mr = await prisma.mR.findUnique({
-        where: { userId: req.user.id }
-      });
-      if (mr) mrId = mr.id;
-    }
+    const scope = await resolveUserScope(req);
+    let mrId = scope.mr ? scope.mr.id : null;
     if (!mrId && req.query.mrId) {
-      mrId = Number(req.query.mrId);
+      const requestedMrId = Number(req.query.mrId);
+      if (scope.isAdmin || scope.allowedMrIds.includes(requestedMrId)) {
+        mrId = requestedMrId;
+      }
     }
 
     if (!mrId) {

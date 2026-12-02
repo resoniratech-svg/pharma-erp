@@ -1,8 +1,32 @@
 const prisma = require("../../config/db");
 const service = require("./retailerOrder.service");
+const { resolveUserScope, canAccessRetailerOrder } = require("../../utils/accessScope");
+
+const ensureStockistForDistributor = async (scope) => {
+  if (scope.stockist) return scope.stockist;
+  if (!scope.distributor) return null;
+  const dist = scope.distributor;
+  let stockist = await prisma.stockist.findFirst({ where: { code: dist.code } });
+  if (!stockist) {
+    stockist = await prisma.stockist.create({
+      data: {
+        name: dist.name,
+        code: dist.code,
+        mobile: dist.mobile || "0000000000",
+        email: dist.email || null,
+        address: dist.address || null,
+        drugLicenseNumber: dist.drugLicenseNumber || null,
+        isActive: dist.status !== "Inactive",
+      },
+    });
+  }
+  return stockist;
+};
 
 const createRetailerOrder = async (req, res) => {
   try {
+    const scope = await resolveUserScope(req);
+
     let orderNumber = req.body.orderNumber || ("ORD-" + Math.floor(100000 + Math.random() * 900000));
     const existingOrder = await prisma.retailerOrder.findUnique({ where: { orderNumber } });
     if (existingOrder) {
@@ -21,98 +45,105 @@ const createRetailerOrder = async (req, res) => {
     let stockistId = req.body.stockistId ? Number(req.body.stockistId) : undefined;
     if (isNaN(stockistId)) stockistId = undefined;
 
-    // Resolve retailerId & stockistId with high-priority Demo matching
-    const isArunDemo = (req.user && (req.user.email === 'retailer@pharmaerp.com' || (req.user.name && req.user.name.toLowerCase().includes('arun')))) ||
-                       req.body.retailerCode === 'RET-001' ||
-                       (req.body.retailerName && req.body.retailerName.toLowerCase().includes('arun')) ||
-                       orderNumber.startsWith('RET-ORD-');
+    if (scope.isDistributor) {
+      const ownStockist = await ensureStockistForDistributor(scope);
+      if (!ownStockist) {
+        return res.status(403).json({ success: false, message: "No distributor profile linked to this account." });
+      }
+      stockistId = ownStockist.id;
+      retailerId = undefined;
+    } else if (scope.isRetailer) {
+      if (!scope.retailer) {
+        return res.status(403).json({ success: false, message: "No retailer profile linked to this account." });
+      }
+      retailerId = scope.retailer.id;
+      if (!stockistId) {
+        const distCode = req.body.distributorCode || req.body.stockistCode;
+        if (distCode) {
+          const s = await prisma.stockist.findFirst({ where: { code: distCode } });
+          if (s) stockistId = s.id;
+        }
+        if (!stockistId && req.body.distributorName) {
+          const s = await prisma.stockist.findFirst({ where: { name: req.body.distributorName } });
+          if (s) stockistId = s.id;
+        }
+        if (!stockistId) stockistId = scope.retailer.stockistId;
+      }
+    } else {
+      // Admin / MR / other staff resolution
+      const isArunDemo =
+        (req.user && req.user.email === "retailer@pharmaerp.com") ||
+        (scope.isAdmin && (req.body.retailerCode === "RET-001" || (req.body.retailerName && req.body.retailerName.toLowerCase().includes("arun"))));
 
-    if (isArunDemo) {
-      let demoStockist = await prisma.stockist.findFirst({ where: { code: 'DIST-001' } });
-      if (!demoStockist) {
-        demoStockist = await prisma.stockist.create({
-          data: {
-            code: 'DIST-001',
-            name: 'Metro Pharma Distributors',
-            mobile: '9876543210',
+      if (isArunDemo) {
+        let demoStockist = await prisma.stockist.findFirst({ where: { code: "DIST-001" } });
+        if (!demoStockist) {
+          demoStockist = await prisma.stockist.create({
+            data: { code: "DIST-001", name: "Metro Pharma Distributors", mobile: "9876543210" },
+          });
+        }
+        stockistId = demoStockist.id;
+
+        let r = await prisma.retailer.findFirst({ where: { code: "RET-001" } });
+        if (!r) {
+          r = await prisma.retailer.create({
+            data: {
+              code: "RET-001",
+              name: "Arun Patel",
+              contactPerson: req.body.contactPerson || "Arun Patel",
+              mobile: req.body.mobileNumber || "9876543210",
+              address: req.body.deliveryAddress || "123 Health Ave, Bangalore, 560001",
+              stockistId: demoStockist.id,
+            },
+          });
+        }
+        retailerId = r.id;
+      }
+
+      if (!retailerId && req.body.retailerCode) {
+        const r = await prisma.retailer.findFirst({ where: { code: req.body.retailerCode } });
+        if (r) retailerId = r.id;
+      }
+      if (!retailerId && (req.body.retailerName || req.body.retailer)) {
+        const r = await prisma.retailer.findFirst({ where: { name: req.body.retailerName || req.body.retailer } });
+        if (r) retailerId = r.id;
+      }
+
+      if (!stockistId) {
+        const distCode = req.body.distributorCode || req.body.stockistCode;
+        let s = null;
+        if (distCode) {
+          s = await prisma.stockist.findFirst({ where: { code: distCode } });
+        }
+        if (!s && req.body.distributorName) {
+          s = await prisma.stockist.findFirst({ where: { name: req.body.distributorName } });
+        }
+        if (!s && distCode) {
+          const dist = await prisma.distributor.findFirst({ where: { code: distCode } });
+          if (dist) {
+            s = await prisma.stockist.create({
+              data: {
+                code: dist.code,
+                name: dist.name,
+                mobile: dist.mobile || "0000000000",
+                email: dist.email || null,
+                address: dist.address || null,
+              },
+            });
           }
-        });
+        }
+        if (s) stockistId = s.id;
       }
-      stockistId = demoStockist.id;
 
-      let r = await prisma.retailer.findFirst({ where: { code: 'RET-001' } });
-      if (!r) {
-        r = await prisma.retailer.create({
-          data: {
-            code: 'RET-001',
-            name: 'Arun Patel',
-            contactPerson: req.body.contactPerson || 'Arun Patel',
-            mobile: req.body.mobileNumber || '9876543210',
-            address: req.body.deliveryAddress || '123 Health Ave, Bangalore, 560001',
-            stockistId: demoStockist.id,
-          }
-        });
-      } else if (r.stockistId !== demoStockist.id) {
-        r = await prisma.retailer.update({
-          where: { id: r.id },
-          data: { stockistId: demoStockist.id }
-        });
-      }
-      retailerId = r.id;
-    }
-
-    // Resolve retailerId for other non-demo retailers if missing
-    if (!retailerId) {
-      const code = req.body.retailerCode || (req.user && req.user.role === 'RETAILER' ? req.user.linkedRetailerCode : undefined);
-      const name = req.body.retailerName || req.body.retailer;
-      let r = null;
-      if (code) {
-        r = await prisma.retailer.findFirst({ where: { code } });
-      }
-      if (!r && name) {
-        r = await prisma.retailer.findFirst({ where: { name } });
-      }
-      if (r) retailerId = r.id;
-    }
-
-    // Resolve stockistId if missing
-    if (!stockistId) {
-      const distCode = req.body.distributorCode || req.body.stockistCode;
-      let s = null;
-      if (distCode) {
-        s = await prisma.stockist.findFirst({ where: { code: distCode } });
-      }
-      if (!s && req.body.distributorName) {
-        s = await prisma.stockist.findFirst({ where: { name: req.body.distributorName } });
-      }
-      if (!s && distCode === 'DIST-001') {
-        s = await prisma.stockist.create({
-          data: {
-            code: 'DIST-001',
-            name: req.body.distributorName || 'Metro Pharma Distributors',
-            mobile: '9876543210',
-          }
-        });
-      }
-      if (s) stockistId = s.id;
-    }
-
-    // Fallback: If stockistId is still undefined, check if retailer has stockistId
-    if (!stockistId && retailerId) {
-      const r = await prisma.retailer.findUnique({ where: { id: retailerId } });
-      if (r && r.stockistId) {
-        stockistId = r.stockistId;
+      if (!stockistId && retailerId) {
+        const r = await prisma.retailer.findUnique({ where: { id: retailerId } });
+        if (r && r.stockistId) stockistId = r.stockistId;
       }
     }
 
     let mrId = undefined;
-    if (req.user && req.user.role === 'MEDICAL_REPRESENTATIVE') {
-      const mr = await prisma.mR.findFirst({
-        where: { userId: req.user.id }
-      });
-      if (mr) {
-        mrId = mr.id;
-      }
+    if (scope.isMR || (req.user && req.user.role === "MEDICAL_REPRESENTATIVE")) {
+      if (scope.mr) mrId = scope.mr.id;
     }
 
     let orderItemsCreate = undefined;
@@ -192,32 +223,37 @@ const createRetailerOrder = async (req, res) => {
 
 const getRetailerOrders = async (req, res) => {
   try {
-    // Sync any existing RET-ORD-* orders to demo retailer (RET-001 / Arun Patel) and stockist (DIST-001 / Amit Kumar)
-    try {
-      const demoStockist = await prisma.stockist.findFirst({ where: { code: 'DIST-001' } });
-      const demoRetailer = await prisma.retailer.findFirst({ where: { code: 'RET-001' } });
-      if (demoStockist && demoRetailer) {
-        await prisma.retailerOrder.updateMany({
-          where: {
-            orderNumber: { startsWith: 'RET-ORD-' },
-            OR: [
-              { stockistId: { not: demoStockist.id } },
-              { retailerId: { not: demoRetailer.id } },
-              { stockistId: null },
-              { retailerId: null }
-            ]
-          },
-          data: {
-            stockistId: demoStockist.id,
-            retailerId: demoRetailer.id
-          }
-        });
+    const scope = await resolveUserScope(req);
+    let where = {};
+
+    if (scope.isAdmin || scope.isOperationalStaff) {
+      where = {};
+    } else if (scope.isDistributor) {
+      const ownStockist = await ensureStockistForDistributor(scope);
+      if (!ownStockist) {
+        return res.status(200).json({ success: true, data: [] });
       }
-    } catch (e) {
-      console.warn("Could not auto-link RET-ORD orders:", e);
+      where = {
+        OR: [
+          { stockistId: ownStockist.id },
+          { retailer: { stockistId: ownStockist.id } },
+        ],
+      };
+    } else if (scope.isRetailer) {
+      if (!scope.retailer) {
+        return res.status(200).json({ success: true, data: [] });
+      }
+      where = { retailerId: scope.retailer.id };
+    } else if (scope.isHierarchyRole) {
+      if (scope.allowedMrIds.length === 0) {
+        return res.status(200).json({ success: true, data: [] });
+      }
+      where = { mrId: { in: scope.allowedMrIds } };
+    } else {
+      return res.status(200).json({ success: true, data: [] });
     }
 
-    const result = await service.getRetailerOrdersService();
+    const result = await service.getRetailerOrdersService(where);
 
     res.status(200).json({
       success: true,
@@ -233,7 +269,14 @@ const getRetailerOrders = async (req, res) => {
 
 const getRetailerOrderById = async (req, res) => {
   try {
+    const scope = await resolveUserScope(req);
     const result = await service.getRetailerOrderByIdService(Number(req.params.id));
+    if (!result) {
+      return res.status(404).json({ success: false, message: "Order not found" });
+    }
+    if (!canAccessRetailerOrder(scope, result)) {
+      return res.status(403).json({ success: false, message: "Access denied" });
+    }
 
     res.status(200).json({
       success: true,
@@ -249,14 +292,26 @@ const getRetailerOrderById = async (req, res) => {
 
 const updateRetailerOrder = async (req, res) => {
   try {
+    const scope = await resolveUserScope(req);
+    const id = Number(req.params.id);
+    const existing = await service.getRetailerOrderByIdService(id);
+    if (!existing) {
+      return res.status(404).json({ success: false, message: "Order not found" });
+    }
+    if (!canAccessRetailerOrder(scope, existing)) {
+      return res.status(403).json({ success: false, message: "Access denied" });
+    }
+
     const updateData = {};
     if (req.body.status !== undefined) updateData.status = req.body.status;
     if (req.body.totalAmount !== undefined) updateData.totalAmount = Number(req.body.totalAmount);
-    if (req.body.stockistId !== undefined) updateData.stockistId = Number(req.body.stockistId);
-    if (req.body.retailerId !== undefined) updateData.retailerId = Number(req.body.retailerId);
+    if (scope.isAdmin || scope.isOperationalStaff) {
+      if (req.body.stockistId !== undefined) updateData.stockistId = Number(req.body.stockistId);
+      if (req.body.retailerId !== undefined) updateData.retailerId = Number(req.body.retailerId);
+    }
 
     const result = await service.updateRetailerOrderService(
-      Number(req.params.id),
+      id,
       updateData
     );
 
@@ -274,7 +329,17 @@ const updateRetailerOrder = async (req, res) => {
 
 const deleteRetailerOrder = async (req, res) => {
   try {
-    await service.deleteRetailerOrderService(Number(req.params.id));
+    const scope = await resolveUserScope(req);
+    const id = Number(req.params.id);
+    const existing = await service.getRetailerOrderByIdService(id);
+    if (!existing) {
+      return res.status(404).json({ success: false, message: "Order not found" });
+    }
+    if (!canAccessRetailerOrder(scope, existing)) {
+      return res.status(403).json({ success: false, message: "Access denied" });
+    }
+
+    await service.deleteRetailerOrderService(id);
 
     res.status(200).json({
       success: true,

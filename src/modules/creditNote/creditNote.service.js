@@ -3,7 +3,7 @@ const invoiceRepository = require("../invoice/invoice.repository");
 const prisma = require("../../config/db");
 
 class CreditNoteService {
-  async createCreditNote(data) {
+  async createCreditNote(data, scope = null) {
     let subTotal = 0;
     let gstAmount = 0;
     let invoice = null;
@@ -62,8 +62,8 @@ class CreditNoteService {
       }
     }
 
-    // Default distributorId to 1 if it's a wholesale or distributor return
-    if (!distributorId && !data.remarks?.includes('[Retailer Claim]')) {
+    // Default distributorId only for admin/staff when creating wholesale return without explicit ID
+    if (!distributorId && !retailerId && (!scope || scope.isAdmin || scope.isOperationalStaff) && !data.remarks?.includes('[Retailer Claim]')) {
       const defaultDist = await prisma.distributor.findFirst();
       if (defaultDist) {
         distributorId = defaultDist.id;

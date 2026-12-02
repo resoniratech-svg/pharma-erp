@@ -1,14 +1,23 @@
 const service =
   require("./retailer.service");
+const { resolveUserScope } = require("../../utils/accessScope");
 
 const createRetailer =
   async (req, res) => {
     try {
+      const scope = await resolveUserScope(req);
+      if (scope.isRetailer || scope.isMR) {
+        return res.status(403).json({ success: false, message: "Access denied" });
+      }
+      const payload = { ...req.body };
+      if (scope.isDistributor && scope.stockist) {
+        payload.stockistId = scope.stockist.id;
+      }
 
       const result =
         await service
           .createRetailerService(
-            req.body
+            payload
           );
 
       res.status(201).json({
@@ -29,6 +38,19 @@ const createRetailer =
 const getRetailers =
   async (req, res) => {
     try {
+      const scope = await resolveUserScope(req);
+      if (scope.isRetailer) {
+        return res.status(200).json({
+          success: true,
+          data: scope.retailer ? [scope.retailer] : [],
+        });
+      }
+      if (scope.isDistributor) {
+        const result = scope.stockist
+          ? await service.getRetailersByStockistService(scope.stockist.id)
+          : [];
+        return res.status(200).json({ success: true, data: result });
+      }
 
       const result =
         await service
@@ -52,12 +74,19 @@ const getRetailers =
 const getRetailerById =
   async (req, res) => {
     try {
-
+      const scope = await resolveUserScope(req);
+      const id = Number(req.params.id);
       const result =
         await service
           .getRetailerByIdService(
-            Number(req.params.id)
+            id
           );
+      if (scope.isRetailer && (!scope.retailer || scope.retailer.id !== id)) {
+        return res.status(403).json({ success: false, message: "Access denied" });
+      }
+      if (scope.isDistributor && (!result || !scope.stockist || result.stockistId !== scope.stockist.id)) {
+        return res.status(403).json({ success: false, message: "Access denied" });
+      }
 
       res.status(200).json({
         success: true,
@@ -77,11 +106,25 @@ const getRetailerById =
 const updateRetailer =
   async (req, res) => {
     try {
+      const scope = await resolveUserScope(req);
+      const id = Number(req.params.id);
+      if (scope.isMR) {
+        return res.status(403).json({ success: false, message: "Access denied" });
+      }
+      if (scope.isRetailer && (!scope.retailer || scope.retailer.id !== id)) {
+        return res.status(403).json({ success: false, message: "Access denied" });
+      }
+      if (scope.isDistributor) {
+        const existing = await service.getRetailerByIdService(id);
+        if (!existing || !scope.stockist || existing.stockistId !== scope.stockist.id) {
+          return res.status(403).json({ success: false, message: "Access denied" });
+        }
+      }
 
       const result =
         await service
           .updateRetailerService(
-            Number(req.params.id),
+            id,
             req.body
           );
 

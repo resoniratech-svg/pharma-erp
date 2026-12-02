@@ -1,5 +1,6 @@
 const prisma = require("../../config/db");
 const service = require("./doctorVisit.service");
+const { resolveUserScope } = require("../../utils/accessScope");
 
 const createDoctorVisit =
   async (req, res) => {
@@ -50,13 +51,20 @@ const createDoctorVisit =
 const getDoctorVisits =
   async (req, res) => {
     try {
+      const scope = await resolveUserScope(req);
+      if (scope.isDistributor || scope.isRetailer) {
+        return res.status(200).json({ success: true, data: [] });
+      }
 
       const result =
         await service.getDoctorVisitsService();
+      const filtered = scope.isHierarchyRole
+        ? (result || []).filter((v) => scope.allowedMrIds.includes(v.mrId))
+        : result;
 
       res.status(200).json({
         success: true,
-        data: result,
+        data: filtered,
       });
 
     } catch (error) {
@@ -73,11 +81,16 @@ const getDoctorVisits =
 const getDoctorVisitById =
   async (req, res) => {
     try {
-
+      const scope = await resolveUserScope(req);
       const result =
         await service.getDoctorVisitByIdService(
           Number(req.params.id)
         );
+      if (!scope.isAdmin && !scope.isOperationalStaff) {
+        if (!result || !scope.isHierarchyRole || !scope.allowedMrIds.includes(result.mrId)) {
+          return res.status(403).json({ success: false, message: "Access denied" });
+        }
+      }
 
       res.status(200).json({
         success: true,
@@ -149,9 +162,14 @@ const deleteDoctorVisit =
 const getDoctorVisitsByMR =
   async (req, res) => {
     try {
+      const scope = await resolveUserScope(req);
       let mrId = Number(req.params.mrId);
-      if (req.user && (req.user.role === 'SUPER_ADMIN' || req.user.role === 'ADMIN')) {
-        if (mrId === 1) mrId = 2;
+      if (scope.isAdmin && mrId === 1) {
+        mrId = 2;
+      } else if (!scope.isAdmin && !scope.isOperationalStaff) {
+        if (!scope.isHierarchyRole || !scope.allowedMrIds.includes(mrId)) {
+          return res.status(403).json({ success: false, message: "Access denied" });
+        }
       }
 
       const result =

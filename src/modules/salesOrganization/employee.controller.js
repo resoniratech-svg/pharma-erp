@@ -1,7 +1,12 @@
 const service = require("./employee.service");
+const { resolveUserScope } = require("../../utils/accessScope");
 
 const createEmployee = async (req, res) => {
   try {
+    const scope = await resolveUserScope(req);
+    if (scope.isDistributor || scope.isRetailer || scope.isMR) {
+      return res.status(403).json({ success: false, message: "Access denied" });
+    }
     const data = { ...req.body, creatorUserId: req.user ? req.user.id : null, creatorUserRole: req.user ? req.user.role : null };
     const result = await service.createEmployeeService(data);
     res.status(201).json({
@@ -19,10 +24,18 @@ const createEmployee = async (req, res) => {
 
 const getEmployees = async (req, res) => {
   try {
+    const scope = await resolveUserScope(req);
     const result = await service.getEmployeesService(req.query);
+    let filtered = result;
+    if (scope.isDistributor || scope.isRetailer) {
+      filtered = [];
+    } else if (scope.isHierarchyRole) {
+      const allowedSet = new Set(scope.allowedEmployeeIds);
+      filtered = (result || []).filter((e) => allowedSet.has(e.id));
+    }
     res.status(200).json({
       success: true,
-      data: result,
+      data: filtered,
     });
   } catch (error) {
     res.status(400).json({
@@ -34,7 +47,12 @@ const getEmployees = async (req, res) => {
 
 const getEmployeeById = async (req, res) => {
   try {
-    const result = await service.getEmployeeByIdService(Number(req.params.id));
+    const scope = await resolveUserScope(req);
+    const id = Number(req.params.id);
+    if (scope.isDistributor || scope.isRetailer || (scope.isHierarchyRole && !scope.allowedEmployeeIds.includes(id))) {
+      return res.status(403).json({ success: false, message: "Access denied" });
+    }
+    const result = await service.getEmployeeByIdService(id);
     res.status(200).json({
       success: true,
       data: result,
@@ -49,7 +67,12 @@ const getEmployeeById = async (req, res) => {
 
 const getSalesOrganizationTree = async (req, res) => {
   try {
-    const result = await service.getSalesOrganizationTreeService();
+    const scope = await resolveUserScope(req);
+    if (scope.isDistributor || scope.isRetailer) {
+      return res.status(200).json({ success: true, data: [] });
+    }
+    const rootEmpId = scope.isHierarchyRole ? (scope.employee ? scope.employee.id : -1) : null;
+    const result = await service.getSalesOrganizationTreeService(rootEmpId);
     res.status(200).json({
       success: true,
       data: result,

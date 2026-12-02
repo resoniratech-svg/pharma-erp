@@ -8,9 +8,9 @@ async (data) => {
 };
 
 const getRetailerOrdersService =
-async () => {
+async (where = {}) => {
   return repository
-    .getRetailerOrdersRepo();
+    .getRetailerOrdersRepo(where);
 };
 
 const getRetailerOrderByIdService =

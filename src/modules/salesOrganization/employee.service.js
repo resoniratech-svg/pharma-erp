@@ -145,7 +145,8 @@ const getEmployeeByIdService = async (id) => {
   return employee;
 };
 
-const getSalesOrganizationTreeService = async () => {
+const getSalesOrganizationTreeService = async (rootEmployeeId = null) => {
+  if (rootEmployeeId === -1) return [];
   const allEmployees = await repo.getEmployeesRepo({ status: "Active" });
 
   const buildTree = (parentId = null) => {
@@ -166,6 +167,25 @@ const getSalesOrganizationTreeService = async () => {
         children: buildTree(emp.id),
       }));
   };
+
+  if (rootEmployeeId) {
+    const rootEmp = allEmployees.find((e) => e.id === Number(rootEmployeeId));
+    if (!rootEmp) return [];
+    return [{
+      id: String(rootEmp.id),
+      employeeCode: rootEmp.employeeCode,
+      employeeName: rootEmp.name,
+      designation: rootEmp.designation,
+      reportsTo: rootEmp.reportsTo || "",
+      zone: rootEmp.zone || "",
+      region: rootEmp.region || "",
+      area: rootEmp.area || "",
+      headquarters: rootEmp.headquarters || "",
+      states: rootEmp.states || [],
+      status: rootEmp.status,
+      children: buildTree(rootEmp.id),
+    }];
+  }
 
   const roots = buildTree(null);
   if (roots.length > 0) return roots;
@@ -189,19 +209,12 @@ const getSalesOrganizationTreeService = async () => {
 };
 
 const getMyTeamService = async (userId, userRole) => {
-  let currentEmp = await repo.getEmployeeByUserIdRepo(userId);
-  
-  // Fallback lookup if not mapped by userId
-  if (!currentEmp) {
-    const all = await repo.getEmployeesRepo();
-    if (userRole === "NATIONAL_SALES_HEAD" || userRole === "National Sales Head") {
-      currentEmp = all.find((e) => e.designation === "National Sales Head");
-    } else if (userRole === "REGIONAL_SALES_MANAGER" || userRole === "Regional Sales Manager") {
-      currentEmp = all.find((e) => e.designation === "Regional Sales Manager");
-    }
-  }
+  const currentEmp = userId ? await repo.getEmployeeByUserIdRepo(userId) : null;
 
   if (!currentEmp) {
+    if (userRole === "SUPER_ADMIN" || userRole === "ADMIN" || userRole === "COMPANY_ADMIN") {
+      return repo.getEmployeesRepo({ status: "Active" });
+    }
     return [];
   }
 

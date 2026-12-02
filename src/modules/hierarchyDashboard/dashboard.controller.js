@@ -3,7 +3,7 @@ const service = require("./dashboard.service");
 const getNSMDashboard = async (req, res) => {
   try {
     const fy = req.query.financialYear || "2026-27";
-    const result = await service.getNSMDashboardKPIs(fy);
+    const result = await service.getNSMDashboardKPIs(fy, req.user);
     res.status(200).json({
       success: true,
       data: result,
@@ -19,9 +19,10 @@ const getNSMDashboard = async (req, res) => {
 const getRSMDashboard = async (req, res) => {
   try {
     const userId = req.user ? req.user.id : null;
+    const userRole = req.user ? req.user.role : null;
     const employeeId = req.query.employeeId || null;
     const fy = req.query.financialYear || "2026-27";
-    const result = await service.getRSMDashboardKPIs(userId, employeeId, fy);
+    const result = await service.getRSMDashboardKPIs(userId, employeeId, fy, userRole);
     res.status(200).json({
       success: true,
       data: result,
@@ -37,9 +38,10 @@ const getRSMDashboard = async (req, res) => {
 const getASMDashboard = async (req, res) => {
   try {
     const userId = req.user ? req.user.id : null;
+    const userRole = req.user ? req.user.role : null;
     const employeeId = req.query.employeeId || null;
     const fy = req.query.financialYear || "2026-27";
-    const result = await service.getASMDashboardKPIs(userId, employeeId, fy);
+    const result = await service.getASMDashboardKPIs(userId, employeeId, fy, userRole);
     res.status(200).json({
       success: true,
       data: result,
@@ -55,9 +57,10 @@ const getASMDashboard = async (req, res) => {
 const getMRDashboard = async (req, res) => {
   try {
     const userId = req.user ? req.user.id : null;
+    const userRole = req.user ? req.user.role : null;
     const employeeId = req.query.employeeId || null;
     const fy = req.query.financialYear || "2026-27";
-    const result = await service.getMRDashboardKPIs(userId, employeeId, fy);
+    const result = await service.getMRDashboardKPIs(userId, employeeId, fy, userRole);
     res.status(200).json({
       success: true,
       data: result,

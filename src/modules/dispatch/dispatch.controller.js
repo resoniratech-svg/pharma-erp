@@ -1,10 +1,15 @@
 const service =
 require("./dispatch.service");
+const { resolveUserScope, canAccessDispatch } = require("../../utils/accessScope");
 
 const createDispatch =
 async (req, res) => {
 
   try {
+    const scope = await resolveUserScope(req);
+    if (scope.isRetailer || scope.isMR) {
+      return res.status(403).json({ success: false, message: "Access denied" });
+    }
 
     const result =
       await service
@@ -32,14 +37,22 @@ const getDispatches =
 async (req, res) => {
 
   try {
+    const scope = await resolveUserScope(req);
+    if (!scope.isAdmin && !scope.isOperationalStaff && !scope.isDistributor) {
+      return res.status(200).json({ success: true, data: [] });
+    }
 
     const result =
       await service
       .getDispatchesService();
 
+    const filtered = scope.isDistributor
+      ? (result || []).filter((d) => canAccessDispatch(scope, d))
+      : result;
+
     res.status(200).json({
       success: true,
-      data: result,
+      data: filtered,
     });
 
   } catch (error) {
@@ -57,12 +70,19 @@ const getDispatchById =
 async (req, res) => {
 
   try {
-
+    const scope = await resolveUserScope(req);
     const result =
       await service
       .getDispatchByIdService(
         Number(req.params.id)
       );
+
+    if (!result) {
+      return res.status(404).json({ success: false, message: "Dispatch not found" });
+    }
+    if (!canAccessDispatch(scope, result)) {
+      return res.status(403).json({ success: false, message: "Access denied" });
+    }
 
     res.status(200).json({
       success: true,
@@ -84,6 +104,14 @@ const updateDispatch =
 async (req, res) => {
 
   try {
+    const scope = await resolveUserScope(req);
+    const existing = await service.getDispatchByIdService(Number(req.params.id));
+    if (!existing) {
+      return res.status(404).json({ success: false, message: "Dispatch not found" });
+    }
+    if (!canAccessDispatch(scope, existing)) {
+      return res.status(403).json({ success: false, message: "Access denied" });
+    }
 
     const result =
       await service

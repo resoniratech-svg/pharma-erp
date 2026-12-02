@@ -1,0 +1,351 @@
+const prisma = require("../config/db");
+
+const ADMIN_ROLES = new Set([
+  "SUPER_ADMIN",
+  "ADMIN",
+  "COMPANY_ADMIN",
+  "Super Admin",
+  "Company Admin",
+  "System Administrator",
+]);
+
+const HIERARCHY_ROLES = new Set([
+  "NATIONAL_SALES_HEAD",
+  "REGIONAL_SALES_MANAGER",
+  "AREA_SALES_MANAGER",
+  "MEDICAL_REPRESENTATIVE",
+]);
+
+const OPERATIONAL_ROLES = new Set([
+  "WAREHOUSE_MANAGER",
+  "ACCOUNTANT",
+  "TRANSPORT_STAFF",
+]);
+
+function normalizeText(value) {
+  return String(value || "").trim().toLowerCase();
+}
+
+function isAdminRole(role) {
+  return ADMIN_ROLES.has(role);
+}
+
+function isHierarchyRole(role) {
+  return HIERARCHY_ROLES.has(role);
+}
+
+function isOperationalRole(role) {
+  return OPERATIONAL_ROLES.has(role);
+}
+
+async function findMatchingDistributor(user) {
+  if (!user) return null;
+  if (user.linkedDistributorCode) {
+    const byCode = await prisma.distributor.findFirst({
+      where: { code: user.linkedDistributorCode },
+    });
+    if (byCode) return byCode;
+  }
+  const orClauses = [];
+  if (user.email) orClauses.push({ email: { equals: user.email, mode: "insensitive" } });
+  if (user.mobile) orClauses.push({ mobile: user.mobile });
+  if (user.name) orClauses.push({ name: { equals: user.name, mode: "insensitive" } });
+  if (orClauses.length === 0) return null;
+  return prisma.distributor.findFirst({ where: { OR: orClauses } });
+}
+
+async function findMatchingStockist(user, distributor) {
+  const code = user?.linkedDistributorCode || distributor?.code;
+  if (code) {
+    const byCode = await prisma.stockist.findFirst({ where: { code } });
+    if (byCode) return byCode;
+  }
+  const orClauses = [];
+  const email = distributor?.email || user?.email;
+  const mobile = distributor?.mobile || user?.mobile;
+  const name = distributor?.name || user?.name;
+  if (email) orClauses.push({ email: { equals: email, mode: "insensitive" } });
+  if (mobile) orClauses.push({ mobile });
+  if (name) orClauses.push({ name: { equals: name, mode: "insensitive" } });
+  if (orClauses.length === 0) return null;
+  return prisma.stockist.findFirst({ where: { OR: orClauses } });
+}
+
+async function findMatchingRetailer(user) {
+  if (!user) return null;
+  if (user.linkedRetailerCode) {
+    const byCode = await prisma.retailer.findFirst({
+      where: { code: user.linkedRetailerCode },
+    });
+    if (byCode) return byCode;
+  }
+  const orClauses = [];
+  if (user.email) orClauses.push({ email: { equals: user.email, mode: "insensitive" } });
+  if (user.mobile) orClauses.push({ mobile: user.mobile });
+  if (user.name) orClauses.push({ name: { equals: user.name, mode: "insensitive" } });
+  if (orClauses.length === 0) return null;
+  return prisma.retailer.findFirst({ where: { OR: orClauses } });
+}
+
+/**
+ * Resolves the authenticated user's entity links and reporting subtree.
+ * Memoized on `req._accessScopePromise` when passed the Express request.
+ */
+async function resolveUserScope(reqOrUser) {
+  const isReq = reqOrUser && typeof reqOrUser === "object" && "headers" in reqOrUser;
+  if (isReq && reqOrUser._accessScopePromise) {
+    return reqOrUser._accessScopePromise;
+  }
+
+  const reqUser = isReq ? reqOrUser.user : reqOrUser;
+
+  const compute = async () => {
+    if (!reqUser || !reqUser.id) {
+      return {
+        user: null,
+        role: null,
+        isAdmin: false,
+        isOperationalStaff: false,
+        isHierarchyRole: false,
+        isDistributor: false,
+        isRetailer: false,
+        isMR: false,
+        distributor: null,
+        stockist: null,
+        retailer: null,
+        mr: null,
+        employee: null,
+        directSubordinateEmployeeIds: [],
+        subordinateEmployeeIds: [],
+        allowedEmployeeIds: [],
+        allowedUserIds: [],
+        allowedMrIds: [],
+      };
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { id: Number(reqUser.id) },
+      include: {
+        employee: true,
+        mr: true,
+      },
+    });
+
+    const role = user?.role || reqUser.role;
+    const isAdmin = isAdminRole(role);
+    const isOperationalStaff = isOperationalRole(role);
+    const hierarchyRole = isHierarchyRole(role);
+    const isDistributor = role === "DISTRIBUTOR";
+    const isRetailer = role === "RETAILER";
+    const isMR = role === "MEDICAL_REPRESENTATIVE";
+
+    let distributor = null;
+    let stockist = null;
+    let retailer = null;
+    let mr = user?.mr || null;
+    const employee = user?.employee || null;
+
+    if (isDistributor) {
+      distributor = await findMatchingDistributor(user);
+      stockist = await findMatchingStockist(user, distributor);
+    }
+
+    if (isRetailer) {
+      retailer = await findMatchingRetailer(user);
+    }
+
+    let directSubordinateEmployeeIds = [];
+    let subordinateEmployeeIds = [];
+    let allowedEmployeeIds = [];
+    let allowedUserIds = user ? [user.id] : [];
+    let allowedMrIds = mr ? [mr.id] : [];
+
+    if (hierarchyRole && employee) {
+      const allEmployees = await prisma.employee.findMany({
+        select: {
+          id: true,
+          userId: true,
+          reportsToId: true,
+          designation: true,
+          name: true,
+          email: true,
+        },
+      });
+
+      const childrenMap = new Map();
+      for (const emp of allEmployees) {
+        if (emp.reportsToId) {
+          if (!childrenMap.has(emp.reportsToId)) childrenMap.set(emp.reportsToId, []);
+          childrenMap.get(emp.reportsToId).push(emp);
+        }
+      }
+
+      directSubordinateEmployeeIds = (childrenMap.get(employee.id) || []).map((e) => e.id);
+
+      const visited = new Set([employee.id]);
+      const queue = [...directSubordinateEmployeeIds];
+      const userIdSet = new Set(user ? [user.id] : []);
+
+      while (queue.length > 0) {
+        const currentId = queue.shift();
+        if (visited.has(currentId)) continue;
+        visited.add(currentId);
+        subordinateEmployeeIds.push(currentId);
+
+        const empNode = allEmployees.find((e) => e.id === currentId);
+        if (empNode && empNode.userId) {
+          userIdSet.add(empNode.userId);
+        }
+
+        const kids = childrenMap.get(currentId) || [];
+        for (const kid of kids) {
+          if (!visited.has(kid.id)) queue.push(kid.id);
+        }
+      }
+
+      allowedEmployeeIds = Array.from(visited);
+      allowedUserIds = Array.from(userIdSet);
+
+      if (allowedUserIds.length > 0) {
+        const mrs = await prisma.mR.findMany({
+          where: { userId: { in: allowedUserIds } },
+          select: { id: true },
+        });
+        const mrIdSet = new Set(allowedMrIds);
+        for (const m of mrs) mrIdSet.add(m.id);
+        allowedMrIds = Array.from(mrIdSet);
+      }
+    }
+
+    return {
+      user,
+      role,
+      isAdmin,
+      isOperationalStaff,
+      isHierarchyRole: hierarchyRole,
+      isDistributor,
+      isRetailer,
+      isMR,
+      distributor,
+      stockist,
+      retailer,
+      mr,
+      employee,
+      directSubordinateEmployeeIds,
+      subordinateEmployeeIds,
+      allowedEmployeeIds,
+      allowedUserIds,
+      allowedMrIds,
+    };
+  };
+
+  if (isReq) {
+    reqOrUser._accessScopePromise = compute();
+    return reqOrUser._accessScopePromise;
+  }
+
+  return compute();
+}
+
+function getDistributorIdentitySet(scope) {
+  const names = new Set();
+  const codes = new Set();
+  if (scope.distributor?.name) names.add(normalizeText(scope.distributor.name));
+  if (scope.stockist?.name) names.add(normalizeText(scope.stockist.name));
+  if (scope.user?.name) names.add(normalizeText(scope.user.name));
+  if (scope.distributor?.code) codes.add(normalizeText(scope.distributor.code));
+  if (scope.stockist?.code) codes.add(normalizeText(scope.stockist.code));
+  if (scope.user?.linkedDistributorCode) codes.add(normalizeText(scope.user.linkedDistributorCode));
+  return { names, codes };
+}
+
+function canAccessRetailerOrder(scope, order) {
+  if (!order) return false;
+  if (scope.isAdmin || scope.isOperationalStaff) return true;
+  if (scope.isDistributor) {
+    if (scope.stockist && order.stockistId === scope.stockist.id) return true;
+    if (scope.stockist && order.retailer?.stockistId === scope.stockist.id) return true;
+    const { codes, names } = getDistributorIdentitySet(scope);
+    if (order.stockist?.code && codes.has(normalizeText(order.stockist.code))) return true;
+    if (order.stockist?.name && names.has(normalizeText(order.stockist.name))) return true;
+    return false;
+  }
+  if (scope.isRetailer) {
+    if (scope.retailer && order.retailerId === scope.retailer.id) return true;
+    if (scope.retailer?.code && order.retailer?.code && normalizeText(order.retailer.code) === normalizeText(scope.retailer.code)) {
+      return true;
+    }
+    return false;
+  }
+  if (scope.isHierarchyRole) {
+    return Boolean(order.mrId && scope.allowedMrIds.includes(order.mrId));
+  }
+  return false;
+}
+
+function canAccessDispatch(scope, dispatch) {
+  if (!dispatch) return false;
+  if (scope.isAdmin || scope.isOperationalStaff) return true;
+  if (scope.isDistributor) {
+    const { names, codes } = getDistributorIdentitySet(scope);
+    const cust = normalizeText(dispatch.customerName);
+    return Boolean(cust && (names.has(cust) || codes.has(cust)));
+  }
+  return false;
+}
+
+function canAccessInvoice(scope, invoice) {
+  if (!invoice) return false;
+  if (scope.isAdmin || scope.isOperationalStaff) return true;
+  if (scope.isRetailer) {
+    return Boolean(scope.retailer && invoice.retailerId === scope.retailer.id);
+  }
+  if (scope.isDistributor) {
+    if (scope.stockist && invoice.retailer?.stockistId === scope.stockist.id) return true;
+    const { names, codes } = getDistributorIdentitySet(scope);
+    const payloadBuyer = normalizeText(invoice.jsonPayload?.customerName || invoice.jsonPayload?.distributorName);
+    const payloadCode = normalizeText(invoice.jsonPayload?.distributorCode);
+    if (payloadBuyer && names.has(payloadBuyer)) return true;
+    if (payloadCode && codes.has(payloadCode)) return true;
+    return false;
+  }
+  return false;
+}
+
+function canAccessCreditNote(scope, cn) {
+  if (!cn) return false;
+  if (scope.isAdmin || scope.isOperationalStaff) return true;
+  if (scope.isDistributor) {
+    if (scope.distributor && cn.distributorId === scope.distributor.id) return true;
+    if (scope.stockist && cn.retailer?.stockistId === scope.stockist.id) return true;
+    return false;
+  }
+  if (scope.isRetailer) {
+    return Boolean(scope.retailer && cn.retailerId === scope.retailer.id);
+  }
+  if (scope.isHierarchyRole) {
+    return Boolean(cn.mrId && scope.allowedMrIds.includes(cn.mrId));
+  }
+  return false;
+}
+
+function createForbiddenError(message = "Access denied: you do not have permission to access this record.") {
+  const err = new Error(message);
+  err.statusCode = 403;
+  return err;
+}
+
+module.exports = {
+  ADMIN_ROLES,
+  HIERARCHY_ROLES,
+  OPERATIONAL_ROLES,
+  isAdminRole,
+  isHierarchyRole,
+  isOperationalRole,
+  resolveUserScope,
+  canAccessRetailerOrder,
+  canAccessDispatch,
+  canAccessInvoice,
+  canAccessCreditNote,
+  createForbiddenError,
+};

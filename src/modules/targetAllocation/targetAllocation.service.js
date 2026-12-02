@@ -1,6 +1,7 @@
 const repo = require("./targetAllocation.repository");
 const employeeRepo = require("../salesOrganization/employee.repository");
 const prisma = require("../../config/db");
+const { resolveUserScope } = require("../../utils/accessScope");
 
 // --- Code Generators ---
 
@@ -223,14 +224,22 @@ const getNationalTargetSummaryService = async (financialYear = "2026-27") => {
 
 // Summary for Regional Sales Manager (RSM Overview)
 const getRSMTargetSummaryService = async (employeeId, financialYear = "2026-27", user = null) => {
-  let resolvedEmpId = employeeId ? Number(employeeId) : null;
+  const scope = user ? await resolveUserScope(user) : null;
+  let resolvedEmpId = null;
 
-  if (!resolvedEmpId && user && user.id) {
+  if (employeeId) {
+    const reqEmpId = Number(employeeId);
+    if (!scope || scope.isAdmin || scope.allowedEmployeeIds.includes(reqEmpId)) {
+      resolvedEmpId = reqEmpId;
+    }
+  } else if (scope && scope.employee) {
+    resolvedEmpId = scope.employee.id;
+  } else if (user && user.id) {
     const emp = await employeeRepo.getEmployeeByUserIdRepo(user.id);
     if (emp) resolvedEmpId = emp.id;
   }
 
-  if (!resolvedEmpId) {
+  if (!resolvedEmpId && scope?.isAdmin) {
     const allRSMs = await employeeRepo.getEmployeesRepo({
       designation: "Regional Sales Manager",
       status: "Active",
@@ -295,14 +304,22 @@ const getRSMTargetSummaryService = async (employeeId, financialYear = "2026-27",
 
 // Summary for Area Sales Manager (ASM Overview)
 const getASMTargetSummaryService = async (employeeId, financialYear = "2026-27", user = null) => {
-  let resolvedEmpId = employeeId ? Number(employeeId) : null;
+  const scope = user ? await resolveUserScope(user) : null;
+  let resolvedEmpId = null;
 
-  if (!resolvedEmpId && user && user.id) {
+  if (employeeId) {
+    const reqEmpId = Number(employeeId);
+    if (!scope || scope.isAdmin || scope.allowedEmployeeIds.includes(reqEmpId)) {
+      resolvedEmpId = reqEmpId;
+    }
+  } else if (scope && scope.employee) {
+    resolvedEmpId = scope.employee.id;
+  } else if (user && user.id) {
     const emp = await employeeRepo.getEmployeeByUserIdRepo(user.id);
     if (emp) resolvedEmpId = emp.id;
   }
 
-  if (!resolvedEmpId) {
+  if (!resolvedEmpId && scope?.isAdmin) {
     const allASMs = await employeeRepo.getEmployeesRepo({
       designation: "Area Sales Manager",
       status: "Active",

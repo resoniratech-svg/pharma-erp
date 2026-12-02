@@ -23,9 +23,10 @@ const createRetailerOrderRepo =
   };
 
 const getRetailerOrdersRepo =
-  async () => {
+  async (where = {}) => {
 
     return prisma.retailerOrder.findMany({
+      where,
       include: {
         retailer: true,
         chemist: true,

@@ -51,6 +51,30 @@ const syncDistributorUser = async (distributor, data = {}) => {
   }
 };
 
+const syncDistributorStockist = async (distributor) => {
+  if (!distributor || !distributor.code) return;
+  const existingStockist = await prisma.stockist.findFirst({
+    where: { code: distributor.code },
+  });
+  const payload = {
+    name: distributor.name,
+    code: distributor.code,
+    mobile: distributor.mobile || "0000000000",
+    email: distributor.email || null,
+    address: distributor.address || null,
+    drugLicenseNumber: distributor.drugLicenseNumber || null,
+    isActive: distributor.status !== "Inactive",
+  };
+  if (existingStockist) {
+    await prisma.stockist.update({
+      where: { id: existingStockist.id },
+      data: payload,
+    });
+  } else {
+    await prisma.stockist.create({ data: payload });
+  }
+};
+
 const getDistributorsService = async () => {
   return repository.getDistributorsRepo();
 };
@@ -73,6 +97,12 @@ const createDistributorService = async (data) => {
 
   const created = await repository.createDistributorRepo(data);
 
+  try {
+    await syncDistributorStockist(created);
+  } catch (err) {
+    console.error("Failed to sync stockist record for distributor:", err);
+  }
+
   if (data.password) {
     try {
       await syncDistributorUser(created, data);
@@ -86,6 +116,12 @@ const createDistributorService = async (data) => {
 
 const updateDistributorService = async (id, data) => {
   const updated = await repository.updateDistributorRepo(id, data);
+
+  try {
+    await syncDistributorStockist(updated);
+  } catch (err) {
+    console.error("Failed to sync stockist record for distributor:", err);
+  }
 
   try {
     await syncDistributorUser(updated, data);

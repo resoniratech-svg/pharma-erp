@@ -1,27 +1,37 @@
 const prisma = require("../../config/db");
 const employeeRepo = require("../salesOrganization/employee.repository");
 const targetRepo = require("../targetAllocation/targetAllocation.repository");
+const { resolveUserScope } = require("../../utils/accessScope");
 
-const getNSMDashboardKPIs = async (financialYear = "2026-27") => {
+const getNSMDashboardKPIs = async (financialYear = "2026-27", user = null) => {
+  const scope = user ? await resolveUserScope(user) : { isAdmin: true, allowedEmployeeIds: [], subordinateEmployeeIds: [], employee: null };
   // 1. National targets
-  const nationalTargets = await targetRepo.getNationalTargetsRepo({
+  const allNationalTargets = await targetRepo.getNationalTargetsRepo({
     financialYear,
     status: "Active",
   });
+  const nationalTargets = (!scope.isAdmin && scope.employee)
+    ? allNationalTargets.filter((t) => !t.createdByEmployeeId || t.createdByEmployeeId === scope.employee.id)
+    : (scope.isAdmin ? allNationalTargets : []);
 
   const totalNationalTarget = nationalTargets.reduce(
     (sum, t) => sum + Number(t.targetAmount),
     0
   );
 
-  // Fallback to standard base if no target is configured yet
-  const effectiveNationalTarget = totalNationalTarget > 0 ? totalNationalTarget : 150000000;
+  // Fallback only when national targets exist or admin view
+  const effectiveNationalTarget = totalNationalTarget > 0 ? totalNationalTarget : (scope.isAdmin ? 150000000 : 0);
 
   // 2. Allocations & Achievements
-  const allocations = await targetRepo.getTargetAllocationsRepo({
+  const allAllocations = await targetRepo.getTargetAllocationsRepo({
     financialYear,
     status: "Active",
   });
+  const allocations = scope.isAdmin
+    ? allAllocations
+    : scope.employee
+      ? allAllocations.filter((a) => scope.allowedEmployeeIds.includes(a.allocatedToEmployeeId) || a.allocatedByEmployeeId === scope.employee.id)
+      : [];
 
   const totalAchieved = allocations.reduce(
     (sum, a) => sum + Number(a.achievedAmount),
@@ -30,11 +40,16 @@ const getNSMDashboardKPIs = async (financialYear = "2026-27") => {
 
   const remainingTarget = Math.max(0, effectiveNationalTarget - totalAchieved);
 
-  // 3. Active RSMs
-  const rsms = await employeeRepo.getEmployeesRepo({
+  // 3. Active RSMs (scoped to NSM's reporting subtree if non-admin)
+  const allRsms = await employeeRepo.getEmployeesRepo({
     designation: "Regional Sales Manager",
     status: "Active",
   });
+  const rsms = scope.isAdmin
+    ? allRsms
+    : scope.employee
+      ? allRsms.filter((r) => scope.subordinateEmployeeIds.includes(r.id))
+      : [];
 
   // Calculate unique states covered
   const coveredStates = new Set();
@@ -129,17 +144,23 @@ const getNSMDashboardKPIs = async (financialYear = "2026-27") => {
   };
 };
 
-const getRSMDashboardKPIs = async (userId, employeeId, financialYear = "2026-27") => {
+const getRSMDashboardKPIs = async (userId, employeeId, financialYear = "2026-27", userRole = null) => {
+  const scope = userId ? await resolveUserScope({ id: userId, role: userRole }) : null;
   let rsmEmployee = null;
 
   if (employeeId) {
-    rsmEmployee = await employeeRepo.getEmployeeByIdRepo(Number(employeeId));
+    const reqEmpId = Number(employeeId);
+    if (!scope || scope.isAdmin || scope.allowedEmployeeIds.includes(reqEmpId)) {
+      rsmEmployee = await employeeRepo.getEmployeeByIdRepo(reqEmpId);
+    }
+  } else if (scope && scope.employee) {
+    rsmEmployee = scope.employee;
   } else if (userId) {
     rsmEmployee = await employeeRepo.getEmployeeByUserIdRepo(Number(userId));
   }
 
-  // Fallback to the first active RSM if not directly linked to a user
-  if (!rsmEmployee) {
+  // Only allow default RSM fallback for Admins testing without employeeId
+  if (!rsmEmployee && scope?.isAdmin) {
     const allRSMs = await employeeRepo.getEmployeesRepo({
       designation: "Regional Sales Manager",
       status: "Active",
@@ -241,17 +262,23 @@ const getRSMDashboardKPIs = async (userId, employeeId, financialYear = "2026-27"
   };
 };
 
-const getASMDashboardKPIs = async (userId, employeeId, financialYear = "2026-27") => {
+const getASMDashboardKPIs = async (userId, employeeId, financialYear = "2026-27", userRole = null) => {
+  const scope = userId ? await resolveUserScope({ id: userId, role: userRole }) : null;
   let asmEmployee = null;
 
   if (employeeId) {
-    asmEmployee = await employeeRepo.getEmployeeByIdRepo(Number(employeeId));
+    const reqEmpId = Number(employeeId);
+    if (!scope || scope.isAdmin || scope.allowedEmployeeIds.includes(reqEmpId)) {
+      asmEmployee = await employeeRepo.getEmployeeByIdRepo(reqEmpId);
+    }
+  } else if (scope && scope.employee) {
+    asmEmployee = scope.employee;
   } else if (userId) {
     asmEmployee = await employeeRepo.getEmployeeByUserIdRepo(Number(userId));
   }
 
-  // Fallback to the first active ASM if not directly linked
-  if (!asmEmployee) {
+  // Only allow default ASM fallback for Admins testing without employeeId
+  if (!asmEmployee && scope?.isAdmin) {
     const allASMs = await employeeRepo.getEmployeesRepo({
       designation: "Area Sales Manager",
       status: "Active",
@@ -332,12 +359,19 @@ const getASMDashboardKPIs = async (userId, employeeId, financialYear = "2026-27"
   let pendingTourPlans = 0;
   let pendingDCRs = 0;
   try {
-    pendingTourPlans = await prisma.tourPlan.count({
-      where: { status: "PLANNED" },
-    });
-    pendingDCRs = await prisma.dailyReport.count({
-      where: { status: "SUBMITTED" },
-    });
+    const mrUserIds = reportingMRs.map((m) => m.userId).filter(Boolean);
+    const reportingMrRecords = mrUserIds.length > 0
+      ? await prisma.mR.findMany({ where: { userId: { in: mrUserIds } }, select: { id: true } })
+      : [];
+    const asmMrIds = reportingMrRecords.map((m) => m.id);
+    if (asmMrIds.length > 0) {
+      pendingTourPlans = await prisma.tourPlan.count({
+        where: { status: "PLANNED", mrId: { in: asmMrIds } },
+      });
+      pendingDCRs = await prisma.dailyReport.count({
+        where: { status: "SUBMITTED", mrId: { in: asmMrIds } },
+      });
+    }
   } catch (e) {
     // Ignore schema errors if tables not yet queried
   }
@@ -371,17 +405,23 @@ const getASMDashboardKPIs = async (userId, employeeId, financialYear = "2026-27"
   };
 };
 
-const getMRDashboardKPIs = async (userId, employeeId, financialYear = "2026-27") => {
+const getMRDashboardKPIs = async (userId, employeeId, financialYear = "2026-27", userRole = null) => {
+  const scope = userId ? await resolveUserScope({ id: userId, role: userRole }) : null;
   let mrEmployee = null;
   let mrRecord = null;
 
   if (employeeId) {
-    mrEmployee = await employeeRepo.getEmployeeByIdRepo(Number(employeeId));
+    const reqEmpId = Number(employeeId);
+    if (!scope || scope.isAdmin || scope.allowedEmployeeIds.includes(reqEmpId)) {
+      mrEmployee = await employeeRepo.getEmployeeByIdRepo(reqEmpId);
+    }
+  } else if (scope && scope.employee) {
+    mrEmployee = scope.employee;
   } else if (userId) {
     mrEmployee = await employeeRepo.getEmployeeByUserIdRepo(Number(userId));
   }
 
-  if (!mrEmployee) {
+  if (!mrEmployee && scope?.isAdmin) {
     const allMRs = await employeeRepo.getEmployeesRepo({
       designation: "Medical Representative",
       status: "Active",
@@ -396,13 +436,15 @@ const getMRDashboardKPIs = async (userId, employeeId, financialYear = "2026-27")
     mrRecord = await prisma.mR.findUnique({
       where: { userId: mrEmployee.userId },
     });
+  } else if (userId && scope?.mr && (!employeeId || Number(employeeId) === mrEmployee?.id)) {
+    mrRecord = scope.mr;
   }
   if (!mrRecord && mrEmployee) {
     mrRecord = await prisma.mR.findFirst({
       where: { name: mrEmployee.name },
     });
   }
-  if (!mrRecord) {
+  if (!mrRecord && scope?.isAdmin) {
     mrRecord = await prisma.mR.findFirst();
   }
 
