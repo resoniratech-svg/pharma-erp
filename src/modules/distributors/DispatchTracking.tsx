@@ -20,8 +20,12 @@ import { generateLRPdf } from '../../documents/generators/generateLRPdf';
 import { generatePODPdf } from '../../documents/generators/generatePODPdf';
 import { dispatchService } from '../../services/dispatchService';
 import { salesInvoiceService } from '../../services/salesInvoiceService';
-import { inventoryService } from '../../services/inventoryService';
 import { batchService } from '../../services/batchService';
+import { retailerOrderService } from '../../services/retailerOrderService';
+import { distributorStockService, type DistributorStockRecord } from '../../services/distributorStockService';
+import { distributorMasterService } from '../../services/distributorMasterService';
+import { retailerMasterService } from '../../services/retailerMasterService';
+import { apiRequest } from '../../services/apiClient';
 import authService from '../../services/authService';
 
 interface Milestone {
@@ -143,53 +147,262 @@ export default function DispatchTracking() {
 
   const [viewOutboundDispatch, setViewOutboundDispatch] = useState<any | null>(null);
 
+  const currentUser = authService.getCurrentUser();
+  const isSuperAdmin = useMemo(() => {
+    const activeRole = localStorage.getItem('activeRole') || '';
+    return currentUser?.roleId === 'SUPER_ADMIN' || (currentUser as any)?.role === 'SUPER_ADMIN' || activeRole === 'SUPER_ADMIN';
+  }, [currentUser]);
+
+  const [distributorsMaster, setDistributorsMaster] = useState<any[]>([]);
+
   const loggedInDistributor = useMemo(() => {
     const user = authService.getCurrentUser();
-    const linkedCode = user?.linkedDistributorCode || '';
+    const linkedCode = user?.linkedDistributorCode || (user as any)?.distributorCode || user?.employeeCode || '';
 
-    const savedDistributorsRaw = localStorage.getItem('pharma_erp_distributors');
+    let parsedDists: any[] = [...distributorsMaster];
+    if (parsedDists.length === 0) {
+      const savedDistributorsRaw = localStorage.getItem('pharma_erp_distributors');
+      if (savedDistributorsRaw) {
+        try {
+          parsedDists = JSON.parse(savedDistributorsRaw);
+        } catch (e) {}
+      }
+    }
+
     let foundRecord: any = null;
-
-    if (savedDistributorsRaw) {
-      try {
-        const parsedDists = JSON.parse(savedDistributorsRaw);
-        if (parsedDists.length > 0) {
-          if (linkedCode) {
-            foundRecord = parsedDists.find((d: any) => d.code === linkedCode || d.distributorCode === linkedCode || d.id === linkedCode);
-          } else if (user?.email) {
-            foundRecord = parsedDists.find((d: any) => (d.emailAddress || d.email || '').toLowerCase() === user.email.toLowerCase());
-          }
-        }
-      } catch (e) {}
+    if (parsedDists.length > 0) {
+      if (linkedCode) {
+        foundRecord = parsedDists.find((d: any) => d.code === linkedCode || d.distributorCode === linkedCode || String(d.id) === String(linkedCode));
+      } else if (user?.email) {
+        foundRecord = parsedDists.find((d: any) => (d.emailAddress || d.email || '').toLowerCase() === user.email.toLowerCase());
+      } else if (user?.fullName) {
+        foundRecord = parsedDists.find((d: any) => (d.name || d.distributorName || '').toLowerCase() === user.fullName.toLowerCase());
+      }
     }
 
     if (foundRecord) {
       return {
         name: foundRecord.name || foundRecord.distributorName || '',
-        code: foundRecord.code || foundRecord.distributorCode || foundRecord.id || linkedCode
+        code: foundRecord.code || foundRecord.distributorCode || String(foundRecord.id) || linkedCode
       };
     }
 
-    // Demo fallback only for demo distributor user
-    if (user?.email === 'distributor@pharmaerp.com') {
+    // Demo fallback for demo distributor user
+    if (user?.email === 'distributor@pharmaerp.com' || (user?.fullName || '').toLowerCase().includes('metro pharma')) {
       return { name: 'Metro Pharma Distributors', code: 'DIST-001' };
     }
 
-    return { name: user?.fullName || '', code: linkedCode };
-  }, []);
+    return { name: user?.fullName || 'Distributor', code: linkedCode };
+  }, [distributorsMaster]);
 
   // --- Data Loading ---
+  const mapOrderStatus = (rawStatus?: string): string => {
+    const upper = String(rawStatus || '').trim().toUpperCase();
+    if (upper === 'APPROVED') return 'Approved';
+    if (upper === 'REJECTED') return 'Rejected';
+    if (upper === 'INVOICE GENERATED' || upper === 'INVOICED') return 'Invoice Generated';
+    if (upper === 'DISPATCHED') return 'Dispatched';
+    if (upper === 'DELIVERED' || upper === 'FULFILLED' || upper === 'COMPLETED') return 'Delivered';
+    if (upper === 'CANCELLED') return 'Cancelled';
+    if (upper === 'PROCESSING') return 'Processing';
+    return rawStatus || 'Pending Approval';
+  };
+
   const loadOutboundData = async () => {
     try {
-      const orders = await dispatchService.getRetailerOrders();
-      const dispatches = await dispatchService.getOutboundDispatches();
-      const inventory = await inventoryService.loadInventory();
-      const batches = await batchService.getAll();
-      
-      setRetailerOrders(orders);
-      setOutboundDispatches(dispatches);
-      setDistributorInventory(inventory);
-      setBatchInventory(batches);
+      const [apiOrders, backendDispatches, distStockRows, masterBatches, distList] = await Promise.all([
+        retailerOrderService.getRetailerOrders().catch(() => []),
+        dispatchService.getAll().catch(() => []),
+        distributorStockService.loadDistributorStock().catch(() => [] as DistributorStockRecord[]),
+        batchService.loadBatches().catch(() => []),
+        distributorMasterService.load().catch(() => distributorMasterService.getAll()),
+        retailerMasterService.fetchFromApi().catch(() => retailerMasterService.getAll()),
+      ]);
+
+      if (Array.isArray(distList) && distList.length > 0) {
+        setDistributorsMaster(distList);
+      }
+
+      // 1. Combine backend Outbound Dispatches + localStorage outbound dispatches
+      let localOutbounds: any[] = [];
+      try {
+        localOutbounds = JSON.parse(localStorage.getItem('pharma_erp_outbound_dispatches') || '[]');
+        if (!Array.isArray(localOutbounds)) localOutbounds = [];
+      } catch {
+        localOutbounds = [];
+      }
+
+      const apiOutbounds = (backendDispatches || [])
+        .filter((d: any) => d.dispatchType === 'Outbound Dispatch' || String(d.dispatchNo || '').startsWith('DISP-OUT-'))
+        .map((d: any) => {
+          const itemsArr = Array.isArray(d.products) ? d.products : [];
+          const localMatch = localOutbounds.find((ld: any) => ld.dispatchNo === d.dispatchNo || ld.orderNo === d.orderId);
+          return {
+            ...(localMatch || {}),
+            id: localMatch?.id || String(d.id),
+            apiId: d.id,
+            dispatchNo: d.dispatchNo || `DISP-OUT-${d.id}`,
+            orderNo: d.orderId || localMatch?.orderNo || '',
+            distributorCode: localMatch?.distributorCode || d.sourceWarehouse || itemsArr[0]?.distributorCode || 'DIST-001',
+            retailerName: localMatch?.retailerName || d.customerName || 'Retailer',
+            retailerCode: localMatch?.retailerCode || itemsArr[0]?.retailerCode || '',
+            dispatchDate: d.dispatchDate ? String(d.dispatchDate).split('T')[0] : (localMatch?.dispatchDate || d.createdDate || ''),
+            transporterName: d.transporter || localMatch?.transporterName || '',
+            vehicleNumber: d.vehicleNumber || localMatch?.vehicleNumber || '',
+            driverName: d.driverName || localMatch?.driverName || '',
+            driverMobile: d.driverMobile || localMatch?.driverMobile || '',
+            lrNumber: d.lrNumber || localMatch?.lrNumber || '',
+            expectedDeliveryDate: localMatch?.expectedDeliveryDate || itemsArr[0]?.expectedDeliveryDate || '',
+            deliveryChallan: localMatch?.deliveryChallan || itemsArr[0]?.deliveryChallan || `DC-OUT-${d.id}`,
+            transportMode: localMatch?.transportMode || itemsArr[0]?.transportMode || 'Road',
+            freightPaidBy: localMatch?.freightPaidBy || itemsArr[0]?.freightPaidBy || 'Distributor',
+            freightCharges: localMatch?.freightCharges ?? itemsArr[0]?.freightCharges ?? 0,
+            numberOfPackages: localMatch?.numberOfPackages ?? itemsArr[0]?.numberOfPackages ?? 1,
+            packageType: localMatch?.packageType || itemsArr[0]?.packageType || 'Box',
+            remarks: d.remarks || localMatch?.remarks || '',
+            dispatchStatus: d.status === 'PENDING' ? 'Dispatched' : (d.status || localMatch?.dispatchStatus || 'Dispatched'),
+            items: itemsArr.length > 0 ? itemsArr : (localMatch?.items || []),
+            milestones: localMatch?.milestones || [
+              { status: 'Order Approved', completed: true, date: getDDMMYYYY(d.createdDate || ''), location: 'Warehouse' },
+              { status: 'Packed', completed: true, date: getDDMMYYYY(d.createdDate || ''), location: 'Warehouse' },
+              { status: 'Dispatched', completed: true, date: getDDMMYYYY(d.dispatchDate || d.createdDate || ''), location: 'Dispatch Hub' },
+            ],
+          };
+        });
+
+      const seenDispatchNos = new Set(apiOutbounds.map((d: any) => d.dispatchNo));
+      const mergedOutbounds = [
+        ...apiOutbounds,
+        ...localOutbounds.filter((ld: any) => ld.dispatchNo && !seenDispatchNos.has(ld.dispatchNo)),
+      ];
+
+      // 2. Map live Retailer Orders from DB + merge any local-only orders
+      const dispatchedOrderNos = new Set(
+        mergedOutbounds
+          .filter((d: any) => d.dispatchStatus !== 'Cancelled' && d.orderNo)
+          .map((d: any) => d.orderNo)
+      );
+
+      const apiMappedOrders = (apiOrders || [])
+        .filter((item: any) => {
+          if ((item.hospitalId || item.hospital || item.chemistId || item.chemist) && !item.retailerId && !item.retailer) {
+            return false;
+          }
+          return true;
+        })
+        .map((item: any) => {
+          const isArunOrder =
+            String(item.orderNumber || '').startsWith('RET-ORD-') ||
+            item.retailer?.code === 'RET-001' ||
+            (item.retailer?.name && item.retailer.name.toLowerCase().includes('arun'));
+
+          const baseStatus = mapOrderStatus(item.status);
+          const effectiveStatus = dispatchedOrderNos.has(item.orderNumber) && baseStatus === 'Approved'
+            ? 'Dispatched'
+            : baseStatus;
+
+          return {
+            id: String(item.id),
+            apiId: item.id,
+            orderId: item.orderNumber || `RET-ORD-${item.id}`,
+            orderNo: item.orderNumber || `RET-ORD-${item.id}`,
+            date: item.orderDate || item.createdAt || new Date().toISOString().split('T')[0],
+            expectedDeliveryDate: item.expectedDeliveryDate || '',
+            updatedAt: item.createdAt || item.orderDate || new Date().toISOString().split('T')[0],
+            status: effectiveStatus,
+            paymentStatus: 'Pending',
+            retailerName: isArunOrder ? 'Arun Patel' : (item.retailer?.name || 'Retailer'),
+            retailerCode: isArunOrder ? 'RET-001' : (item.retailer?.code || ''),
+            distributorCode: item.stockist?.code || (isArunOrder ? 'DIST-001' : ''),
+            distributorId: item.stockistId ? String(item.stockistId) : (isArunOrder ? 'DIST-001' : ''),
+            totalAmount: Number(item.totalAmount || 0),
+            items: Array.isArray(item.orderItems)
+              ? item.orderItems.map((oi: any, idx: number) => ({
+                  id: String(oi.id || `${item.id}-${idx}`),
+                  productId: oi.productId,
+                  productCode: oi.product?.code || String(oi.productId),
+                  productName: oi.product?.name || 'Product',
+                  quantity: Number(oi.quantity || 0),
+                  rate: Number(oi.rate || 0),
+                  ptr: Number(oi.rate || 0),
+                  amount: Number(oi.amount || 0),
+                }))
+              : [],
+          };
+        });
+
+      let localOrders: any[] = [];
+      try {
+        localOrders = JSON.parse(localStorage.getItem('pharma_erp_retailer_orders') || '[]');
+        if (!Array.isArray(localOrders)) localOrders = [];
+      } catch {
+        localOrders = [];
+      }
+
+      const apiOrderSet = new Set(apiMappedOrders.map((o: any) => o.orderId));
+      const localOnlyOrders = localOrders
+        .filter((o: any) => {
+          const ordKey = o.orderNo || o.orderId;
+          return ordKey && !apiOrderSet.has(ordKey) && !['ro1', 'ro2', 'ro3', 'ro4', 'ro5'].includes(o.id);
+        })
+        .map((o: any) => ({
+          ...o,
+          orderId: o.orderId || o.orderNo,
+          orderNo: o.orderNo || o.orderId,
+          status: mapOrderStatus(o.status),
+          totalAmount: Number(o.totalAmount ?? o.netAmount ?? o.amount ?? 0),
+          items: Array.isArray(o.items)
+            ? o.items.map((it: any, idx: number) => ({
+                ...it,
+                id: String(it.id || `${o.id}-${idx}`),
+                ptr: Number(it.ptr ?? it.rate ?? 0),
+              }))
+            : [],
+        }));
+
+      const combinedOrders = [...apiMappedOrders, ...localOnlyOrders];
+
+      // 3. Map Distributor Stock & Batches from distributorStockService
+      const mappedInventory = (distStockRows || []).map((ds: DistributorStockRecord) => ({
+        id: ds.id,
+        productId: ds.productId,
+        productCode: ds.productCode,
+        productName: ds.productName,
+        distributorCode: ds.stockistCode || 'DIST-001',
+        distributorName: ds.stockistName || 'Distributor',
+        quantity: Math.max(0, Number(ds.availableQty) || 0),
+        batchNo: ds.batchNo || '—',
+        expiryDate: ds.expiryDate || '',
+        ptr: ds.ptr,
+        mrp: ds.mrp,
+      }));
+
+      const mappedBatches = (distStockRows || [])
+        .filter((ds: DistributorStockRecord) => Number(ds.availableQty) > 0)
+        .map((ds: DistributorStockRecord) => {
+          const matchedMasterBatch = (masterBatches || []).find(
+            (mb: any) =>
+              (ds.batchNo && ds.batchNo !== '—' && mb.batchNo === ds.batchNo) ||
+              (mb.productCode === ds.productCode && mb.status === 'Active')
+          );
+          const rawExpiry = ds.expiryDate || matchedMasterBatch?.expDate || '2099-12-31';
+          const normalizedExpiry = rawExpiry.includes('T') ? rawExpiry.split('T')[0] : rawExpiry;
+          return {
+            id: ds.id,
+            productId: ds.productId,
+            productCode: ds.productCode,
+            distributorCode: ds.stockistCode || 'DIST-001',
+            batchNumber: ds.batchNo && ds.batchNo !== '—' ? ds.batchNo : `STK-${ds.productCode}`,
+            manufacturingDate: matchedMasterBatch?.mfgDate ? String(matchedMasterBatch.mfgDate).split('T')[0] : '-',
+            expiryDate: normalizedExpiry,
+            quantity: Math.max(0, Number(ds.availableQty) || 0),
+          };
+        });
+
+      setRetailerOrders(combinedOrders);
+      setOutboundDispatches(mergedOutbounds);
+      setDistributorInventory(mappedInventory);
+      setBatchInventory(mappedBatches);
       setSalesInvoices(salesInvoiceService.getAll());
     } catch (e) {
       console.error("Failed to load outbound data", e);
@@ -350,34 +563,52 @@ export default function DispatchTracking() {
 
   // --- Outbound Tab Filtering ---
   const pendingOutboundOrders = useMemo(() => {
-    if (!loggedInDistributor.code) return [];
-    return retailerOrders.filter(order => 
-      (order.distributorCode === loggedInDistributor.code || order.distributorId === loggedInDistributor.code) &&
-      order.status === 'Approved'
-    ).filter(order => {
-      if (!outboundSearch) return true;
-      const term = outboundSearch.toLowerCase();
-      return order.orderId?.toLowerCase().includes(term) || 
-             order.retailerName?.toLowerCase().includes(term) || 
-             order.retailerCode?.toLowerCase().includes(term);
-    });
-  }, [retailerOrders, outboundSearch, loggedInDistributor]);
+    const dispatchedOrderNos = new Set(
+      outboundDispatches
+        .filter((d: any) => d.dispatchStatus !== 'Cancelled' && d.orderNo)
+        .map((d: any) => d.orderNo)
+    );
+    return retailerOrders
+      .filter((order) => {
+        if (dispatchedOrderNos.has(order.orderId)) return false;
+        const distMatches =
+          isSuperAdmin ||
+          !loggedInDistributor.code ||
+          !order.distributorCode ||
+          order.distributorCode === loggedInDistributor.code ||
+          order.distributorId === loggedInDistributor.code;
+        const statusEligible = order.status === 'Approved' || order.status === 'Invoice Generated';
+        return distMatches && statusEligible;
+      })
+      .filter((order) => {
+        if (!outboundSearch) return true;
+        const term = outboundSearch.toLowerCase();
+        return (
+          order.orderId?.toLowerCase().includes(term) ||
+          order.retailerName?.toLowerCase().includes(term) ||
+          order.retailerCode?.toLowerCase().includes(term)
+        );
+      });
+  }, [retailerOrders, outboundDispatches, outboundSearch, loggedInDistributor, isSuperAdmin]);
 
   const outboundHistoryData = useMemo(() => {
-    if (!loggedInDistributor.code) return [];
-    return outboundDispatches.filter(d => 
-      (d.distributorCode === loggedInDistributor.code)
-    ).filter(d => {
-      const term = outboundSearch.toLowerCase();
-      const matchSearch = !outboundSearch || 
-             d.dispatchNo?.toLowerCase().includes(term) || 
-             d.orderNo?.toLowerCase().includes(term) || 
-             d.retailerName?.toLowerCase().includes(term) ||
-             d.lrNo?.toLowerCase().includes(term);
-      const matchStatus = !outboundStatusFilter || d.dispatchStatus === outboundStatusFilter;
-      return matchSearch && matchStatus;
-    });
-  }, [outboundDispatches, outboundSearch, outboundStatusFilter, loggedInDistributor]);
+    return outboundDispatches
+      .filter((d) => {
+        if (isSuperAdmin || !loggedInDistributor.code) return true;
+        return !d.distributorCode || d.distributorCode === loggedInDistributor.code;
+      })
+      .filter((d) => {
+        const term = outboundSearch.toLowerCase();
+        const matchSearch =
+          !outboundSearch ||
+          d.dispatchNo?.toLowerCase().includes(term) ||
+          d.orderNo?.toLowerCase().includes(term) ||
+          d.retailerName?.toLowerCase().includes(term) ||
+          d.lrNo?.toLowerCase().includes(term);
+        const matchStatus = !outboundStatusFilter || d.dispatchStatus === outboundStatusFilter;
+        return matchSearch && matchStatus;
+      });
+  }, [outboundDispatches, outboundSearch, outboundStatusFilter, loggedInDistributor, isSuperAdmin]);
 
   const createDispatchOrder = useMemo(() => {
     if (!selectedOrderId) return null;
@@ -478,6 +709,16 @@ export default function DispatchTracking() {
   };
 
   // ----- OUTBOUND DISPATCH ACTIONS -----
+  const toInputDate = (raw?: string): string => {
+    if (!raw || raw === '-' || raw === 'Pending') return '';
+    if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+    if (/^\d{2}-\d{2}-\d{4}$/.test(raw)) {
+      const [dd, mm, yyyy] = raw.split('-');
+      return `${yyyy}-${mm}-${dd}`;
+    }
+    return '';
+  };
+
   const handleOrderSelect = (orderId: string, orderData?: any) => {
     setSelectedOrderId(orderId);
     const order = orderData || pendingOutboundOrders.find(o => o.orderId === orderId);
@@ -485,22 +726,30 @@ export default function DispatchTracking() {
       setAllocationData({});
       return;
     }
-    
+
+    const expDate = toInputDate(order.expectedDeliveryDate);
+    if (expDate) {
+      setDispatchFormData((prev) => ({ ...prev, expectedDeliveryDate: prev.expectedDeliveryDate || expDate }));
+    }
+
     const newAllocations: Record<string, any> = {};
     if (order.items) {
       const today = new Date().toISOString().split('T')[0];
       order.items.forEach((item: any) => {
-        // Filter valid batches: product match, distributor match, qty > 0, NOT EXPIRED
-        const itemBatches = batchInventory.filter(b => 
-          b.productCode === item.productCode && 
-          b.distributorCode === loggedInDistributor.code && 
-          b.quantity > 0 &&
-          b.expiryDate >= today
-        );
+        const itemBatches = batchInventory.filter((b) => {
+          const prodMatch =
+            (item.productCode && b.productCode === item.productCode) ||
+            (item.productId && Number(b.productId) === Number(item.productId));
+          const distMatch =
+            isSuperAdmin ||
+            !loggedInDistributor.code ||
+            !b.distributorCode ||
+            b.distributorCode === loggedInDistributor.code;
+          return prodMatch && distMatch && b.quantity > 0 && (!b.expiryDate || b.expiryDate >= today);
+        });
 
         if (itemBatches.length > 0) {
-          // Pre-select the batch that expires first (FIFO)
-          const selectedBatch = itemBatches.sort((a, b) => (a.expiryDate > b.expiryDate ? 1 : -1))[0];
+          const selectedBatch = [...itemBatches].sort((a, b) => (a.expiryDate > b.expiryDate ? 1 : -1))[0];
           newAllocations[item.id] = {
             batchId: selectedBatch.id,
             batchNo: selectedBatch.batchNumber,
@@ -536,7 +785,7 @@ export default function DispatchTracking() {
       vehicleNumber: '',
       driverName: '',
       driverMobile: '',
-      expectedDeliveryDate: order?.expectedDeliveryDate || '',
+      expectedDeliveryDate: toInputDate(order?.expectedDeliveryDate),
       freightPaidBy: 'Distributor',
       freightCharges: 0,
       lrNumber: '',
@@ -552,7 +801,7 @@ export default function DispatchTracking() {
     }
   };
 
-  const confirmDispatch = () => {
+  const confirmDispatch = async () => {
     if (!createDispatchOrder) {
       alert("Please select a Retailer Order to dispatch.");
       return;
@@ -637,8 +886,24 @@ export default function DispatchTracking() {
     // -----------------------------------------
 
     // 1 & 2. Create Dispatch Record
+    const effectiveDistCode = createDispatchOrder.distributorCode || loggedInDistributor.code || 'DIST-001';
     const generatedChallanNo = `DC-OUT-${Date.now().toString().slice(-6)}`;
-    const newDispatch = {
+    const dispatchedItems = createDispatchOrder.items.map((item: any) => ({
+      ...item,
+      allocatedBatch: allocationData[item.id]?.batchNo || '',
+      dispatchQty: allocationData[item.id]?.dispatchQty || 0,
+      retailerCode: createDispatchOrder.retailerCode,
+      distributorCode: effectiveDistCode,
+      expectedDeliveryDate: dispatchFormData.expectedDeliveryDate,
+      deliveryChallan: generatedChallanNo,
+      transportMode: dispatchFormData.transportMode,
+      freightPaidBy: dispatchFormData.freightPaidBy,
+      freightCharges: dispatchFormData.freightCharges,
+      numberOfPackages: dispatchFormData.numberOfPackages,
+      packageType: dispatchFormData.packageType,
+    }));
+
+    const newDispatch: any = {
       ...dispatchFormData,
       id: dispatchFormData.dispatchNo,
       deliveryChallan: generatedChallanNo,
@@ -646,15 +911,11 @@ export default function DispatchTracking() {
       warehouse: 'Main Warehouse',
       dispatchPriority: 'Normal',
       orderNo: createDispatchOrder.orderId,
-      distributorCode: loggedInDistributor.code,
+      distributorCode: effectiveDistCode,
       retailerName: createDispatchOrder.retailerName,
       retailerCode: createDispatchOrder.retailerCode,
       dispatchStatus: 'Dispatched',
-      items: createDispatchOrder.items.map((item: any) => ({
-        ...item,
-        allocatedBatch: allocationData[item.id]?.batchNo || '',
-        dispatchQty: allocationData[item.id]?.dispatchQty || 0
-      })),
+      items: dispatchedItems,
       milestones: [
         { status: 'Order Approved', completed: true, date: getDDMMYYYY(createDispatchOrder.updatedAt || createDispatchOrder.date), location: 'Warehouse' },
         { status: 'Packed', completed: true, date: getDDMMYYYY(new Date().toISOString()), location: 'Warehouse' },
@@ -665,23 +926,67 @@ export default function DispatchTracking() {
       ]
     };
 
+    const totalDispatchQty = dispatchedItems.reduce((sum: number, item: any) => sum + (Number(item.dispatchQty) || 0), 0);
+
+    try {
+      const apiRes = await apiRequest<{ success: boolean; data: any }>('/dispatches', {
+        method: 'POST',
+        bodyData: {
+          dispatchNo: dispatchFormData.dispatchNo,
+          dispatchType: 'Outbound Dispatch',
+          orderId: createDispatchOrder.orderId,
+          customerName: createDispatchOrder.retailerName,
+          sourceWarehouse: effectiveDistCode,
+          totalItems: dispatchedItems.length,
+          totalQuantity: totalDispatchQty,
+          quantity: totalDispatchQty,
+          dispatchDate: new Date(dispatchFormData.dispatchDate).toISOString(),
+          status: 'Dispatched',
+          transporter: dispatchFormData.transporterName,
+          lrNumber: dispatchFormData.lrNumber || generatedChallanNo,
+          vehicleNumber: dispatchFormData.vehicleNumber || '',
+          driverName: dispatchFormData.driverName || '',
+          driverMobile: dispatchFormData.driverMobile || '',
+          remarks: dispatchFormData.remarks || `Outbound Dispatch for ${createDispatchOrder.orderId}`,
+          createdBy: loggedInDistributor.name || 'Distributor',
+          createdDate: dispatchFormData.dispatchDate,
+          products: dispatchedItems,
+        },
+      });
+      if (apiRes?.success && apiRes.data?.id) {
+        newDispatch.apiId = apiRes.data.id;
+      }
+    } catch (err) {
+      console.warn('Could not persist outbound dispatch to backend API, saving locally:', err);
+    }
+
+    const numericOrderId = Number(createDispatchOrder.apiId ?? createDispatchOrder.id);
+    if (!isNaN(numericOrderId) && numericOrderId > 0) {
+      retailerOrderService.updateRetailerOrder(numericOrderId, { status: 'DISPATCHED' }).catch((err) => {
+        console.warn('Could not update retailer order status to DISPATCHED:', err);
+      });
+    }
+
     // 3, 4, 5. Update Inventory and Orders
     const updatedInventory = [...distributorInventory];
     const updatedBatches = [...batchInventory];
-    
+
     createDispatchOrder.items.forEach((item: any) => {
       const alloc = allocationData[item.id];
       if (alloc && alloc.dispatchQty > 0) {
-        // Reduce Distributor Inventory
-        const invIndex = updatedInventory.findIndex(inv => inv.productCode === item.productCode && inv.distributorCode === loggedInDistributor.code);
+        const invIndex = updatedInventory.findIndex(
+          (inv) =>
+            ((item.productCode && inv.productCode === item.productCode) ||
+              (item.productId && Number(inv.productId) === Number(item.productId))) &&
+            (!inv.distributorCode || !effectiveDistCode || inv.distributorCode === effectiveDistCode)
+        );
         if (invIndex >= 0) {
           updatedInventory[invIndex] = {
             ...updatedInventory[invIndex],
             quantity: Math.max(0, updatedInventory[invIndex].quantity - alloc.dispatchQty)
           };
         }
-        
-        // Reduce Batch Inventory
+
         if (alloc.batchId) {
           const batchIndex = updatedBatches.findIndex(b => b.id === alloc.batchId);
           if (batchIndex >= 0) {
@@ -701,20 +1006,19 @@ export default function DispatchTracking() {
       return o;
     });
 
-    const updatedOutboundDispatches = [...outboundDispatches, newDispatch];
+    const updatedOutboundDispatches = [newDispatch, ...outboundDispatches];
 
-    // Save all to localStorage atomically
     localStorage.setItem('pharma_erp_retailer_orders', JSON.stringify(updatedOrders));
     localStorage.setItem('pharma_erp_outbound_dispatches', JSON.stringify(updatedOutboundDispatches));
     localStorage.setItem('pharma_erp_distributor_inventory', JSON.stringify(updatedInventory));
     localStorage.setItem('pharma_erp_batches', JSON.stringify(updatedBatches));
+    window.dispatchEvent(new Event('retailerOrdersUpdated'));
 
-    // Update local state
     setRetailerOrders(updatedOrders);
     setOutboundDispatches(updatedOutboundDispatches);
     setDistributorInventory(updatedInventory);
     setBatchInventory(updatedBatches);
-    
+
     setIsCreateDrawerOpen(false);
     setSelectedOrderId('');
     setOutboundHistoryView(true);
@@ -727,7 +1031,16 @@ export default function DispatchTracking() {
     }
 
     if (!window.confirm("Are you sure you want to cancel this dispatch? This will restore inventory and reset order status.")) return;
-    
+
+    if (dispatchRecord.apiId) {
+      dispatchService.updateDispatchStatus(dispatchRecord.apiId, 'Cancelled').catch(() => {});
+    }
+    const linkedOrder = retailerOrders.find((o) => o.orderId === dispatchRecord.orderNo);
+    const numOrderId = Number(linkedOrder?.apiId ?? linkedOrder?.id);
+    if (!isNaN(numOrderId) && numOrderId > 0) {
+      retailerOrderService.updateRetailerOrder(numOrderId, { status: 'APPROVED' }).catch(() => {});
+    }
+
     const updatedOutboundDispatches = outboundDispatches.map(d => {
       if (d.dispatchNo === dispatchRecord.dispatchNo) {
         return { ...d, dispatchStatus: 'Cancelled' };
@@ -738,19 +1051,30 @@ export default function DispatchTracking() {
     // Restore Inventory & Batches
     const updatedInventory = [...distributorInventory];
     const updatedBatches = [...batchInventory];
-    
-    dispatchRecord.items.forEach((item: any) => {
+    const effectiveDistCode = dispatchRecord.distributorCode || loggedInDistributor.code;
+
+    (dispatchRecord.items || []).forEach((item: any) => {
       if (item.dispatchQty > 0) {
-        const invIndex = updatedInventory.findIndex(inv => inv.productCode === item.productCode && inv.distributorCode === loggedInDistributor.code);
+        const invIndex = updatedInventory.findIndex(
+          (inv) =>
+            ((item.productCode && inv.productCode === item.productCode) ||
+              (item.productId && Number(inv.productId) === Number(item.productId))) &&
+            (!inv.distributorCode || !effectiveDistCode || inv.distributorCode === effectiveDistCode)
+        );
         if (invIndex >= 0) {
           updatedInventory[invIndex] = {
             ...updatedInventory[invIndex],
             quantity: updatedInventory[invIndex].quantity + item.dispatchQty
           };
         }
-        
+
         if (item.allocatedBatch) {
-          const batchIndex = updatedBatches.findIndex(b => b.batchNumber === item.allocatedBatch && b.distributorCode === loggedInDistributor.code && b.productCode === item.productCode);
+          const batchIndex = updatedBatches.findIndex(
+            (b) =>
+              b.batchNumber === item.allocatedBatch &&
+              (!b.distributorCode || !effectiveDistCode || b.distributorCode === effectiveDistCode) &&
+              b.productCode === item.productCode
+          );
           if (batchIndex >= 0) {
             updatedBatches[batchIndex] = {
               ...updatedBatches[batchIndex],
@@ -763,7 +1087,7 @@ export default function DispatchTracking() {
 
     const updatedOrders = retailerOrders.map(o => {
       if (o.orderId === dispatchRecord.orderNo) {
-        return { ...o, status: 'Cancelled' };
+        return { ...o, status: 'Approved', dispatchNo: undefined };
       }
       return o;
     });
@@ -772,6 +1096,7 @@ export default function DispatchTracking() {
     localStorage.setItem('pharma_erp_outbound_dispatches', JSON.stringify(updatedOutboundDispatches));
     localStorage.setItem('pharma_erp_distributor_inventory', JSON.stringify(updatedInventory));
     localStorage.setItem('pharma_erp_batches', JSON.stringify(updatedBatches));
+    window.dispatchEvent(new Event('retailerOrdersUpdated'));
 
     setRetailerOrders(updatedOrders);
     setOutboundDispatches(updatedOutboundDispatches);
@@ -810,24 +1135,43 @@ export default function DispatchTracking() {
     }
     
     // Check Distributor Info
-    const distributorsRaw = localStorage.getItem('pharma_erp_distributors');
-    const distributors = distributorsRaw ? JSON.parse(distributorsRaw) : [];
-    const distInfo = distributors.find((d: any) => d.code === loggedInDistributor.code || d.id === loggedInDistributor.code);
-    
-    if (!distInfo) {
-      alert("Distributor information is missing or not configured properly.");
-      return;
-    }
-    
+    const distributors = distributorsMaster.length > 0
+      ? distributorsMaster
+      : (() => {
+          try {
+            return JSON.parse(localStorage.getItem('pharma_erp_distributors') || '[]');
+          } catch {
+            return [];
+          }
+        })();
+    const effectiveDistCode = dispatchRecord.distributorCode || loggedInDistributor.code || 'DIST-001';
+    const distInfo = distributors.find((d: any) => d.code === effectiveDistCode || String(d.id) === String(effectiveDistCode)) || {
+      id: effectiveDistCode,
+      code: effectiveDistCode,
+      name: loggedInDistributor.name || 'Linked Distributor',
+    };
+
     // Check Retailer Info
-    const retailersRaw = localStorage.getItem('pharma_erp_retailers');
-    const retailers = retailersRaw ? JSON.parse(retailersRaw) : [];
-    const retInfo = retailers.find((r: any) => r.code === dispatchRecord.retailerCode || r.retailerId === dispatchRecord.retailerCode || r.name === dispatchRecord.retailerName);
-    
-    if (!retInfo) {
-      alert("Retailer information is missing or not configured properly.");
-      return;
-    }
+    const masterRetailers = retailerMasterService.getAll ? retailerMasterService.getAll() : [];
+    const retailers = masterRetailers.length > 0
+      ? masterRetailers
+      : (() => {
+          try {
+            return JSON.parse(localStorage.getItem('pharma_erp_retailers') || '[]');
+          } catch {
+            return [];
+          }
+        })();
+    const retInfo = retailers.find(
+      (r: any) =>
+        (dispatchRecord.retailerCode && (r.code === dispatchRecord.retailerCode || r.retailerId === dispatchRecord.retailerCode)) ||
+        (dispatchRecord.retailerName && r.name === dispatchRecord.retailerName)
+    ) || {
+      id: dispatchRecord.retailerCode || 'RET-001',
+      code: dispatchRecord.retailerCode || 'RET-001',
+      name: dispatchRecord.retailerName || 'Retailer',
+      address: 'Retailer Address',
+    };
     
     // Process Items and Math
     let taxableAmount = 0;
@@ -1599,17 +1943,28 @@ export default function DispatchTracking() {
               ) : (
                 <div className="divide-y divide-slate-200">
                   {createDispatchOrder.items?.map((item: any) => {
-                    const availableInv = distributorInventory.find(inv => inv.productCode === item.productCode && inv.distributorCode === loggedInDistributor.code);
+                    const availableInv = distributorInventory.find(
+                      (inv) =>
+                        ((item.productCode && inv.productCode === item.productCode) ||
+                          (item.productId && Number(inv.productId) === Number(item.productId))) &&
+                        (isSuperAdmin || !loggedInDistributor.code || !inv.distributorCode || inv.distributorCode === loggedInDistributor.code)
+                    );
                     const maxAvailable = availableInv?.quantity || 0;
                     const currentDispatchQty = allocationData[item.id]?.dispatchQty || 0;
                     const remaining = maxAvailable - currentDispatchQty;
 
-                    const validBatches = batchInventory.filter(b => 
-                      b.productCode === item.productCode && 
-                      b.distributorCode === loggedInDistributor.code && 
-                      b.quantity > 0 && 
-                      b.expiryDate >= new Date().toISOString().split('T')[0]
-                    );
+                    const todayStr = new Date().toISOString().split('T')[0];
+                    const validBatches = batchInventory.filter((b) => {
+                      const prodMatch =
+                        (item.productCode && b.productCode === item.productCode) ||
+                        (item.productId && Number(b.productId) === Number(item.productId));
+                      const distMatch =
+                        isSuperAdmin ||
+                        !loggedInDistributor.code ||
+                        !b.distributorCode ||
+                        b.distributorCode === loggedInDistributor.code;
+                      return prodMatch && distMatch && b.quantity > 0 && (!b.expiryDate || b.expiryDate >= todayStr);
+                    });
 
                     return (
                       <div key={item.id} className="p-5 hover:bg-slate-50/30 transition-colors">
@@ -1778,7 +2133,7 @@ export default function DispatchTracking() {
                   </div>
                   <div className="space-y-1.5">
                     <label className="text-xs font-medium text-slate-600 whitespace-nowrap block">Driver Mobile Number</label>
-                    <input type="text" className="w-full text-sm border border-slate-300 rounded-lg px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 bg-white" value={dispatchFormData.driverMobile} onChange={e => setDispatchFormData({...dispatchFormData, driverMobile: e.target.value.replace(/\\D/g, '').slice(0, 10)})} maxLength={10} />
+                    <input type="text" className="w-full text-sm border border-slate-300 rounded-lg px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 bg-white" value={dispatchFormData.driverMobile} onChange={e => setDispatchFormData({...dispatchFormData, driverMobile: e.target.value.replace(/\D/g, '').slice(0, 10)})} maxLength={10} />
                   </div>
                   <div className="space-y-1.5">
                     <label className="text-xs font-medium text-slate-600 whitespace-nowrap block">Freight Paid By</label>
@@ -1882,7 +2237,12 @@ export default function DispatchTracking() {
                       {!createDispatchOrder ? (
                         <tr><td colSpan={4} className="px-4 py-8 text-center text-slate-400">No impact data.</td></tr>
                       ) : createDispatchOrder.items?.map((item: any) => {
-                        const availableInv = distributorInventory.find(inv => inv.productCode === item.productCode && inv.distributorCode === loggedInDistributor.code);
+                        const availableInv = distributorInventory.find(
+                          (inv) =>
+                            ((item.productCode && inv.productCode === item.productCode) ||
+                              (item.productId && Number(inv.productId) === Number(item.productId))) &&
+                            (isSuperAdmin || !loggedInDistributor.code || !inv.distributorCode || inv.distributorCode === loggedInDistributor.code)
+                        );
                         const maxAvailable = availableInv?.quantity || 0;
                         const currentDispatchQty = allocationData[item.id]?.dispatchQty || 0;
                         const remaining = maxAvailable - currentDispatchQty;
