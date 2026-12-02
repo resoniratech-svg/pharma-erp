@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
-import { Download, Filter, ShoppingCart, Eye, ChevronDown, X } from 'lucide-react';
+import { Download, Filter, Eye, ChevronDown } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -17,10 +17,10 @@ import {
 } from './components/shared';
 import { type Column, type BadgeVariant } from './components/shared';
 
-// Import services to fetch live entries from local storage / service pipelines
+// Import services to fetch live entries from backend DB
 import { productService } from "../../services/productService";
 import { schemeService } from "../../services/schemeService";
-import { inventoryService } from "../../services/inventoryService";
+import { distributorStockService, type DistributorStockRecord } from "../../services/distributorStockService";
 import { retailerMasterService } from "../../services/retailerMasterService";
 import authService from "../../services/authService";
 
@@ -57,9 +57,7 @@ export default function ProductCatalog() {
   const [distributorFilter, setDistributorFilter] = useState('');
   
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
-  const [cartProduct, setCartProduct] = useState<Product | null>(null);
-  const [orderQty, setOrderQty] = useState('');
-  
+
   const [showExportMenu, setShowExportMenu] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement>(null);
 
@@ -123,49 +121,40 @@ export default function ProductCatalog() {
           resolvedDistributors = [{ code: 'DIST-001', name: 'Metro Pharma Distributors' }];
         }
         
-        setAssignedDistributors(resolvedDistributors);
-        const primaryDistributor = resolvedDistributors[0] || { code: 'DIST-001', name: 'Metro Pharma Distributors' };
+        // 2. Fetch products, linked distributor stock, and schemes from backend DB
+        const [rawProducts, distStockRows, schemes] = await Promise.all([
+          productService.loadProducts(),
+          distributorStockService.loadDistributorStock().catch(() => [] as DistributorStockRecord[]),
+          schemeService.getAll().catch(() => []),
+        ]);
 
-        // 2. Fetch products, active inventory records, and schemes from backend DB
-        const rawProducts = await productService.loadProducts();
-        let allInventory: InventoryRecord[] = [];
-        try {
-          allInventory = await inventoryService.loadInventory();
-        } catch (invErr) {
-          console.warn("Inventory fetch fallback:", invErr);
-        }
+        const primaryDistributor = distStockRows[0]
+          ? { code: distStockRows[0].stockistCode || primaryFromMasterCode(resolvedDistributors), name: distStockRows[0].stockistName || 'Linked Distributor' }
+          : (resolvedDistributors[0] || { code: '', name: 'Linked Distributor' });
 
-        let schemes: any[] = [];
-        try {
-          schemes = await schemeService.getAll();
-        } catch (schemeErr) {
-          console.warn("Scheme engine lookup bypassed:", schemeErr);
+        function primaryFromMasterCode(list: { code: string; name: string }[]) {
+          return list[0]?.code || '';
         }
 
         // Filter to active products
-        const activeProducts = rawProducts.filter(p => 
+        const activeProducts = rawProducts.filter(p =>
           p.id && (p.status === 'Active' || p.status === 'Published' || !p.status)
         );
 
         const mappedProducts: Product[] = [];
 
         activeProducts.forEach((product) => {
-          // Inventory stock calculation
-          const productInventory = allInventory.filter(inv => inv.productCode === product.code);
-          let availStock = 0;
-          productInventory.forEach(inv => {
-            availStock += (Number(inv.availableQty) || 0);
-          });
-
-          // If no specific warehouse inventory rows exist yet or availableQty <= 0,
-          // provide a realistic default stock quantity so the product is orderable
-          if (availStock <= 0) {
-            const parsedUnits = parseInt(product.totalUnits || '0', 10);
-            availStock = parsedUnits > 0 ? parsedUnits : 250;
-          }
+          // Stock calculation from linked distributor's DistributorStock
+          const matchingDistStock = distStockRows.filter(
+            (ds) => ds.productCode === product.code || Number(ds.productId) === Number(product.id)
+          );
+          const availStock = matchingDistStock.reduce(
+            (sum, ds) => sum + Math.max(0, Number(ds.availableQty) || 0),
+            0
+          );
 
           // Stock warnings
-          const lowLimit = product.reorderLevel ? parseInt(product.reorderLevel, 10) : 20;
+          const lowLimit = product.reorderLevel ? parseInt(product.reorderLevel, 10) : 50;
           let computedStatus: Product['status'] = 'Available';
           if (availStock <= 0) {
             computedStatus = 'Out Of Stock';
@@ -215,12 +204,12 @@ export default function ProductCatalog() {
             schemeValidFrom: linkedScheme?.validFrom || 'N/A',
             schemeValidTo: linkedScheme?.validTo || 'N/A',
             schemeDescription: linkedScheme?.remarks || linkedScheme?.description || 'No promotional conditions found.',
-            distributorCode: primaryDistributor.code,
-            distributorName: primaryDistributor.name,
-            inventoryRecordId: productInventory[0]?.id || String(product.id),
+            distributorCode: matchingDistStock[0]?.stockistCode || primaryDistributor.code,
+            distributorName: matchingDistStock[0]?.stockistName || primaryDistributor.name,
+            inventoryRecordId: matchingDistStock[0]?.id || String(product.id),
             productId: String(product.id),
-            batchNumber: productInventory[0]?.batchNo || 'BAT-GEN',
-            warehouseCode: productInventory[0]?.warehouseCode || 'WH-001'
+            batchNumber: matchingDistStock[0]?.batchNo || '—',
+            warehouseCode: matchingDistStock[0]?.stockistCode || ''
           });
         });
 
@@ -294,19 +283,11 @@ export default function ProductCatalog() {
       { key: 'status', label: 'status', render: (row) => <Badge variant={getStatusVariant(row.status)}>{row.status}</Badge> },
       {
         key: 'actions',
-        label: 'id',
+        label: 'Actions',
         render: (row) => (
           <div className="flex items-center gap-2" onClick={e => e.stopPropagation()}>
             <button onClick={() => setSelectedProduct(row)} className="text-slate-400 hover:text-[#163c78] transition-colors p-1" title="View Details">
               <Eye className="w-4 h-4" />
-            </button>
-            <button 
-              onClick={() => { setCartProduct(row); setOrderQty('1'); }} 
-              disabled={row.status === 'Out Of Stock'}
-              className="text-slate-400 hover:text-emerald-600 transition-colors p-1 disabled:opacity-30 disabled:cursor-not-allowed" 
-              title="Add To Cart"
-            >
-              <ShoppingCart className="w-4 h-4" />
             </button>
           </div>
         )
@@ -376,62 +357,11 @@ export default function ProductCatalog() {
     setShowExportMenu(false);
   };
 
-  const handleAddToCart = () => {
-    if (!orderQty || isNaN(Number(orderQty)) || Number(orderQty) <= 0 || !cartProduct) {
-      alert("Please enter a valid order quantity.");
-      return;
-    }
-    
-    const qty = parseInt(orderQty, 10);
-    const numericPtr = parseFloat(cartProduct.ptr.replace(/[^0-9.]/g, '')) || 0;
-    
-    const cartKey = 'pharma_erp_retailer_cart';
-    const existingCartRaw = localStorage.getItem(cartKey);
-    let currentItems = existingCartRaw ? JSON.parse(existingCartRaw) : [];
-
-    const duplicateIndex = currentItems.findIndex((i: any) => 
-      i.productCode === cartProduct.code && 
-      i.distributorCode === cartProduct.distributorCode
-    );
-
-    const cartPayload = {
-      productCode: cartProduct.code,
-      productName: cartProduct.name,
-      packType: cartProduct.packSize,
-      ptr: numericPtr,
-      scheme: cartProduct.scheme || 'No Scheme',
-      quantity: qty,
-      lineTotal: numericPtr * qty,
-      distributorCode: cartProduct.distributorCode || '',
-      distributorName: cartProduct.distributorName || '',
-      inventoryId: cartProduct.inventoryRecordId || '',
-      sellingPrice: numericPtr,
-      schemeApplied: cartProduct.scheme || 'No Scheme',
-      productId: cartProduct.productId || '',
-      batchNumber: cartProduct.batchNumber || '',
-      warehouseCode: cartProduct.warehouseCode || ''
-    };
-
-    if (duplicateIndex > -1) {
-      currentItems[duplicateIndex].quantity += qty;
-      currentItems[duplicateIndex].lineTotal = currentItems[duplicateIndex].quantity * currentItems[duplicateIndex].ptr;
-    } else {
-      currentItems.push(cartPayload);
-    }
-
-    localStorage.setItem(cartKey, JSON.stringify(currentItems));
-    window.dispatchEvent(new Event('cartUpdated'));
-
-    alert(`Successfully added ${qty} of ${cartProduct.name} to cart.`);
-    setCartProduct(null);
-    setOrderQty('');
-  };
-
   return (
     <div className="animate-in fade-in duration-500">
       <PageHeader
         title="Product Browsing"
-        subtitle="Browse available products, view active schemes, check stock availability, and add items to your cart."
+        subtitle="Browse available products from your linked distributor, view active schemes, and check stock availability."
         actions={
           <div className="relative inline-block text-left" ref={exportMenuRef}>
             <ActionButton 
@@ -570,78 +500,10 @@ export default function ProductCatalog() {
               </div>
             </div>
             
-            {selectedProduct.status !== 'Out Of Stock' && (
-              <div className="mt-6 pt-6 border-t border-slate-200">
-                <ActionButton 
-                  onClick={() => {
-                    setCartProduct(selectedProduct);
-                    setOrderQty('1');
-                    setSelectedProduct(null);
-                  }} 
-                  icon={<ShoppingCart className="w-4 h-4" />}
-                >
-                  Add To Cart
-                </ActionButton>
-              </div>
-            )}
           </div>
         )}
       </Drawer>
 
-      {/* Add To Cart Modal */}
-      {cartProduct && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 sm:p-0">
-          <div className="absolute inset-0 bg-slate-900/50 backdrop-blur-sm transition-opacity" onClick={() => setCartProduct(null)}></div>
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-sm overflow-hidden animate-in zoom-in-95 duration-200 relative z-10 flex flex-col">
-            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
-              <h3 className="text-lg font-semibold text-slate-900">Add To Cart</h3>
-              <button onClick={() => setCartProduct(null)} className="text-slate-400 hover:text-slate-500 transition-colors">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="p-6 space-y-4">
-              <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1">Product</label>
-                <div className="font-semibold text-slate-900 text-sm">{cartProduct.name}</div>
-                <div className="text-xs text-slate-500">{cartProduct.code} • {cartProduct.packSize}</div>
-              </div>
-              {assignedDistributors.length > 1 && cartProduct.distributorName && (
-                <div>
-                  <label className="block text-xs font-medium text-slate-500 mb-1">Distributor</label>
-                  <div className="font-semibold text-slate-700 text-xs">{cartProduct.distributorName} ({cartProduct.distributorCode})</div>
-                </div>
-              )}
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-500 mb-1">PTR</label>
-                  <div className="font-bold text-violet-700 text-sm">{cartProduct.ptr}</div>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-500 mb-1">Available</label>
-                  <div className="font-medium text-slate-900 text-sm">{cartProduct.stock}</div>
-                </div>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Order Quantity</label>
-                <input 
-                  type="number" 
-                  min="1"
-                  value={orderQty}
-                  onChange={(e) => setOrderQty(e.target.value)}
-                  className="w-full h-10 px-3 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500 text-sm" 
-                  placeholder="Enter quantity"
-                />
-              </div>
-            </div>
-            <div className="px-6 py-4 border-t border-slate-100 bg-slate-50 flex justify-end gap-3 shrink-0">
-              <button onClick={() => setCartProduct(null)} className="px-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-800 transition-colors">Cancel</button>
-              <button onClick={handleAddToCart} className="px-4 py-2 text-sm font-medium bg-[#163c78] text-white rounded-lg hover:bg-[#112d59] shadow-sm transition-all active:scale-[0.98] flex items-center gap-2">
-                <ShoppingCart className="w-4 h-4" /> Add To Cart
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
