@@ -107,6 +107,11 @@ require(
 "./modules/stockist/stockist.routes"
 );
 
+const distributorStockRoutes =
+require(
+"./modules/distributorStock/distributorStock.routes"
+);
+
 const retailerRoutes =
 require("./modules/retailer/retailer.routes");
 
@@ -364,6 +369,11 @@ app.use(
 app.use(
   "/api/stockists",
   stockistRoutes
+);
+
+app.use(
+  "/api/distributor-stock",
+  distributorStockRoutes
 );
 
 app.use(

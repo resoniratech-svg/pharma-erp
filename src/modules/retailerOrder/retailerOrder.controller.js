@@ -196,6 +196,13 @@ const createRetailerOrder = async (req, res) => {
 
     const totalAmount = Number(req.body.totalAmount ?? req.body.netAmount ?? req.body.amount ?? 0);
     const status = req.body.status || 'PENDING';
+    const expectedDeliveryDate = req.body.expectedDeliveryDate
+      ? String(req.body.expectedDeliveryDate)
+      : null;
+    const deliveryAddress = (req.body.deliveryAddress || req.body.deliveryLocation)
+      ? String(req.body.deliveryAddress || req.body.deliveryLocation)
+      : null;
+    const remarks = req.body.remarks ? String(req.body.remarks) : null;
 
     const result = await service.createRetailerOrderService({
       retailerId,
@@ -206,6 +213,9 @@ const createRetailerOrder = async (req, res) => {
       totalAmount,
       orderNumber,
       status,
+      expectedDeliveryDate,
+      deliveryAddress,
+      remarks,
       orderItems: orderItemsCreate,
     });
 
@@ -290,6 +300,15 @@ const getRetailerOrderById = async (req, res) => {
   }
 };
 
+const APPROVAL_STATUSES = new Set(["APPROVED", "PARTIALLY_PAID", "FULFILLED"]);
+const ALREADY_TRANSFERRED_STATUSES = new Set([
+  "APPROVED",
+  "PARTIALLY_PAID",
+  "PROCESSING",
+  "PARTIALLY_FULFILLED",
+  "FULFILLED",
+]);
+
 const updateRetailerOrder = async (req, res) => {
   try {
     const scope = await resolveUserScope(req);
@@ -305,9 +324,166 @@ const updateRetailerOrder = async (req, res) => {
     const updateData = {};
     if (req.body.status !== undefined) updateData.status = req.body.status;
     if (req.body.totalAmount !== undefined) updateData.totalAmount = Number(req.body.totalAmount);
+    if (req.body.remarks !== undefined) updateData.remarks = String(req.body.remarks);
+    if (req.body.expectedDeliveryDate !== undefined) {
+      updateData.expectedDeliveryDate = req.body.expectedDeliveryDate
+        ? String(req.body.expectedDeliveryDate)
+        : null;
+    }
+    if (req.body.deliveryAddress !== undefined || req.body.deliveryLocation !== undefined) {
+      const addr = req.body.deliveryAddress ?? req.body.deliveryLocation;
+      updateData.deliveryAddress = addr ? String(addr) : null;
+    }
     if (scope.isAdmin || scope.isOperationalStaff) {
       if (req.body.stockistId !== undefined) updateData.stockistId = Number(req.body.stockistId);
       if (req.body.retailerId !== undefined) updateData.retailerId = Number(req.body.retailerId);
+    }
+
+    const isDistributorPurchaseOrder = Boolean(
+      existing.stockistId && !existing.retailerId && !existing.chemistId && !existing.hospitalId
+    );
+    const incomingStatusUpper =
+      req.body.status !== undefined ? String(req.body.status).trim().toUpperCase() : "";
+    const existingStatusUpper = String(existing.status || "").trim().toUpperCase();
+    const shouldTransferDistributorStock =
+      isDistributorPurchaseOrder &&
+      APPROVAL_STATUSES.has(incomingStatusUpper) &&
+      !ALREADY_TRANSFERRED_STATUSES.has(existingStatusUpper);
+
+    if (shouldTransferDistributorStock && !(scope.isAdmin || scope.isOperationalStaff)) {
+      return res.status(403).json({
+        success: false,
+        message: "Only Super Admin or authorized operations staff can approve distributor orders.",
+      });
+    }
+
+    if (shouldTransferDistributorStock) {
+      const result = await prisma.$transaction(async (tx) => {
+        const order = await tx.retailerOrder.findUnique({
+          where: { id },
+          include: {
+            orderItems: {
+              include: { product: true },
+            },
+          },
+        });
+        if (!order) {
+          throw new Error("Order not found");
+        }
+        const currentStatusUpper = String(order.status || "").trim().toUpperCase();
+        if (ALREADY_TRANSFERRED_STATUSES.has(currentStatusUpper)) {
+          return tx.retailerOrder.update({
+            where: { id },
+            data: updateData,
+            include: {
+              retailer: true,
+              chemist: true,
+              hospital: true,
+              stockist: true,
+              orderItems: { include: { product: true } },
+            },
+          });
+        }
+
+        for (const item of order.orderItems || []) {
+          const requestedQty = Number(item.quantity || 0);
+          if (requestedQty <= 0) continue;
+
+          const invRows = await tx.inventory.findMany({
+            where: {
+              quantity: { gt: 0 },
+              batch: { productId: item.productId },
+            },
+            include: { batch: true },
+            orderBy: [
+              { batch: { expiryDate: "asc" } },
+              { id: "asc" },
+            ],
+          });
+
+          const totalAvailable = invRows.reduce((sum, r) => sum + Number(r.quantity || 0), 0);
+          if (totalAvailable < requestedQty) {
+            const pName = item.product?.name || `Product #${item.productId}`;
+            const pCode = item.product?.code ? ` (${item.product.code})` : "";
+            throw new Error(
+              `Insufficient company stock for ${pName}${pCode}: requested ${requestedQty}, available ${totalAvailable}.`
+            );
+          }
+
+          let remaining = requestedQty;
+          let pickedBatchNo = null;
+          let pickedExpiryDate = null;
+
+          for (const inv of invRows) {
+            if (remaining <= 0) break;
+            const take = Math.min(remaining, Number(inv.quantity || 0));
+            if (take <= 0) continue;
+
+            if (!pickedBatchNo && inv.batch) {
+              pickedBatchNo = inv.batch.batchNumber || null;
+              pickedExpiryDate = inv.batch.expiryDate || null;
+            }
+
+            await tx.inventory.update({
+              where: { id: inv.id },
+              data: { quantity: Number(inv.quantity) - take },
+            });
+
+            await tx.stockMovement.create({
+              data: {
+                companyId: order.companyId || 1,
+                inventoryId: inv.id,
+                movementType: "OUTWARD_DISTRIBUTOR_ORDER",
+                quantity: -take,
+                remarks: `Approved distributor order ${order.orderNumber}`,
+              },
+            });
+
+            remaining -= take;
+          }
+
+          await tx.distributorStock.upsert({
+            where: {
+              stockistId_productId: {
+                stockistId: order.stockistId,
+                productId: item.productId,
+              },
+            },
+            create: {
+              companyId: order.companyId || 1,
+              stockistId: order.stockistId,
+              productId: item.productId,
+              quantity: requestedQty,
+              reorderLevel: item.product?.reorderLevel ?? 50,
+              isAvailableForRetailer: true,
+              lastBatchNo: pickedBatchNo,
+              lastExpiryDate: pickedExpiryDate,
+            },
+            update: {
+              quantity: { increment: requestedQty },
+              ...(pickedBatchNo ? { lastBatchNo: pickedBatchNo } : {}),
+              ...(pickedExpiryDate ? { lastExpiryDate: pickedExpiryDate } : {}),
+            },
+          });
+        }
+
+        return tx.retailerOrder.update({
+          where: { id },
+          data: updateData,
+          include: {
+            retailer: true,
+            chemist: true,
+            hospital: true,
+            stockist: true,
+            orderItems: { include: { product: true } },
+          },
+        });
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: result,
+      });
     }
 
     const result = await service.updateRetailerOrderService(

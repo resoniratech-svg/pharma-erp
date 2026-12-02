@@ -161,6 +161,7 @@ model Product {
   schemeMasters          SchemeMaster[]
   warehouseTransferItems WarehouseTransferItem[]
   countryPricings        CountryPricing[]
+  distributorStocks      DistributorStock[]
 }
 
 model Batch {
@@ -388,6 +389,7 @@ model Stockist {
   meetingStockists  MeetingStockist[]
   retailers         Retailer[]
   retailerOrders    RetailerOrder[]
+  distributorStocks DistributorStock[]
 }
 
 model Retailer {
@@ -459,13 +461,16 @@ model InvoiceItem {
 
 model RetailerOrder {
   companyId Int @default(1)
-  id          Int                 @id @default(autoincrement())
-  retailerId  Int?
-  orderNumber String              @unique
-  orderDate   DateTime            @default(now())
-  totalAmount Float
-  status      String              @default("PENDING")
-  createdAt   DateTime            @default(now())
+  id                   Int                 @id @default(autoincrement())
+  retailerId           Int?
+  orderNumber          String              @unique
+  orderDate            DateTime            @default(now())
+  totalAmount          Float
+  status               String              @default("PENDING")
+  expectedDeliveryDate String?
+  deliveryAddress      String?
+  remarks              String?
+  createdAt            DateTime            @default(now())
   mrId        Int?
   chemistId   Int?
   hospitalId  Int?
@@ -488,6 +493,24 @@ model RetailerOrderItem {
   amount          Float
   product         Product       @relation(fields: [productId], references: [id])
   retailerOrder   RetailerOrder @relation(fields: [retailerOrderId], references: [id])
+}
+
+model DistributorStock {
+  id                     Int       @id @default(autoincrement())
+  companyId              Int       @default(1)
+  stockistId             Int
+  productId              Int
+  quantity               Int       @default(0)
+  reorderLevel           Int       @default(50)
+  isAvailableForRetailer Boolean   @default(true)
+  lastBatchNo            String?
+  lastExpiryDate         DateTime?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @default(now()) @updatedAt
+  stockist               Stockist  @relation(fields: [stockistId], references: [id])
+  product                Product   @relation(fields: [productId], references: [id])
+
+  @@unique([stockistId, productId])
 }
 
 model AccountGroup {
