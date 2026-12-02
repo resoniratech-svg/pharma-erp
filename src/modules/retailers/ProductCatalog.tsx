@@ -121,40 +121,89 @@ export default function ProductCatalog() {
           resolvedDistributors = [{ code: 'DIST-001', name: 'Metro Pharma Distributors' }];
         }
         
-        // 2. Fetch products, linked distributor stock, and schemes from backend DB
+        // 2. Fetch linked distributor stock, product metadata, and schemes from backend DB
         const [rawProducts, distStockRows, schemes] = await Promise.all([
-          productService.loadProducts(),
+          productService.loadProducts().catch(() => []),
           distributorStockService.loadDistributorStock().catch(() => [] as DistributorStockRecord[]),
           schemeService.getAll().catch(() => []),
         ]);
 
-        const primaryDistributor = distStockRows[0]
-          ? { code: distStockRows[0].stockistCode || primaryFromMasterCode(resolvedDistributors), name: distStockRows[0].stockistName || 'Linked Distributor' }
-          : (resolvedDistributors[0] || { code: '', name: 'Linked Distributor' });
-
-        function primaryFromMasterCode(list: { code: string; name: string }[]) {
-          return list[0]?.code || '';
-        }
-
-        // Filter to active products
-        const activeProducts = rawProducts.filter(p =>
-          p.id && (p.status === 'Active' || p.status === 'Published' || !p.status)
+        // Filter to products present in linked distributor stock and enabled for retailer visibility
+        const assignedCodes = new Set(
+          resolvedDistributors.map(d => String(d.code || '').trim().toLowerCase()).filter(Boolean)
         );
+        const hasAssignedMatch = assignedCodes.size > 0 && distStockRows.some(
+          ds => assignedCodes.has(String(ds.stockistCode || '').trim().toLowerCase())
+        );
+
+        const scopedDistStock = distStockRows.filter((ds) => {
+          if (ds.isAvailableForOrdering === false) return false;
+          if (hasAssignedMatch) {
+            return assignedCodes.has(String(ds.stockistCode || '').trim().toLowerCase());
+          }
+          return true;
+        });
+
+        // Update assigned distributors list from actual distributor stock records
+        const distMap = new Map<string, { code: string; name: string }>();
+        scopedDistStock.forEach((ds) => {
+          const code = ds.stockistCode || `DIST-${ds.stockistId}`;
+          if (!distMap.has(code)) {
+            distMap.set(code, { code, name: ds.stockistName || 'Linked Distributor' });
+          }
+        });
+        setAssignedDistributors(
+          distMap.size > 0 ? Array.from(distMap.values()) : resolvedDistributors
+        );
+
+        const productByCode = new Map<string, any>();
+        const productById = new Map<number, any>();
+        (rawProducts || []).forEach((p: any) => {
+          if (p.code) productByCode.set(String(p.code).trim().toUpperCase(), p);
+          if (p.id) productById.set(Number(p.id), p);
+        });
+
+        // Group distributor stock by (distributor, product) so every product in distributor stock shows once with summed quantity
+        const groupedStock = new Map<string, {
+          ds: DistributorStockRecord;
+          totalQty: number;
+          batches: string[];
+        }>();
+
+        scopedDistStock.forEach((ds) => {
+          const distKey = ds.stockistCode || String(ds.stockistId || '');
+          const prodKey = (ds.productCode || '').trim().toUpperCase() || String(ds.productId);
+          const key = `${distKey}__${prodKey}`;
+          const existing = groupedStock.get(key);
+          const qty = Math.max(0, Number(ds.availableQty) || 0);
+
+          if (existing) {
+            existing.totalQty += qty;
+            if (ds.batchNo && ds.batchNo !== '—' && !existing.batches.includes(ds.batchNo)) {
+              existing.batches.push(ds.batchNo);
+            }
+          } else {
+            groupedStock.set(key, {
+              ds,
+              totalQty: qty,
+              batches: ds.batchNo && ds.batchNo !== '—' ? [ds.batchNo] : [],
+            });
+          }
+        });
 
         const mappedProducts: Product[] = [];
 
-        activeProducts.forEach((product) => {
-          // Stock calculation from linked distributor's DistributorStock
-          const matchingDistStock = distStockRows.filter(
-            (ds) => ds.productCode === product.code || Number(ds.productId) === Number(product.id)
-          );
-          const availStock = matchingDistStock.reduce(
-            (sum, ds) => sum + Math.max(0, Number(ds.availableQty) || 0),
-            0
-          );
+        groupedStock.forEach(({ ds, totalQty, batches }) => {
+          const product =
+            productByCode.get(String(ds.productCode || '').trim().toUpperCase()) ||
+            productById.get(Number(ds.productId));
 
-          // Stock warnings
-          const lowLimit = product.reorderLevel ? parseInt(product.reorderLevel, 10) : 50;
+          if (product && product.status && product.status !== 'Active' && product.status !== 'Published') {
+            return;
+          }
+
+          const availStock = totalQty;
+          const lowLimit = ds.reorderLevel || (product?.reorderLevel ? parseInt(product.reorderLevel, 10) : 50);
           let computedStatus: Product['status'] = 'Available';
           if (availStock <= 0) {
             computedStatus = 'Out Of Stock';
@@ -162,9 +211,18 @@ export default function ProductCatalog() {
             computedStatus = 'Low Stock';
           }
 
+          const prodCode = ds.productCode || product?.code || 'N/A';
+          const prodCategory = (ds.category && ds.category !== 'General') ? ds.category : (product?.category || ds.category || 'General');
+
           // Find active scheme applicable to product
           const linkedScheme = schemes?.find((s: any) => {
-            const isLinked = s.id === product.scheme || s.name === product.scheme || s.schemeCode === product.scheme || s.applicableSelection === product.code;
+            const isLinked =
+              (s.productId !== undefined && Number(s.productId) === Number(ds.productId)) ||
+              (product?.scheme && (s.id === product.scheme || s.name === product.scheme || s.schemeCode === product.scheme)) ||
+              (s.applicableTo === 'Product' && typeof s.applicableSelection === 'string' && s.applicableSelection.includes(prodCode)) ||
+              (s.applicableTo === 'Category' && typeof s.applicableSelection === 'string' && s.applicableSelection.includes(prodCategory)) ||
+              s.applicableTo === 'All Products' ||
+              s.applicableSelection === prodCode;
             if (!isLinked) return false;
             if (s.status && s.status !== 'Active') return false;
 
@@ -183,33 +241,48 @@ export default function ProductCatalog() {
             return true;
           });
 
-          const ptrNum = parseFloat(product.ptr || product.sellingPrice || '') || (parseFloat(product.mrp || '0') * 0.8) || 10;
-          const mrpNum = parseFloat(product.mrp || '0') || (ptrNum * 1.25);
+          const ptrNum =
+            (ds.ptr > 0 ? ds.ptr : 0) ||
+            parseFloat(product?.ptr || product?.sellingPrice || '') ||
+            (ds.mrp > 0 ? ds.mrp * 0.8 : 0) ||
+            (parseFloat(product?.mrp || '0') * 0.8) ||
+            0;
+          const mrpNum =
+            (ds.mrp > 0 ? ds.mrp : 0) ||
+            parseFloat(product?.mrp || '0') ||
+            (ptrNum * 1.25);
+
+          const packSize =
+            (ds.packType && ds.packType !== 'Pack')
+              ? ds.packType
+              : product?.packingType
+                ? `${product.packingType} (${product.unitsPerPack || 10}s)`
+                : `${product?.unitsPerPack || 10} Units`;
 
           mappedProducts.push({
-            id: String(product.id),
-            code: product.code || 'N/A',
-            name: product.name || 'Unnamed Product',
-            category: product.category || 'General',
-            brand: product.brandName || product.manufacturer || 'General Pharma',
-            packSize: product.packingType ? `${product.packingType} (${product.unitsPerPack || 10}s)` : `${product.unitsPerPack || 10} Units`,
-            baseUnit: product.packingType || 'Pack',
-            unitsPerPack: String(product.unitsPerPack || '10'),
+            id: ds.id || String(ds.productId),
+            code: prodCode,
+            name: ds.productName || product?.name || 'Unnamed Product',
+            category: prodCategory,
+            brand: product?.brandName || product?.manufacturer || 'General Pharma',
+            packSize,
+            baseUnit: product?.packingType || 'Pack',
+            unitsPerPack: String(product?.unitsPerPack || '10'),
             mrp: `₹ ${mrpNum.toFixed(2)}`,
             ptr: `₹ ${ptrNum.toFixed(2)}`,
-            scheme: linkedScheme ? linkedScheme.name : (product.scheme && product.scheme !== 'No Scheme' ? product.scheme : null),
+            scheme: linkedScheme ? linkedScheme.name : (product?.scheme && product.scheme !== 'No Scheme' ? product.scheme : null),
             stock: `${availStock.toLocaleString()} Units`,
             status: computedStatus,
             schemeType: linkedScheme?.type || 'N/A',
             schemeValidFrom: linkedScheme?.validFrom || 'N/A',
             schemeValidTo: linkedScheme?.validTo || 'N/A',
             schemeDescription: linkedScheme?.remarks || linkedScheme?.description || 'No promotional conditions found.',
-            distributorCode: matchingDistStock[0]?.stockistCode || primaryDistributor.code,
-            distributorName: matchingDistStock[0]?.stockistName || primaryDistributor.name,
-            inventoryRecordId: matchingDistStock[0]?.id || String(product.id),
-            productId: String(product.id),
-            batchNumber: matchingDistStock[0]?.batchNo || '—',
-            warehouseCode: matchingDistStock[0]?.stockistCode || ''
+            distributorCode: ds.stockistCode || resolvedDistributors[0]?.code || '',
+            distributorName: ds.stockistName || resolvedDistributors[0]?.name || 'Linked Distributor',
+            inventoryRecordId: ds.id,
+            productId: String(ds.productId || product?.id || ''),
+            batchNumber: batches.length > 0 ? batches.join(', ') : (ds.batchNo || '—'),
+            warehouseCode: ds.stockistCode || ''
           });
         });
 
