@@ -7,6 +7,7 @@ import { generateInvoicePdf } from '../../documents/generators/pdfGenerator';
 import { billingService } from '../../services/billingService';
 import { paymentService } from '../../services/paymentService';
 import { retailerOrderService } from '../../services/retailerOrderService';
+import { apiRequest } from '../../services/apiClient';
 
 import {
   PageHeader, FilterBar, SearchInput, SelectFilter, ActionButton,
@@ -153,7 +154,12 @@ export default function RetailerOrders() {
 
   // 5. Get dynamic Order status from other modules (Invoice & Dispatch)
   const getOrderCurrentStatus = (order: RetailerOrder): OrderStatus => {
-    if (order.status === 'Pending Approval' || order.status === 'Rejected') {
+    if (
+      order.status === 'Pending Approval' ||
+      order.status === 'Rejected' ||
+      order.status === 'Dispatched' ||
+      order.status === 'Delivered'
+    ) {
       return order.status;
     }
 
@@ -422,6 +428,67 @@ export default function RetailerOrders() {
         console.warn("Could not sync invoice status to backend API:", err);
       });
     }
+
+    // Sync linked Outbound Dispatch History entry so it persists across refreshes
+    const ordSeq = String(order.orderNo || order.id).replace(/[^0-9]/g, '').slice(-6) || String(order.id);
+    const dispatchNo = `INV-OUT-${ordSeq}`;
+    const effectiveDistCode = order.distributorCode || loggedInDistributorCode || 'DIST-001';
+    const historyItems = (order.items || []).map((it: any) => ({
+      ...it,
+      dispatchQty: it.quantity,
+      allocatedBatch: '-',
+      retailerCode: order.retailerCode,
+      distributorCode: effectiveDistCode,
+    }));
+
+    try {
+      const existingOutbounds = JSON.parse(localStorage.getItem('pharma_erp_outbound_dispatches') || '[]');
+      const arr = Array.isArray(existingOutbounds) ? existingOutbounds : [];
+      if (!arr.some((d: any) => d.orderNo === order.orderNo || d.dispatchNo === dispatchNo)) {
+        arr.unshift({
+          id: dispatchNo,
+          dispatchNo,
+          orderNo: order.orderNo,
+          distributorCode: effectiveDistCode,
+          retailerName: order.retailerName || 'Retailer',
+          retailerCode: order.retailerCode || '',
+          dispatchDate: invoiceDate,
+          transporterName: 'Direct / Invoice Dispatch',
+          lrNumber: nextInvoiceNo,
+          invoiceNo: nextInvoiceNo,
+          deliveryChallan: `DC-OUT-${ordSeq}`,
+          dispatchStatus: 'Invoice Generated',
+          items: historyItems,
+          milestones: [
+            { status: 'Order Approved', completed: true, date: order.date, location: 'Distributor' },
+            { status: 'Invoice Generated', completed: true, date: invoiceDate, location: 'Distributor Billing' },
+          ],
+        });
+        localStorage.setItem('pharma_erp_outbound_dispatches', JSON.stringify(arr));
+      }
+    } catch (e) {}
+
+    apiRequest('/dispatches', {
+      method: 'POST',
+      bodyData: {
+        dispatchNo,
+        dispatchType: 'Outbound Dispatch',
+        orderId: order.orderNo,
+        customerName: order.retailerName || 'Retailer',
+        sourceWarehouse: effectiveDistCode,
+        totalItems: historyItems.length,
+        totalQuantity: historyItems.reduce((sum: number, i: any) => sum + (Number(i.quantity) || 0), 0),
+        quantity: historyItems.reduce((sum: number, i: any) => sum + (Number(i.quantity) || 0), 0),
+        dispatchDate: new Date().toISOString(),
+        status: 'Invoice Generated',
+        transporter: 'Direct / Invoice Dispatch',
+        lrNumber: nextInvoiceNo,
+        remarks: `Invoice ${nextInvoiceNo} generated for ${order.orderNo}`,
+        createdBy: authUser?.fullName || 'Distributor',
+        createdDate: invoiceDate,
+        products: historyItems,
+      },
+    }).catch(() => {});
   };
 
   const handleDownloadInvoice = (order: RetailerOrder) => {

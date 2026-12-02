@@ -18,8 +18,10 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { generateLRPdf } from '../../documents/generators/generateLRPdf';
 import { generatePODPdf } from '../../documents/generators/generatePODPdf';
+import { generateInvoicePdf } from '../../documents/generators/pdfGenerator';
 import { dispatchService } from '../../services/dispatchService';
 import { salesInvoiceService } from '../../services/salesInvoiceService';
+import { billingService } from '../../services/billingService';
 import { batchService } from '../../services/batchService';
 import { retailerOrderService } from '../../services/retailerOrderService';
 import { distributorStockService, type DistributorStockRecord } from '../../services/distributorStockService';
@@ -84,6 +86,38 @@ const formatCurrency = (amount: number) => {
   }).format(amount || 0);
 };
 
+const parseBatchExpiryDate = (raw?: string): Date | null => {
+  if (!raw || raw === '-' || raw === 'N/A') return null;
+  const trimmed = String(raw).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
+    const [y, m, d] = trimmed.slice(0, 10).split('-').map(Number);
+    return new Date(y, m - 1, d);
+  }
+  if (/^\d{2}-\d{2}-\d{4}$/.test(trimmed)) {
+    const [d, m, y] = trimmed.split('-').map(Number);
+    return new Date(y, m - 1, d);
+  }
+  if (/^\d{2}\/\d{2}$/.test(trimmed)) {
+    const [m, yy] = trimmed.split('/').map(Number);
+    return new Date(2000 + yy, m, 0);
+  }
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(trimmed)) {
+    const [d, m, y] = trimmed.split('/').map(Number);
+    return new Date(y, m - 1, d);
+  }
+  const parsed = new Date(trimmed);
+  if (isNaN(parsed.getTime())) return null;
+  return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+};
+
+const isBatchExpired = (raw?: string): boolean => {
+  const exp = parseBatchExpiryDate(raw);
+  if (!exp) return false;
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return exp < todayStart;
+};
+
 export default function DispatchTracking() {
   const [activeTab, setActiveTab] = useState<'inbound' | 'outbound'>('inbound');
 
@@ -118,6 +152,7 @@ export default function DispatchTracking() {
   const [distributorInventory, setDistributorInventory] = useState<any[]>([]);
   const [batchInventory, setBatchInventory] = useState<any[]>([]);
   const [salesInvoices, setSalesInvoices] = useState<any[]>([]);
+  const [billingInvoices, setBillingInvoices] = useState<any[]>([]);
   
   const [outboundSearch, setOutboundSearch] = useState('');
   const [outboundStatusFilter, setOutboundStatusFilter] = useState('');
@@ -188,8 +223,12 @@ export default function DispatchTracking() {
     }
 
     // Demo fallback for demo distributor user
-    if (user?.email === 'distributor@pharmaerp.com' || (user?.fullName || '').toLowerCase().includes('metro pharma')) {
-      return { name: 'Metro Pharma Distributors', code: 'DIST-001' };
+    if (
+      user?.email === 'distributor@pharmaerp.com' ||
+      (user?.fullName || '').toLowerCase().includes('metro pharma') ||
+      (user?.fullName || '').toLowerCase().includes('amit kumar')
+    ) {
+      return { name: user?.fullName || 'Metro Pharma Distributors', code: 'DIST-001' };
     }
 
     return { name: user?.fullName || 'Distributor', code: linkedCode };
@@ -210,18 +249,22 @@ export default function DispatchTracking() {
 
   const loadOutboundData = async () => {
     try {
-      const [apiOrders, backendDispatches, distStockRows, masterBatches, distList] = await Promise.all([
+      const [apiOrders, backendDispatches, distStockRows, masterBatches, distList, loadedBillingInvoices] = await Promise.all([
         retailerOrderService.getRetailerOrders().catch(() => []),
         dispatchService.getAll().catch(() => []),
         distributorStockService.loadDistributorStock().catch(() => [] as DistributorStockRecord[]),
         batchService.loadBatches().catch(() => []),
         distributorMasterService.load().catch(() => distributorMasterService.getAll()),
+        billingService.loadInvoices().catch(() => billingService.getInvoices()),
         retailerMasterService.fetchFromApi().catch(() => retailerMasterService.getAll()),
       ]);
 
       if (Array.isArray(distList) && distList.length > 0) {
         setDistributorsMaster(distList);
       }
+
+      const currentSalesInvoices = salesInvoiceService.getAll();
+      const currentBillingInvoices = Array.isArray(loadedBillingInvoices) ? loadedBillingInvoices : [];
 
       // 1. Combine backend Outbound Dispatches + localStorage outbound dispatches
       let localOutbounds: any[] = [];
@@ -233,7 +276,11 @@ export default function DispatchTracking() {
       }
 
       const apiOutbounds = (backendDispatches || [])
-        .filter((d: any) => d.dispatchType === 'Outbound Dispatch' || String(d.dispatchNo || '').startsWith('DISP-OUT-'))
+        .filter((d: any) =>
+          d.dispatchType === 'Outbound Dispatch' ||
+          String(d.dispatchNo || '').startsWith('DISP-OUT-') ||
+          String(d.dispatchNo || '').startsWith('INV-OUT-')
+        )
         .map((d: any) => {
           const itemsArr = Array.isArray(d.products) ? d.products : [];
           const localMatch = localOutbounds.find((ld: any) => ld.dispatchNo === d.dispatchNo || ld.orderNo === d.orderId);
@@ -271,7 +318,7 @@ export default function DispatchTracking() {
         });
 
       const seenDispatchNos = new Set(apiOutbounds.map((d: any) => d.dispatchNo));
-      const mergedOutbounds = [
+      const mergedOutbounds: any[] = [
         ...apiOutbounds,
         ...localOutbounds.filter((ld: any) => ld.dispatchNo && !seenDispatchNos.has(ld.dispatchNo)),
       ];
@@ -282,6 +329,13 @@ export default function DispatchTracking() {
           .filter((d: any) => d.dispatchStatus !== 'Cancelled' && d.orderNo)
           .map((d: any) => d.orderNo)
       );
+
+      const hasGeneratedInvoiceForOrder = (ordId: string, ordNo: string) => {
+        return (
+          currentBillingInvoices.some((inv: any) => String(inv.id) === String(ordId) || (inv as any).orderNo === ordNo) ||
+          currentSalesInvoices.some((inv: any) => inv.orderNo === ordNo)
+        );
+      };
 
       const apiMappedOrders = (apiOrders || [])
         .filter((item: any) => {
@@ -296,10 +350,12 @@ export default function DispatchTracking() {
             item.retailer?.code === 'RET-001' ||
             (item.retailer?.name && item.retailer.name.toLowerCase().includes('arun'));
 
-          const baseStatus = mapOrderStatus(item.status);
-          const effectiveStatus = dispatchedOrderNos.has(item.orderNumber) && baseStatus === 'Approved'
-            ? 'Dispatched'
-            : baseStatus;
+          let effectiveStatus = mapOrderStatus(item.status);
+          if (dispatchedOrderNos.has(item.orderNumber) && ['Approved', 'Invoice Generated'].includes(effectiveStatus)) {
+            effectiveStatus = 'Dispatched';
+          } else if (effectiveStatus === 'Approved' && hasGeneratedInvoiceForOrder(String(item.id), item.orderNumber)) {
+            effectiveStatus = 'Invoice Generated';
+          }
 
           return {
             id: String(item.id),
@@ -345,22 +401,70 @@ export default function DispatchTracking() {
           const ordKey = o.orderNo || o.orderId;
           return ordKey && !apiOrderSet.has(ordKey) && !['ro1', 'ro2', 'ro3', 'ro4', 'ro5'].includes(o.id);
         })
-        .map((o: any) => ({
-          ...o,
-          orderId: o.orderId || o.orderNo,
-          orderNo: o.orderNo || o.orderId,
-          status: mapOrderStatus(o.status),
-          totalAmount: Number(o.totalAmount ?? o.netAmount ?? o.amount ?? 0),
-          items: Array.isArray(o.items)
-            ? o.items.map((it: any, idx: number) => ({
-                ...it,
-                id: String(it.id || `${o.id}-${idx}`),
-                ptr: Number(it.ptr ?? it.rate ?? 0),
-              }))
-            : [],
-        }));
+        .map((o: any) => {
+          const ordNo = o.orderNo || o.orderId;
+          let st = mapOrderStatus(o.status);
+          if (dispatchedOrderNos.has(ordNo) && ['Approved', 'Invoice Generated'].includes(st)) {
+            st = 'Dispatched';
+          } else if (st === 'Approved' && hasGeneratedInvoiceForOrder(String(o.id), ordNo)) {
+            st = 'Invoice Generated';
+          }
+          return {
+            ...o,
+            orderId: ordNo,
+            orderNo: ordNo,
+            status: st,
+            totalAmount: Number(o.totalAmount ?? o.netAmount ?? o.amount ?? 0),
+            items: Array.isArray(o.items)
+              ? o.items.map((it: any, idx: number) => ({
+                  ...it,
+                  id: String(it.id || `${o.id}-${idx}`),
+                  ptr: Number(it.ptr ?? it.rate ?? 0),
+                }))
+              : [],
+          };
+        });
 
       const combinedOrders = [...apiMappedOrders, ...localOnlyOrders];
+
+      // 2b. Ensure Invoice Generated / Dispatched / Delivered orders always appear in Dispatch History (even after refresh)
+      const existingHistoryOrderNos = new Set(
+        mergedOutbounds.filter((d: any) => d.orderNo).map((d: any) => d.orderNo)
+      );
+      combinedOrders.forEach((ord: any) => {
+        if (['Invoice Generated', 'Dispatched', 'Delivered'].includes(ord.status) && !existingHistoryOrderNos.has(ord.orderId)) {
+          const matchedBillingInv = currentBillingInvoices.find(
+            (inv: any) => String(inv.id) === String(ord.id) || (inv as any).orderNo === ord.orderId
+          );
+          const matchedSalesInv = currentSalesInvoices.find((inv: any) => inv.orderNo === ord.orderId);
+          const invDate = matchedBillingInv?.date || matchedSalesInv?.date || (ord.date ? String(ord.date).split('T')[0] : new Date().toISOString().split('T')[0]);
+          const ordSeq = String(ord.orderId || ord.id).replace(/[^0-9]/g, '').slice(-6) || String(ord.id);
+
+          mergedOutbounds.push({
+            id: `hist-${ord.id}`,
+            dispatchNo: matchedSalesInv?.dispatchNo || `DSP-OUT-${ordSeq}`,
+            orderNo: ord.orderId,
+            distributorCode: ord.distributorCode || 'DIST-001',
+            retailerName: ord.retailerName || 'Retailer',
+            retailerCode: ord.retailerCode || '',
+            dispatchDate: invDate,
+            transporterName: 'Direct / Invoice Dispatch',
+            lrNumber: matchedBillingInv?.invoiceNo || matchedSalesInv?.invoiceNo || '-',
+            dispatchStatus: ord.status === 'Delivered' ? 'Delivered' : ord.status === 'Dispatched' ? 'Dispatched' : 'Invoice Generated',
+            deliveryChallan: `DC-OUT-${ordSeq}`,
+            invoiceNo: matchedBillingInv?.invoiceNo || matchedSalesInv?.invoiceNo || '',
+            items: (ord.items || []).map((it: any) => ({
+              ...it,
+              dispatchQty: it.quantity,
+              allocatedBatch: '-',
+            })),
+            milestones: [
+              { status: 'Order Approved', completed: true, date: getDDMMYYYY(ord.date), location: 'Distributor' },
+              { status: ord.status, completed: true, date: getDDMMYYYY(invDate), location: 'Distributor Billing' },
+            ],
+          });
+        }
+      });
 
       // 3. Map Distributor Stock & Batches from distributorStockService
       const mappedInventory = (distStockRows || []).map((ds: DistributorStockRecord) => ({
@@ -377,33 +481,39 @@ export default function DispatchTracking() {
         mrp: ds.mrp,
       }));
 
-      const mappedBatches = (distStockRows || [])
+      const mappedBatches: any[] = [];
+
+      (distStockRows || [])
         .filter((ds: DistributorStockRecord) => Number(ds.availableQty) > 0)
-        .map((ds: DistributorStockRecord) => {
+        .forEach((ds: DistributorStockRecord) => {
           const matchedMasterBatch = (masterBatches || []).find(
             (mb: any) =>
               (ds.batchNo && ds.batchNo !== '—' && mb.batchNo === ds.batchNo) ||
               (mb.productCode === ds.productCode && mb.status === 'Active')
           );
-          const rawExpiry = ds.expiryDate || matchedMasterBatch?.expDate || '2099-12-31';
-          const normalizedExpiry = rawExpiry.includes('T') ? rawExpiry.split('T')[0] : rawExpiry;
-          return {
+          const rawExpStr = String(ds.expiryDate || matchedMasterBatch?.expDate || '2099-12-31');
+          const normalizedExpiry = rawExpStr.includes('T') ? rawExpStr.split('T')[0] : rawExpStr;
+          const batchNum = ds.batchNo && ds.batchNo !== '—' ? ds.batchNo : (matchedMasterBatch?.batchNo || `STK-${ds.productCode}`);
+          const distCode = ds.stockistCode || 'DIST-001';
+
+          mappedBatches.push({
             id: ds.id,
             productId: ds.productId,
             productCode: ds.productCode,
-            distributorCode: ds.stockistCode || 'DIST-001',
-            batchNumber: ds.batchNo && ds.batchNo !== '—' ? ds.batchNo : `STK-${ds.productCode}`,
+            distributorCode: distCode,
+            batchNumber: batchNum,
             manufacturingDate: matchedMasterBatch?.mfgDate ? String(matchedMasterBatch.mfgDate).split('T')[0] : '-',
             expiryDate: normalizedExpiry,
             quantity: Math.max(0, Number(ds.availableQty) || 0),
-          };
+          });
         });
 
       setRetailerOrders(combinedOrders);
       setOutboundDispatches(mergedOutbounds);
       setDistributorInventory(mappedInventory);
       setBatchInventory(mappedBatches);
-      setSalesInvoices(salesInvoiceService.getAll());
+      setSalesInvoices(currentSalesInvoices);
+      setBillingInvoices(currentBillingInvoices);
     } catch (e) {
       console.error("Failed to load outbound data", e);
     }
@@ -509,6 +619,18 @@ export default function DispatchTracking() {
   }, [activeTab]);
 
   useEffect(() => {
+    const syncOutbound = () => {
+      loadOutboundData();
+    };
+    window.addEventListener('invoicesUpdated', syncOutbound);
+    window.addEventListener('retailerOrdersUpdated', syncOutbound);
+    return () => {
+      window.removeEventListener('invoicesUpdated', syncOutbound);
+      window.removeEventListener('retailerOrdersUpdated', syncOutbound);
+    };
+  }, []);
+
+  useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
         setShowExportDropdown(false);
@@ -571,14 +693,17 @@ export default function DispatchTracking() {
     return retailerOrders
       .filter((order) => {
         if (dispatchedOrderNos.has(order.orderId)) return false;
+        const hasInvoice =
+          billingInvoices.some((inv: any) => String(inv.id) === String(order.id) || (inv as any).orderNo === order.orderId) ||
+          salesInvoices.some((inv: any) => inv.orderNo === order.orderId);
+        if (hasInvoice) return false;
         const distMatches =
           isSuperAdmin ||
           !loggedInDistributor.code ||
           !order.distributorCode ||
           order.distributorCode === loggedInDistributor.code ||
           order.distributorId === loggedInDistributor.code;
-        const statusEligible = order.status === 'Approved' || order.status === 'Invoice Generated';
-        return distMatches && statusEligible;
+        return distMatches && order.status === 'Approved';
       })
       .filter((order) => {
         if (!outboundSearch) return true;
@@ -589,7 +714,7 @@ export default function DispatchTracking() {
           order.retailerCode?.toLowerCase().includes(term)
         );
       });
-  }, [retailerOrders, outboundDispatches, outboundSearch, loggedInDistributor, isSuperAdmin]);
+  }, [retailerOrders, outboundDispatches, billingInvoices, salesInvoices, outboundSearch, loggedInDistributor, isSuperAdmin]);
 
   const outboundHistoryData = useMemo(() => {
     return outboundDispatches
@@ -621,7 +746,9 @@ export default function DispatchTracking() {
       case 'In Transit': case 'Out For Delivery': case 'Dispatched': return 'info';
       case 'Packed': case 'Pending Dispatch': return 'secondary';
       case 'Delayed': case 'Cancelled': return 'danger';
-      case 'Approved': return 'info';
+      case 'Approved':
+      case 'Invoice Generated':
+        return 'info';
       default: return 'neutral';
     }
   };
@@ -734,9 +861,8 @@ export default function DispatchTracking() {
 
     const newAllocations: Record<string, any> = {};
     if (order.items) {
-      const today = new Date().toISOString().split('T')[0];
       order.items.forEach((item: any) => {
-        const itemBatches = batchInventory.filter((b) => {
+        const allProductBatches = batchInventory.filter((b) => {
           const prodMatch =
             (item.productCode && b.productCode === item.productCode) ||
             (item.productId && Number(b.productId) === Number(item.productId));
@@ -745,11 +871,18 @@ export default function DispatchTracking() {
             !loggedInDistributor.code ||
             !b.distributorCode ||
             b.distributorCode === loggedInDistributor.code;
-          return prodMatch && distMatch && b.quantity > 0 && (!b.expiryDate || b.expiryDate >= today);
+          return prodMatch && distMatch && b.quantity > 0;
         });
 
-        if (itemBatches.length > 0) {
-          const selectedBatch = [...itemBatches].sort((a, b) => (a.expiryDate > b.expiryDate ? 1 : -1))[0];
+        const unexpiredBatches = allProductBatches.filter((b) => !isBatchExpired(b.expiryDate));
+        const candidateBatches = unexpiredBatches.length > 0 ? unexpiredBatches : allProductBatches;
+
+        if (candidateBatches.length > 0) {
+          const selectedBatch = [...candidateBatches].sort((a, b) => {
+            const timeA = parseBatchExpiryDate(a.expiryDate)?.getTime() ?? Number.MAX_SAFE_INTEGER;
+            const timeB = parseBatchExpiryDate(b.expiryDate)?.getTime() ?? Number.MAX_SAFE_INTEGER;
+            return timeA - timeB;
+          })[0];
           newAllocations[item.id] = {
             batchId: selectedBatch.id,
             batchNo: selectedBatch.batchNumber,
@@ -1219,7 +1352,7 @@ export default function DispatchTracking() {
     const roundOff = grandTotal - rawTotal;
     
     try {
-      salesInvoiceService.createSalesInvoice({
+      const createdSalesInvoice = salesInvoiceService.createSalesInvoice({
         date: new Date().toISOString().split('T')[0],
         paymentStatus: 'Pending',
         dispatchNo: dispatchRecord.dispatchNo,
@@ -1239,9 +1372,43 @@ export default function DispatchTracking() {
         roundOff,
         grandTotal
       });
-      
+
+      billingService.saveInvoice({
+        id: String(order.id || createdSalesInvoice.id),
+        invoiceNo: createdSalesInvoice.invoiceNo,
+        customerId: String(retInfo.id || retInfo.code || '25'),
+        customerName: retInfo.name || dispatchRecord.retailerName || 'Retailer',
+        date: new Date().toISOString().split('T')[0],
+        dueDate: createdSalesInvoice.dueDate,
+        items: invoiceItems.map((it: any) => ({
+          id: it.id,
+          productId: it.productCode,
+          productCode: it.productCode,
+          productName: it.productName,
+          batchNo: it.batchNumber,
+          qty: it.qty,
+          freeQty: 0,
+          ptr: it.ptr,
+          mrp: it.mrp,
+          discountPercent: it.discount,
+          gstPercent: it.gst,
+          total: it.amount,
+          stock: 9999,
+        })),
+        subTotal: taxableAmount,
+        cgstTotal: totalGst / 2,
+        sgstTotal: totalGst / 2,
+        igstTotal: 0,
+        grandTotal,
+        paymentMode: 'Credit',
+        status: 'Unpaid',
+      });
+
+      window.dispatchEvent(new Event('invoicesUpdated'));
+
       // Refresh invoices
       setSalesInvoices(salesInvoiceService.getAll());
+      setBillingInvoices(billingService.getInvoices());
       alert("Invoice generated successfully!");
       
     } catch (e: any) {
@@ -1304,22 +1471,61 @@ export default function DispatchTracking() {
       key: 'actions',
       label: 'Actions',
       render: (row) => {
-        const invoice = salesInvoices.find(inv => inv.dispatchNo === row.dispatchNo);
+        const salesInv = salesInvoices.find(inv => inv.dispatchNo === row.dispatchNo || inv.orderNo === row.orderNo);
+        const linkedOrder = retailerOrders.find(o => o.orderId === row.orderNo);
+        const billingInv = !salesInv
+          ? billingInvoices.find(inv =>
+              (row.invoiceNo && inv.invoiceNo === row.invoiceNo) ||
+              (linkedOrder && String(inv.id) === String(linkedOrder.id)) ||
+              ((inv as any).orderNo && (inv as any).orderNo === row.orderNo)
+            )
+          : null;
+
+        const handleDownload = () => {
+          if (salesInv) {
+            salesInvoiceService.downloadInvoice(salesInv.invoiceNo, 'Distributor');
+          } else if (billingInv) {
+            generateInvoicePdf(
+              {
+                ...billingInv,
+                retailer: billingInv.customerName,
+                retailerCode: linkedOrder?.retailerCode || row.retailerCode || '',
+                subtotal: billingInv.subTotal,
+                gstAmount: (billingInv.cgstTotal || 0) + (billingInv.sgstTotal || 0) + (billingInv.igstTotal || 0),
+                netAmount: billingInv.grandTotal,
+                items: (billingInv.items || []).map((it: any) => ({
+                  description: it.productName,
+                  productCode: it.productCode,
+                  quantity: it.qty,
+                  rate: it.ptr,
+                  gstPct: it.gstPercent,
+                  amount: it.total,
+                })),
+              },
+              'Distributor'
+            );
+          }
+        };
+
         return (
           <div className="flex items-center gap-2" onClick={e => e.stopPropagation()}>
             <ActionButton variant="ghost" onClick={() => setViewOutboundDispatch(row)} icon={<Eye className="w-4 h-4" />}>
               View Dispatch
             </ActionButton>
             
-            {invoice ? (
+            {salesInv ? (
               <>
-                <button onClick={() => salesInvoiceService.downloadInvoice(invoice.invoiceNo, 'Distributor')} className="text-slate-400 hover:text-[#163c78] transition-colors p-1 flex items-center" title="Download Invoice">
+                <button onClick={handleDownload} className="text-slate-400 hover:text-[#163c78] transition-colors p-1 flex items-center" title="Download Invoice">
                   <Download className="w-4 h-4" />
                 </button>
-                <button onClick={() => salesInvoiceService.printInvoice(invoice.invoiceNo, 'Distributor')} className="text-slate-400 hover:text-slate-900 transition-colors p-1 flex items-center" title="Print Invoice">
+                <button onClick={() => salesInvoiceService.printInvoice(salesInv.invoiceNo, 'Distributor')} className="text-slate-400 hover:text-slate-900 transition-colors p-1 flex items-center" title="Print Invoice">
                   <Printer className="w-4 h-4" />
                 </button>
               </>
+            ) : billingInv ? (
+              <button onClick={handleDownload} className="text-slate-400 hover:text-[#163c78] transition-colors p-1 flex items-center" title="Download Invoice">
+                <Download className="w-4 h-4" />
+              </button>
             ) : (
               <button 
                 onClick={() => handleGenerateInvoice(row)} 
@@ -1524,12 +1730,12 @@ export default function DispatchTracking() {
                     value={outboundStatusFilter}
                     onChange={setOutboundStatusFilter}
                     options={[
-                      { label: 'All Statuses', value: '' },
+                      { label: 'Invoice Generated', value: 'Invoice Generated' },
                       { label: 'Dispatched', value: 'Dispatched' },
                       { label: 'Delivered', value: 'Delivered' },
                       { label: 'Cancelled', value: 'Cancelled' },
                     ]}
-                    placeholder="Status"
+                    placeholder="All Statuses"
                   />
                 </>
               )}
@@ -1953,18 +2159,26 @@ export default function DispatchTracking() {
                     const currentDispatchQty = allocationData[item.id]?.dispatchQty || 0;
                     const remaining = maxAvailable - currentDispatchQty;
 
-                    const todayStr = new Date().toISOString().split('T')[0];
-                    const validBatches = batchInventory.filter((b) => {
-                      const prodMatch =
-                        (item.productCode && b.productCode === item.productCode) ||
-                        (item.productId && Number(b.productId) === Number(item.productId));
-                      const distMatch =
-                        isSuperAdmin ||
-                        !loggedInDistributor.code ||
-                        !b.distributorCode ||
-                        b.distributorCode === loggedInDistributor.code;
-                      return prodMatch && distMatch && b.quantity > 0 && (!b.expiryDate || b.expiryDate >= todayStr);
-                    });
+                    const productBatches = batchInventory
+                      .filter((b) => {
+                        const prodMatch =
+                          (item.productCode && b.productCode === item.productCode) ||
+                          (item.productId && Number(b.productId) === Number(item.productId));
+                        const distMatch =
+                          isSuperAdmin ||
+                          !loggedInDistributor.code ||
+                          !b.distributorCode ||
+                          b.distributorCode === loggedInDistributor.code;
+                        return prodMatch && distMatch && b.quantity > 0;
+                      })
+                      .sort((a, b) => {
+                        const timeA = parseBatchExpiryDate(a.expiryDate)?.getTime() ?? Number.MAX_SAFE_INTEGER;
+                        const timeB = parseBatchExpiryDate(b.expiryDate)?.getTime() ?? Number.MAX_SAFE_INTEGER;
+                        return timeA - timeB;
+                      });
+                    const unexpiredBatches = productBatches.filter((b) => !isBatchExpired(b.expiryDate));
+                    const validBatches = unexpiredBatches.length > 0 ? unexpiredBatches : productBatches;
+                    const showingExpiredOnly = productBatches.length > 0 && unexpiredBatches.length === 0;
 
                     return (
                       <div key={item.id} className="p-5 hover:bg-slate-50/30 transition-colors">
@@ -2015,9 +2229,14 @@ export default function DispatchTracking() {
                             >
                               <option value="">-- Select Valid Batch --</option>
                               {validBatches.map(b => (
-                                <option key={b.id} value={b.id}>{b.batchNumber} - Qty: {b.quantity} (Exp: {b.expiryDate})</option>
+                                <option key={b.id} value={b.id}>
+                                  {b.batchNumber} - Qty: {b.quantity} (Exp: {b.expiryDate || 'N/A'}{isBatchExpired(b.expiryDate) ? ' - Expired' : ''})
+                                </option>
                               ))}
                             </select>
+                            {showingExpiredOnly && (
+                              <p className="text-[11px] text-amber-600 mt-1">Only expired batch stock found — verify expiry before dispatch.</p>
+                            )}
                           </div>
                           
                           <div>
