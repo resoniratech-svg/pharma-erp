@@ -1,108 +1,96 @@
 const prisma = require("../../config/db");
+const {
+  MR_INCLUDE,
+  parseOptionalDate,
+  parseVisitDateTime,
+  incrementMonthlyVisitTarget,
+} = require("../../utils/visitHelpers");
+
+const VISIT_INCLUDE = {
+  mr: MR_INCLUDE,
+  chemist: true,
+  stockist: true,
+};
 
 const createChemistVisitRepo = async (data) => {
+  const visitDate = parseVisitDateTime(data.visitDate, data.visitTime);
+  const partyType = String(data.partyType || "CHEMIST").toUpperCase() === "STOCKIST" ? "STOCKIST" : "CHEMIST";
+
   const visit = await prisma.chemistVisit.create({
-    data,
-    include: {
-      mr: true,
-      chemist: true,
+    data: {
+      mrId: Number(data.mrId),
+      chemistId: partyType === "CHEMIST" && data.chemistId ? Number(data.chemistId) : null,
+      stockistId: partyType === "STOCKIST" && data.stockistId ? Number(data.stockistId) : null,
+      partyType,
+      visitDate,
+      visitTime: data.visitTime ? String(data.visitTime).trim() : null,
+      visitType: data.visitType ? String(data.visitType).trim() : "Routine Visit",
+      stockCheck: data.stockCheck ? String(data.stockCheck).trim() : "Pending",
+      quantity: data.quantity ? String(data.quantity).trim() : null,
+      status: data.status ? String(data.status).trim() : "Completed",
+      remarks: data.remarks || "",
+      productsDiscussed: data.productsDiscussed || "",
+      orderValue: data.orderValue !== undefined && data.orderValue !== null && data.orderValue !== ""
+        ? Number(data.orderValue) || 0
+        : 0,
+      latitude: data.latitude !== undefined && data.latitude !== null && data.latitude !== "" ? Number(data.latitude) : null,
+      longitude: data.longitude !== undefined && data.longitude !== null && data.longitude !== "" ? Number(data.longitude) : null,
+      nextFollowUpDate: parseOptionalDate(data.nextFollowUpDate || data.nextFollowUp),
     },
+    include: VISIT_INCLUDE,
   });
 
-  // Automatically increment achieved target count
-  try {
-    const now = new Date(visit.visitDate || visit.createdAt || new Date());
-    const month = now.getMonth() + 1; // 1-indexed
-    const year = now.getFullYear();
-    await prisma.target.updateMany({
-      where: {
-        mrId: Number(visit.mrId),
-        month,
-        year,
-      },
-      data: {
-        achievedChemistVisits: { increment: 1 }
-      }
-    });
-  } catch (err) {
-    console.error("Failed to increment chemist target achievement:", err);
-  }
-
+  await incrementMonthlyVisitTarget(prisma, visit.mrId, visit.visitDate, "achievedChemistVisits");
   return visit;
 };
 
-const getAllChemistVisitsRepo = async () => {
+const getAllChemistVisitsRepo = async (partyType = null) => {
+  const where = partyType ? { partyType: String(partyType).toUpperCase() } : {};
   return prisma.chemistVisit.findMany({
-    include: {
-      mr: true,
-      chemist: true,
-    },
-    orderBy: {
-      visitDate: "desc",
-    },
+    where,
+    include: VISIT_INCLUDE,
+    orderBy: { visitDate: "desc" },
   });
 };
 
 const getChemistVisitByIdRepo = async (id) => {
   return prisma.chemistVisit.findUnique({
-    where: {
-      id: Number(id),
-    },
-    include: {
-      mr: true,
-      chemist: true,
-    },
+    where: { id: Number(id) },
+    include: VISIT_INCLUDE,
   });
 };
 
 const updateChemistVisitRepo = async (id, data) => {
   return prisma.chemistVisit.update({
-    where: {
-      id: Number(id),
-    },
+    where: { id: Number(id) },
     data,
-    include: {
-      mr: true,
-      chemist: true,
-    },
+    include: VISIT_INCLUDE,
   });
 };
 
 const deleteChemistVisitRepo = async (id) => {
   return prisma.chemistVisit.delete({
-    where: {
-      id: Number(id),
-    },
+    where: { id: Number(id) },
   });
 };
 
-const getChemistVisitsByMrRepo = async (mrId) => {
+const getChemistVisitsByMrRepo = async (mrId, partyType = null) => {
+  const where = {
+    mrId: Number(mrId),
+    ...(partyType ? { partyType: String(partyType).toUpperCase() } : {}),
+  };
   return prisma.chemistVisit.findMany({
-    where: {
-      mrId: Number(mrId),
-    },
-    include: {
-      mr: true,
-      chemist: true,
-    },
-    orderBy: {
-      visitDate: "desc",
-    },
+    where,
+    include: VISIT_INCLUDE,
+    orderBy: { visitDate: "desc" },
   });
 };
 
 const getChemistVisitsByChemistRepo = async (chemistId) => {
   return prisma.chemistVisit.findMany({
-    where: {
-      chemistId: Number(chemistId),
-    },
-    include: {
-      mr: true,
-      chemist: true,
-    },
-    orderBy: {
-      visitDate: "desc",
-    },
+    where: { chemistId: Number(chemistId) },
+    include: VISIT_INCLUDE,
+    orderBy: { visitDate: "desc" },
   });
 };
 

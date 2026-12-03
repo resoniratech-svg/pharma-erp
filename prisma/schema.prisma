@@ -393,6 +393,7 @@ model Stockist {
   distributorStocks DistributorStock[]
   invoices          Invoice[]
   paymentCollections PaymentCollection[]
+  chemistVisits     ChemistVisit[]
 }
 
 model Retailer {
@@ -709,28 +710,40 @@ model Attendance {
 }
 
 model DoctorVisit {
-  companyId Int @default(1)
-  id                Int       @id @default(autoincrement())
-  mrId              Int
-  doctorId          Int
-  visitDate         DateTime  @default(now())
-  remarks           String?
-  productsDiscussed String?
-  samplesGiven      Int?
-  latitude          Float?
-  longitude         Float?
-  createdAt         DateTime  @default(now())
-  nextFollowUpDate  DateTime?
-  doctor            Doctor    @relation(fields: [doctorId], references: [id])
-  mr                MR        @relation(fields: [mrId], references: [id])
+  companyId             Int       @default(1)
+  id                    Int       @id @default(autoincrement())
+  mrId                  Int
+  doctorId              Int
+  visitDate             DateTime  @default(now())
+  visitTime             String?
+  visitType             String?
+  doctorClass           String?
+  prescriptionPotential String?
+  status                String    @default("Completed")
+  remarks               String?
+  productsDiscussed     String?
+  samplesGiven          Int?
+  latitude              Float?
+  longitude             Float?
+  createdAt             DateTime  @default(now())
+  nextFollowUpDate      DateTime?
+  doctor                Doctor    @relation(fields: [doctorId], references: [id])
+  mr                    MR        @relation(fields: [mrId], references: [id])
 }
 
 model ChemistVisit {
-  companyId Int @default(1)
+  companyId         Int       @default(1)
   id                Int       @id @default(autoincrement())
   mrId              Int
-  chemistId         Int
+  chemistId         Int?
+  stockistId        Int?
+  partyType         String    @default("CHEMIST")
   visitDate         DateTime  @default(now())
+  visitTime         String?
+  visitType         String?
+  stockCheck        String?
+  quantity          String?
+  status            String    @default("Completed")
   remarks           String?
   productsDiscussed String?
   orderValue        Float?
@@ -738,7 +751,8 @@ model ChemistVisit {
   longitude         Float?
   createdAt         DateTime  @default(now())
   nextFollowUpDate  DateTime?
-  chemist           Chemist   @relation(fields: [chemistId], references: [id])
+  chemist           Chemist?  @relation(fields: [chemistId], references: [id])
+  stockist          Stockist? @relation(fields: [stockistId], references: [id])
   mr                MR        @relation(fields: [mrId], references: [id])
 }
 
