@@ -17,6 +17,7 @@ import { chemistVisitService } from '../../services/chemistVisitService';
 import { chemistService } from '../../services/chemistService';
 import type { ChemistRecord } from '../../services/chemistService';
 import { VisitExcelImportModal } from '../../components/visits/VisitExcelImportModal';
+import { ProductMultiSelect } from '../../components/visits/ProductMultiSelect';
 import { exportVisitsToExcel } from '../../utils/visitExcelUtils';
 
 interface ChemistVisit {
@@ -604,27 +605,24 @@ export default function ChemistVisits() {
             </select>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-sm font-semibold text-slate-700 mb-1">Medicine / Product</label>
-              <input
-                type="text"
-                value={newMedicine}
-                onChange={(e) => setNewMedicine(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:border-violet-500"
-                placeholder="e.g. Calpol, Augmentin"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-semibold text-slate-700 mb-1">Quantity</label>
-              <input
-                type="text"
-                value={newQuantity}
-                onChange={(e) => setNewQuantity(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:border-violet-500"
-                placeholder="e.g. 10 strips"
-              />
-            </div>
+          <div>
+            <label className="block text-sm font-semibold text-slate-700 mb-1">Products Discussed / Medicine</label>
+            <ProductMultiSelect
+              value={newMedicine}
+              onChange={setNewMedicine}
+              placeholder="Select one or more products..."
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-semibold text-slate-700 mb-1">Quantity</label>
+            <input
+              type="text"
+              value={newQuantity}
+              onChange={(e) => setNewQuantity(e.target.value)}
+              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:border-violet-500"
+              placeholder="e.g. 10 strips"
+            />
           </div>
 
           <div>

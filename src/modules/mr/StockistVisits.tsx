@@ -16,6 +16,7 @@ import { validateCheckIn } from '../../utils/attendanceValidation';
 import { chemistVisitService, type ChemistVisit } from '../../services/chemistVisitService';
 import { distributorMasterService, type DistributorMasterRecord } from '../../services/distributorMasterService';
 import { VisitExcelImportModal } from '../../components/visits/VisitExcelImportModal';
+import { ProductMultiSelect } from '../../components/visits/ProductMultiSelect';
 import { exportVisitsToExcel } from '../../utils/visitExcelUtils';
 
 export default function StockistVisits() {
@@ -568,12 +569,10 @@ export default function StockistVisits() {
 
           <div>
             <label className="block text-sm font-semibold text-slate-700 mb-1">Products Discussed</label>
-            <input
-              type="text"
+            <ProductMultiSelect
               value={productsDiscussed}
-              onChange={(e) => setProductsDiscussed(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:border-violet-500"
-              placeholder="e.g. Pantoprazole, Augmentin, Azithromycin"
+              onChange={setProductsDiscussed}
+              placeholder="Select one or more products..."
             />
           </div>
 

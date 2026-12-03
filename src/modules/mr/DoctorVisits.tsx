@@ -19,6 +19,7 @@ import { doctorService } from '../../services/doctorService';
 import { attendanceService } from '../../services/attendanceService';
 import type { DoctorRecord } from '../../services/doctorService';
 import { VisitExcelImportModal } from '../../components/visits/VisitExcelImportModal';
+import { ProductMultiSelect } from '../../components/visits/ProductMultiSelect';
 import { exportVisitsToExcel } from '../../utils/visitExcelUtils';
 
 export default function DoctorVisits() {
@@ -498,9 +499,11 @@ export default function DoctorVisits() {
 
           <div>
             <label className="block text-sm font-semibold text-slate-700 mb-1">Products Discussed</label>
-            <input type="text" value={newProductsDiscussed} onChange={(e) => setNewProductsDiscussed(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:border-violet-500"
-              placeholder="e.g. Atorvastatin 40mg, Metformin 500mg" />
+            <ProductMultiSelect
+              value={newProductsDiscussed}
+              onChange={setNewProductsDiscussed}
+              placeholder="Select one or more products..."
+            />
           </div>
 
           <div>
