@@ -172,6 +172,7 @@ const NavModules = {
       { label: 'My Targets', path: '/workspace/mr/my-targets', icon: Target },
       { label: 'Doctor Visit Entry', path: '/workspace/mr/doctors' },
       { label: 'Chemist Visit Entry', path: '/workspace/mr/chemists' },
+      { label: 'Stockist Visit Entry', path: '/workspace/mr/stockists' },
       { label: 'Order Booking', path: '/workspace/mr/orders' },
       { label: 'Daily Reporting', path: '/workspace/mr/dcr' },
       { label: 'Target Tracking', path: '/workspace/mr/targets' },

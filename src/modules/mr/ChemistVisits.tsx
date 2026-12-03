@@ -16,14 +16,12 @@ import { validateCheckIn } from '../../utils/attendanceValidation';
 import { chemistVisitService } from '../../services/chemistVisitService';
 import { chemistService } from '../../services/chemistService';
 import type { ChemistRecord } from '../../services/chemistService';
-import { distributorMasterService, type DistributorMasterRecord } from '../../services/distributorMasterService';
 import { VisitExcelImportModal } from '../../components/visits/VisitExcelImportModal';
 import { exportVisitsToExcel } from '../../utils/visitExcelUtils';
 
 interface ChemistVisit {
   id: string;
   partyType: 'CHEMIST' | 'STOCKIST';
-  visitCategory: 'Chemist' | 'Stockist';
   mrName?: string;
   chemistName: string;
   shopName: string;
@@ -46,9 +44,6 @@ interface ChemistVisit {
 export default function ChemistVisits() {
   const [visits, setVisits] = useState<ChemistVisit[]>([]);
   const [chemists, setChemists] = useState<ChemistRecord[]>([]);
-  const [stockists, setStockists] = useState<DistributorMasterRecord[]>([]);
-  const [categoryTab, setCategoryTab] = useState<'ALL' | 'CHEMIST' | 'STOCKIST'>('ALL');
-  const [visitCategory, setVisitCategory] = useState<'CHEMIST' | 'STOCKIST'>('CHEMIST');
   const [selectedPartyId, setSelectedPartyId] = useState<string>('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -73,11 +68,10 @@ export default function ChemistVisits() {
 
   const mapServiceVisit = (v: any): ChemistVisit => ({
     id: v.id,
-    partyType: v.partyType === 'STOCKIST' ? 'STOCKIST' : 'CHEMIST',
-    visitCategory: v.partyType === 'STOCKIST' ? 'Stockist' : 'Chemist',
+    partyType: 'CHEMIST',
     mrName: v.mrName || '',
     chemistName: v.chemistName,
-    shopName: v.shopName || v.address || (v.partyType === 'STOCKIST' ? 'Stockist Firm' : 'Pharmacy'),
+    shopName: v.shopName || v.address || 'Pharmacy',
     mobile: v.mobile,
     location: v.address || 'N/A',
     visitDate: v.visitDate,
@@ -99,23 +93,19 @@ export default function ChemistVisits() {
       let loadedVisits: any[] = [];
 
       if (activeRole === 'super-admin' || activeRole === 'super_admin' || activeRole === 'admin') {
-        loadedVisits = await chemistVisitService.loadAllChemistVisits();
+        loadedVisits = await chemistVisitService.loadAllChemistVisits('CHEMIST');
       } else if (mrId > 0) {
-        loadedVisits = await chemistVisitService.loadChemistVisits(mrId);
+        loadedVisits = await chemistVisitService.loadChemistVisits(mrId, 'CHEMIST');
       } else {
-        loadedVisits = await chemistVisitService.loadAllChemistVisits();
+        loadedVisits = await chemistVisitService.loadAllChemistVisits('CHEMIST');
       }
 
-      setVisits(loadedVisits.map(mapServiceVisit));
+      setVisits(loadedVisits.filter((v) => v.partyType !== 'STOCKIST').map(mapServiceVisit));
 
-      const [loadedChemists, loadedStockists] = await Promise.all([
-        chemistService.getChemists().catch(() => []),
-        distributorMasterService.load().catch(() => distributorMasterService.getAll()),
-      ]);
+      const loadedChemists = await chemistService.getChemists().catch(() => []);
       setChemists(loadedChemists || []);
-      setStockists((loadedStockists || []).filter((s) => s.status !== 'Inactive'));
     } catch (error) {
-      console.error('Failed to load chemist/stockist visits:', error);
+      console.error('Failed to load chemist visits:', error);
     }
   }, [mrId]);
 
@@ -123,33 +113,8 @@ export default function ChemistVisits() {
     loadData();
   }, [loadData]);
 
-  const handleCategoryChange = (cat: 'CHEMIST' | 'STOCKIST') => {
-    setVisitCategory(cat);
-    setSelectedPartyId('');
-    setNewChemistName('');
-    setNewShopName('');
-    setNewMobile('');
-    setNewLocation('');
-  };
-
   const handleSelectParty = (idStr: string) => {
     setSelectedPartyId(idStr);
-    if (visitCategory === 'STOCKIST') {
-      const stockist = stockists.find((s) => String(s.id) === idStr);
-      if (stockist) {
-        setNewChemistName(stockist.name);
-        setNewShopName(stockist.name);
-        setNewMobile(stockist.mobileNumber || '');
-        setNewLocation(stockist.address || stockist.state || '');
-      } else {
-        setNewChemistName('');
-        setNewShopName('');
-        setNewMobile('');
-        setNewLocation('');
-      }
-      return;
-    }
-
     const chem = chemists.find((c) => String(c.id) === idStr);
     if (chem) {
       setNewChemistName(chem.name);
@@ -168,7 +133,7 @@ export default function ChemistVisits() {
     if (!validateCheckIn()) return;
 
     if (!selectedPartyId) {
-      alert(`Please select a ${visitCategory === 'STOCKIST' ? 'Stockist' : 'Chemist'} from the list.`);
+      alert('Please select a Chemist from the list.');
       return;
     }
     if (!newVisitDate) {
@@ -181,92 +146,66 @@ export default function ChemistVisits() {
     }
 
     const attendanceRecords = JSON.parse(localStorage.getItem('web_attendance_records') || '[]');
-    const todayRecord = attendanceRecords.find((r: { date: string; latitude: number; longitude: number }) => r.date === newVisitDate) || attendanceRecords[0];
+    const todayRecord =
+      attendanceRecords.find((r: { date: string; latitude: number; longitude: number }) => r.date === newVisitDate) ||
+      attendanceRecords[0];
     const visitLat = todayRecord ? String(todayRecord.latitude) : '18.4469';
     const visitLng = todayRecord ? String(todayRecord.longitude) : '79.1331';
 
     const now = new Date();
-    const finalVisitTime = newVisitTime || now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
+    const finalVisitTime =
+      newVisitTime || now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
 
     let finalChemistId: number | undefined;
-    let finalStockistId: number | undefined;
-    let stockistCode = '';
-    let stockistName = '';
 
-    if (visitCategory === 'CHEMIST') {
-      if (selectedPartyId === 'NEW_CHEMIST') {
-        if (!newChemistName.trim() || newChemistName.trim().length < 3) {
-          alert('Chemist Name must be at least 3 characters long.');
-          return;
-        }
-        if (!newShopName.trim() || newShopName.trim().length < 3) {
-          alert('Shop / Pharmacy name must be at least 3 characters long.');
-          return;
-        }
-        if (newMobile && newMobile.length !== 10) {
-          alert('Mobile number must be exactly 10 digits.');
-          return;
-        }
-        if (!newLocation.trim() || newLocation.trim().length < 3) {
-          alert('Area / Location must be at least 3 characters long.');
-          return;
-        }
+    if (selectedPartyId === 'NEW_CHEMIST') {
+      if (!newChemistName.trim() || newChemistName.trim().length < 3) {
+        alert('Chemist Name must be at least 3 characters long.');
+        return;
+      }
+      if (!newShopName.trim() || newShopName.trim().length < 3) {
+        alert('Shop / Pharmacy name must be at least 3 characters long.');
+        return;
+      }
+      if (newMobile && newMobile.length !== 10) {
+        alert('Mobile number must be exactly 10 digits.');
+        return;
+      }
+      if (!newLocation.trim() || newLocation.trim().length < 3) {
+        alert('Area / Location must be at least 3 characters long.');
+        return;
+      }
 
-        try {
-          const createdChem = await chemistService.addChemist({
-            name: newChemistName,
-            mobile: newMobile,
-            email: '',
-            address: newLocation,
-            territory: 'Default Territory',
-            gstNumber: '',
-            drugLicenseNumber: '',
-          });
-          setChemists([createdChem, ...chemists]);
-          finalChemistId = Number(createdChem.id);
-        } catch (err: any) {
-          alert('Failed to create chemist: ' + err.message);
-          return;
-        }
-      } else {
-        finalChemistId = Number(selectedPartyId);
+      try {
+        const createdChem = await chemistService.addChemist({
+          name: newChemistName,
+          mobile: newMobile,
+          email: '',
+          address: newLocation,
+          territory: 'Default Territory',
+          gstNumber: '',
+          drugLicenseNumber: '',
+        });
+        setChemists([createdChem, ...chemists]);
+        finalChemistId = Number(createdChem.id);
+      } catch (err: any) {
+        alert('Failed to create chemist: ' + err.message);
+        return;
       }
     } else {
-      if (selectedPartyId === 'NEW_STOCKIST') {
-        if (!newChemistName.trim() || newChemistName.trim().length < 3) {
-          alert('Stockist Name must be at least 3 characters long.');
-          return;
-        }
-        if (newMobile && newMobile.length !== 10) {
-          alert('Mobile number must be exactly 10 digits.');
-          return;
-        }
-        if (!newLocation.trim() || newLocation.trim().length < 3) {
-          alert('Area / Location must be at least 3 characters long.');
-          return;
-        }
-        stockistName = newChemistName.trim();
-      } else {
-        const picked = stockists.find((s) => String(s.id) === selectedPartyId);
-        finalStockistId = Number(selectedPartyId);
-        stockistCode = picked?.code || '';
-        stockistName = picked?.name || newChemistName;
-      }
+      finalChemistId = Number(selectedPartyId);
     }
 
     try {
       await chemistVisitService.addChemistVisit(mrId, {
-        partyType: visitCategory,
+        partyType: 'CHEMIST',
         chemistId: finalChemistId,
         chemistName: newChemistName,
-        stockistId: finalStockistId,
-        stockistCode,
-        stockistName,
         mobile: newMobile,
         address: newLocation,
         visitDate: newVisitDate,
         visitTime: finalVisitTime,
-        visitType: visitCategory === 'STOCKIST' ? 'Stockist Visit' : 'Routine Visit',
+        visitType: 'Routine Visit',
         stockCheck: newStockCheck,
         quantity: newQuantity,
         status: newStatus,
@@ -280,7 +219,7 @@ export default function ChemistVisits() {
 
       await loadData();
       setIsDrawerOpen(false);
-      alert(`✅ ${visitCategory === 'STOCKIST' ? 'Stockist' : 'Chemist'} Visit saved successfully to database!`);
+      alert('✅ Chemist Visit saved successfully to database!');
 
       setSelectedPartyId('');
       setNewChemistName('');
@@ -320,15 +259,14 @@ export default function ChemistVisits() {
 
   const filteredData = useMemo(() => {
     return visits.filter((item) => {
-      const matchTab = categoryTab === 'ALL' ? true : item.partyType === categoryTab;
       const matchSearch =
         item.chemistName.toLowerCase().includes(search.toLowerCase()) ||
         item.shopName.toLowerCase().includes(search.toLowerCase()) ||
         item.location.toLowerCase().includes(search.toLowerCase());
       const matchStatus = statusFilter ? item.status === statusFilter : true;
-      return matchTab && matchSearch && matchStatus;
+      return matchSearch && matchStatus;
     });
-  }, [visits, categoryTab, search, statusFilter]);
+  }, [visits, search, statusFilter]);
 
   const handleExportCSV = () => {
     if (filteredData.length === 0) {
@@ -336,9 +274,8 @@ export default function ChemistVisits() {
       return;
     }
     const headers = [
-      'Visit Category',
-      'Chemist / Stockist Name',
-      'Shop / Firm Name',
+      'Chemist Name',
+      'Shop / Pharmacy Name',
       'Mobile',
       'Location',
       'Visit Date',
@@ -352,7 +289,6 @@ export default function ChemistVisits() {
       'Status',
     ];
     const rows = filteredData.map((v) => [
-      v.visitCategory,
       v.chemistName,
       v.shopName,
       v.mobile || '',
@@ -374,24 +310,15 @@ export default function ChemistVisits() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `chemist_stockist_visits_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `chemist_visits_${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   };
 
   const columns: Column<ChemistVisit>[] = [
     {
-      key: 'visitCategory',
-      label: 'Category',
-      render: (row) => (
-        <Badge variant={row.partyType === 'STOCKIST' ? 'info' : 'neutral'}>
-          {row.visitCategory}
-        </Badge>
-      ),
-    },
-    {
       key: 'chemistName',
-      label: 'Chemist / Stockist Name',
+      label: 'Chemist Name',
       render: (row) => (
         <div>
           <span className="font-semibold text-slate-900">{row.chemistName}</span>
@@ -487,14 +414,11 @@ export default function ChemistVisits() {
     },
   ];
 
-  const chemistCount = visits.filter((v) => v.partyType === 'CHEMIST').length;
-  const stockistCount = visits.filter((v) => v.partyType === 'STOCKIST').length;
-
   return (
     <div className="animate-in fade-in duration-500">
       <PageHeader
-        title="Chemist & Stockist Visit Entry"
-        subtitle="Log pharmacy (RCPA) and stockist visits, or import visits in bulk via Excel."
+        title="Chemist Visit Entry"
+        subtitle="Log pharmacy visits, RCPA stock checks, and POB orders, or import visits in bulk via Excel."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <ActionButton variant="secondary" icon={<Upload className="w-4 h-4" />} onClick={() => setIsImportOpen(true)}>
@@ -509,9 +433,9 @@ export default function ChemistVisits() {
                   return;
                 }
                 exportVisitsToExcel(
-                  'chemist_stockist',
+                  'chemist',
                   filteredData,
-                  `chemist_stockist_visits_${new Date().toISOString().slice(0, 10)}.xlsx`,
+                  `chemist_visits_${new Date().toISOString().slice(0, 10)}.xlsx`,
                   false
                 );
               }}
@@ -523,7 +447,6 @@ export default function ChemistVisits() {
             </ActionButton>
             <ActionButton
               onClick={() => {
-                setVisitCategory(categoryTab === 'STOCKIST' ? 'STOCKIST' : 'CHEMIST');
                 setSelectedPartyId('');
                 setIsDrawerOpen(true);
               }}
@@ -535,39 +458,8 @@ export default function ChemistVisits() {
         }
       />
 
-      {/* Category Switcher */}
-      <div className="flex flex-wrap items-center gap-2 mb-4">
-        <button
-          type="button"
-          onClick={() => setCategoryTab('ALL')}
-          className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors ${
-            categoryTab === 'ALL' ? 'bg-[#163c78] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-          }`}
-        >
-          All Visits ({visits.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setCategoryTab('CHEMIST')}
-          className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors ${
-            categoryTab === 'CHEMIST' ? 'bg-[#163c78] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-          }`}
-        >
-          Chemist Visits ({chemistCount})
-        </button>
-        <button
-          type="button"
-          onClick={() => setCategoryTab('STOCKIST')}
-          className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors ${
-            categoryTab === 'STOCKIST' ? 'bg-[#163c78] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-          }`}
-        >
-          Stockist Visits ({stockistCount})
-        </button>
-      </div>
-
       <FilterBar>
-        <SearchInput value={search} onChange={setSearch} placeholder="Search chemist, stockist, shop or location..." />
+        <SearchInput value={search} onChange={setSearch} placeholder="Search chemist, shop or location..." />
         <div className="w-px h-6 bg-slate-200 mx-2 hidden sm:block" />
         <div className="flex items-center gap-2">
           <Filter className="w-4 h-4 text-slate-400" />
@@ -586,110 +478,61 @@ export default function ChemistVisits() {
       </FilterBar>
 
       <TableCard>
-        <DataTable columns={columns} data={filteredData} emptyMessage="No chemist or stockist visits found." />
+        <DataTable columns={columns} data={filteredData} emptyMessage="No chemist visits found." />
       </TableCard>
 
       <Drawer
         open={isDrawerOpen}
         onClose={() => setIsDrawerOpen(false)}
-        title={visitCategory === 'STOCKIST' ? 'Log Stockist Visit' : 'Log Chemist Visit & RCPA'}
+        title="Log Chemist Visit & RCPA"
       >
         <form onSubmit={(e) => e.preventDefault()} className="space-y-4">
           <div>
-            <label className="block text-sm font-semibold text-slate-700 mb-1">Visit Category *</label>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => handleCategoryChange('CHEMIST')}
-                className={`py-2 px-3 rounded-lg text-sm font-semibold border transition-colors ${
-                  visitCategory === 'CHEMIST'
-                    ? 'bg-[#163c78] text-white border-[#163c78]'
-                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                Chemist Visit
-              </button>
-              <button
-                type="button"
-                onClick={() => handleCategoryChange('STOCKIST')}
-                className={`py-2 px-3 rounded-lg text-sm font-semibold border transition-colors ${
-                  visitCategory === 'STOCKIST'
-                    ? 'bg-[#163c78] text-white border-[#163c78]'
-                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                Stockist Visit
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-sm font-semibold text-slate-700 mb-1">
-              {visitCategory === 'STOCKIST' ? 'Select Stockist *' : 'Select Chemist *'}
-            </label>
+            <label className="block text-sm font-semibold text-slate-700 mb-1">Select Chemist *</label>
             <select
               value={selectedPartyId}
               onChange={(e) => handleSelectParty(e.target.value)}
               className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white focus:outline-none focus:border-violet-500"
             >
-              <option value="">
-                {visitCategory === 'STOCKIST' ? '-- Select Stockist --' : '-- Select Chemist --'}
-              </option>
-              {visitCategory === 'CHEMIST' ? (
-                <>
-                  <option value="NEW_CHEMIST">+ Create New Chemist...</option>
-                  {chemists.map((c) => (
-                    <option key={c.id} value={String(c.id)}>
-                      {c.name} ({c.territory})
-                    </option>
-                  ))}
-                </>
-              ) : (
-                <>
-                  <option value="NEW_STOCKIST">+ Create New Stockist...</option>
-                  {stockists.map((s) => (
-                    <option key={s.id} value={String(s.id)}>
-                      {s.name} ({s.code})
-                    </option>
-                  ))}
-                </>
-              )}
+              <option value="">-- Select Chemist --</option>
+              <option value="NEW_CHEMIST">+ Create New Chemist...</option>
+              {chemists.map((c) => (
+                <option key={c.id} value={String(c.id)}>
+                  {c.name} ({c.territory})
+                </option>
+              ))}
             </select>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-sm font-semibold text-slate-700 mb-1">
-                {visitCategory === 'STOCKIST' ? 'Stockist Name *' : 'Chemist Name *'}
-              </label>
+              <label className="block text-sm font-semibold text-slate-700 mb-1">Chemist Name *</label>
               <input
                 type="text"
                 value={newChemistName}
-                readOnly={selectedPartyId !== 'NEW_CHEMIST' && selectedPartyId !== 'NEW_STOCKIST'}
+                readOnly={selectedPartyId !== 'NEW_CHEMIST'}
                 onChange={(e) => setNewChemistName(e.target.value)}
                 className={`w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none ${
-                  selectedPartyId === 'NEW_CHEMIST' || selectedPartyId === 'NEW_STOCKIST'
+                  selectedPartyId === 'NEW_CHEMIST'
                     ? 'bg-white focus:border-violet-500 text-slate-900'
                     : 'bg-slate-50 text-slate-500'
                 }`}
-                placeholder={visitCategory === 'STOCKIST' ? 'Stockist Name' : 'Chemist Name'}
+                placeholder="Chemist Name"
               />
             </div>
             <div>
-              <label className="block text-sm font-semibold text-slate-700 mb-1">
-                {visitCategory === 'STOCKIST' ? 'Firm / Hub Name *' : 'Shop / Pharmacy Name *'}
-              </label>
+              <label className="block text-sm font-semibold text-slate-700 mb-1">Shop / Pharmacy Name *</label>
               <input
                 type="text"
                 value={newShopName}
-                readOnly={selectedPartyId !== 'NEW_CHEMIST' && selectedPartyId !== 'NEW_STOCKIST'}
+                readOnly={selectedPartyId !== 'NEW_CHEMIST'}
                 onChange={(e) => setNewShopName(e.target.value)}
                 className={`w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none ${
-                  selectedPartyId === 'NEW_CHEMIST' || selectedPartyId === 'NEW_STOCKIST'
+                  selectedPartyId === 'NEW_CHEMIST'
                     ? 'bg-white focus:border-violet-500 text-slate-900'
                     : 'bg-slate-50 text-slate-500'
                 }`}
-                placeholder={visitCategory === 'STOCKIST' ? 'Firm Name' : 'Shop Name'}
+                placeholder="Shop Name"
               />
             </div>
           </div>
@@ -699,10 +542,10 @@ export default function ChemistVisits() {
             <input
               type="tel"
               value={newMobile}
-              readOnly={selectedPartyId !== 'NEW_CHEMIST' && selectedPartyId !== 'NEW_STOCKIST'}
+              readOnly={selectedPartyId !== 'NEW_CHEMIST'}
               onChange={(e) => setNewMobile(e.target.value.replace(/[^0-9]/g, '').slice(0, 10))}
               className={`w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none ${
-                selectedPartyId === 'NEW_CHEMIST' || selectedPartyId === 'NEW_STOCKIST'
+                selectedPartyId === 'NEW_CHEMIST'
                   ? 'bg-white focus:border-violet-500 text-slate-900'
                   : 'bg-slate-50 text-slate-500'
               }`}
@@ -716,10 +559,10 @@ export default function ChemistVisits() {
             <input
               type="text"
               value={newLocation}
-              readOnly={selectedPartyId !== 'NEW_CHEMIST' && selectedPartyId !== 'NEW_STOCKIST'}
+              readOnly={selectedPartyId !== 'NEW_CHEMIST'}
               onChange={(e) => setNewLocation(e.target.value)}
               className={`w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none ${
-                selectedPartyId === 'NEW_CHEMIST' || selectedPartyId === 'NEW_STOCKIST'
+                selectedPartyId === 'NEW_CHEMIST'
                   ? 'bg-white focus:border-violet-500 text-slate-900'
                   : 'bg-slate-50 text-slate-500'
               }`}
@@ -849,12 +692,12 @@ export default function ChemistVisits() {
       <VisitExcelImportModal
         isOpen={isImportOpen}
         onClose={() => setIsImportOpen(false)}
-        type="chemist_stockist"
+        type="chemist"
         includeMrColumn={false}
         onImport={async (rows) => {
-          await chemistVisitService.bulkImportChemistVisits(rows);
+          await chemistVisitService.bulkImportChemistVisits(rows.map((r) => ({ ...r, partyType: 'CHEMIST' })));
           await loadData();
-          alert(`✅ Imported ${rows.length} Chemist/Stockist visit(s) successfully!`);
+          alert(`✅ Imported ${rows.length} Chemist visit(s) successfully!`);
         }}
       />
     </div>

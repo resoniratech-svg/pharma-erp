@@ -94,7 +94,7 @@ export function TeamVisitManager({
     });
   }, [activeTab, doctorVisits, chemistVisits, stockistVisits, search, statusFilter]);
 
-  const importType = activeTab === 'doctor' ? 'doctor' : 'chemist_stockist';
+  const importType = activeTab;
 
   const handleBulkImport = async (rows: any[]) => {
     if (activeTab === 'doctor') {
@@ -306,11 +306,19 @@ export function TeamVisitManager({
                     <th className="px-4 py-3">Samples</th>
                     <th className="px-4 py-3">Rx Potential</th>
                   </>
+                ) : activeTab === 'stockist' ? (
+                  <>
+                    <th className="px-4 py-3">Stockist Name</th>
+                    <th className="px-4 py-3">Stockist Type</th>
+                    <th className="px-4 py-3">Firm / Location</th>
+                    <th className="px-4 py-3">Visit Date & Time</th>
+                    <th className="px-4 py-3">Products Discussed</th>
+                    <th className="px-4 py-3">Samples / Kits</th>
+                    <th className="px-4 py-3">Business Potential</th>
+                  </>
                 ) : (
                   <>
-                    <th className="px-4 py-3">
-                      {activeTab === 'stockist' ? 'Stockist Name' : 'Chemist Name'}
-                    </th>
+                    <th className="px-4 py-3">Chemist Name</th>
                     <th className="px-4 py-3">Location</th>
                     <th className="px-4 py-3">Visit Date & Time</th>
                     <th className="px-4 py-3">Stock Check</th>
@@ -362,6 +370,30 @@ export function TeamVisitManager({
                         <td className="px-4 py-3 text-slate-700">{row.samplesGiven || 0}</td>
                         <td className="px-4 py-3 font-medium text-slate-700">
                           {row.prescriptionPotential || 'Medium'}
+                        </td>
+                      </>
+                    ) : activeTab === 'stockist' ? (
+                      <>
+                        <td className="px-4 py-3">
+                          <span className="font-semibold text-slate-900">{row.chemistName}</span>
+                          <span className="ml-2 text-xs font-bold px-1.5 py-0.5 rounded bg-violet-100 text-violet-700">
+                            Class {row.stockistClass || 'B'}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-slate-600">
+                          {row.stockistType || 'Wholesale Distributor'}
+                        </td>
+                        <td className="px-4 py-3 text-slate-600">{row.address || '—'}</td>
+                        <td className="px-4 py-3">
+                          <div className="text-slate-700">{row.visitDate}</div>
+                          <div className="text-xs text-slate-400">{row.visitTime}</div>
+                        </td>
+                        <td className="px-4 py-3 text-xs text-slate-600 max-w-[160px] truncate">
+                          {row.productsDiscussed || '—'}
+                        </td>
+                        <td className="px-4 py-3 text-slate-700">{row.samplesGiven || 0}</td>
+                        <td className="px-4 py-3 font-medium text-slate-700">
+                          {row.businessPotential || 'Medium'}
                         </td>
                       </>
                     ) : (

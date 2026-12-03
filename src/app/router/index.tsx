@@ -110,6 +110,7 @@ import MRDashboard from '../../modules/mr/MRDashboard';
 import MyTargets from '../../modules/mr/MyTargets';
 import DoctorVisits from '../../modules/mr/DoctorVisits';
 import ChemistVisits from '../../modules/mr/ChemistVisits';
+import StockistVisits from '../../modules/mr/StockistVisits';
 import OrderBooking from '../../modules/mr/OrderBooking';
 import DailyReports from '../../modules/mr/DailyReports';
 import TargetTracking from '../../modules/mr/TargetTracking';
@@ -521,6 +522,7 @@ export const router = createBrowserRouter([
           { path: 'my-targets', element: <MyTargets /> },
           { path: 'doctors', element: <DoctorVisits /> },
           { path: 'chemists', element: <ChemistVisits /> },
+          { path: 'stockists', element: <StockistVisits /> },
           { path: 'orders', element: <OrderBooking /> },
           { path: 'dcr', element: <DailyReports /> },
           { path: 'targets', element: <TargetTracking /> },

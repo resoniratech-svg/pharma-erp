@@ -14,8 +14,19 @@ export interface ChemistVisit {
   address?: string;
   visitDate: string;
   visitTime: string;
-  visitType: 'Routine Visit' | 'Payment Collection' | 'New Chemist' | 'Stockist Visit';
+  visitType:
+    | 'Routine Visit'
+    | 'Follow Up'
+    | 'Payment Collection'
+    | 'New Chemist'
+    | 'New Stockist'
+    | 'Stock & Order Review'
+    | 'Stockist Visit';
   stockCheck: 'Yes' | 'No' | 'Pending';
+  stockistType?: string;
+  stockistClass?: 'A' | 'B' | 'C';
+  businessPotential?: 'High' | 'Medium' | 'Low';
+  samplesGiven?: string;
   quantity?: string;
   productsDiscussed: string;
   orderValue: string;
@@ -52,6 +63,8 @@ const mapBackendChemistVisit = (v: any): ChemistVisit => {
   const party = isStockist ? v.stockist : v.chemist;
   const partyName = party?.name || (isStockist ? 'Stockist' : 'Chemist');
   const rawTime = v.visitTime || (v.visitDate ? new Date(v.visitDate).toTimeString().slice(0, 5) : '10:00');
+  const rawClass = String(v.stockistClass || 'B').replace(/^Class\s+/i, '').toUpperCase();
+  const stockistClass = (['A', 'B', 'C'].includes(rawClass) ? rawClass : 'B') as 'A' | 'B' | 'C';
 
   return {
     id: String(v.id),
@@ -69,8 +82,12 @@ const mapBackendChemistVisit = (v: any): ChemistVisit => {
     address: party?.address || '',
     visitDate: v.visitDate ? String(v.visitDate).split('T')[0] : new Date().toISOString().split('T')[0],
     visitTime: rawTime,
-    visitType: (v.visitType || (isStockist ? 'Stockist Visit' : 'Routine Visit')) as ChemistVisit['visitType'],
+    visitType: (v.visitType || 'Routine Visit') as ChemistVisit['visitType'],
     stockCheck: (v.stockCheck || 'Pending') as ChemistVisit['stockCheck'],
+    stockistType: v.stockistType || (isStockist ? 'Wholesale Distributor' : ''),
+    stockistClass,
+    businessPotential: (v.businessPotential || 'Medium') as 'High' | 'Medium' | 'Low',
+    samplesGiven: String(v.samplesGiven ?? 0),
     quantity: v.quantity || '',
     productsDiscussed: v.productsDiscussed || '',
     orderValue: String(v.orderValue || 0),
@@ -102,7 +119,7 @@ export const chemistVisitService = {
     } catch (err) {
       console.error('Failed to load chemist/stockist visits from backend:', err);
     }
-    return visitsCache;
+    return partyType ? visitsCache.filter((v) => v.partyType === partyType) : visitsCache;
   },
 
   async loadAllChemistVisits(partyType?: VisitPartyType): Promise<ChemistVisit[]> {
@@ -120,7 +137,7 @@ export const chemistVisitService = {
     } catch (err) {
       console.error('Failed to load all chemist/stockist visits from backend:', err);
     }
-    return visitsCache;
+    return partyType ? visitsCache.filter((v) => v.partyType === partyType) : visitsCache;
   },
 
   async addChemistVisit(
@@ -145,8 +162,12 @@ export const chemistVisitService = {
       mobile: visit.mobile,
       visitDate: visit.visitDate || new Date().toISOString().split('T')[0],
       visitTime: visit.visitTime || '10:00',
-      visitType: visit.visitType || (visit.partyType === 'STOCKIST' ? 'Stockist Visit' : 'Routine Visit'),
+      visitType: visit.visitType || 'Routine Visit',
       stockCheck: visit.stockCheck || 'Pending',
+      stockistType: visit.stockistType || (visit.partyType === 'STOCKIST' ? 'Wholesale Distributor' : undefined),
+      stockistClass: visit.stockistClass || (visit.partyType === 'STOCKIST' ? 'B' : undefined),
+      businessPotential: visit.businessPotential || (visit.partyType === 'STOCKIST' ? 'Medium' : undefined),
+      samplesGiven: visit.samplesGiven ? Number(visit.samplesGiven) : 0,
       quantity: visit.quantity || '',
       status: visit.status || 'Completed',
       remarks: visit.remarks || '',
@@ -163,7 +184,7 @@ export const chemistVisitService = {
     });
 
     if (!response.success || !response.data) {
-      throw new Error('Failed to save chemist/stockist visit');
+      throw new Error('Failed to save visit');
     }
 
     const mapped = mapBackendChemistVisit(response.data);
@@ -182,7 +203,7 @@ export const chemistVisitService = {
     );
 
     if (!response.success || !Array.isArray(response.data)) {
-      throw new Error(response.message || 'Failed to import chemist/stockist visits');
+      throw new Error(response.message || 'Failed to import visits');
     }
 
     const mapped = response.data.map(mapBackendChemistVisit);

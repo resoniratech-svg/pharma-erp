@@ -71,7 +71,11 @@ export function VisitExcelImportModal({
   const title =
     type === 'doctor'
       ? 'Import Doctor Visits from Excel'
-      : 'Import Chemist & Stockist Visits from Excel';
+      : type === 'stockist'
+        ? 'Import Stockist Visits from Excel'
+        : type === 'chemist'
+          ? 'Import Chemist Visits from Excel'
+          : 'Import Chemist & Stockist Visits from Excel';
 
   return (
     <Modal
@@ -178,7 +182,7 @@ export function VisitExcelImportModal({
                     {includeMrColumn && <th className="px-3 py-2">MR</th>}
                     {type === 'chemist_stockist' && <th className="px-3 py-2">Category</th>}
                     <th className="px-3 py-2">
-                      {type === 'doctor' ? 'Doctor Name' : 'Chemist / Stockist'}
+                      {type === 'doctor' ? 'Doctor Name' : type === 'stockist' ? 'Stockist Name' : 'Chemist Name'}
                     </th>
                     <th className="px-3 py-2">Date</th>
                     <th className="px-3 py-2">Products</th>
@@ -197,7 +201,7 @@ export function VisitExcelImportModal({
                         <td className="px-3 py-2">{row.visitCategory}</td>
                       )}
                       <td className="px-3 py-2 font-medium text-slate-900">
-                        {type === 'doctor' ? row.doctorName : row.partyName}
+                        {type === 'doctor' ? row.doctorName : type === 'stockist' ? row.stockistName : row.partyName}
                       </td>
                       <td className="px-3 py-2 text-slate-600">
                         {row.visitDate} {row.visitTime}
