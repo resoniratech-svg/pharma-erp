@@ -34,7 +34,10 @@ export default function TourPlanning() {
   const [beat, setBeat] = useState('');
   const [startTime, setStartTime] = useState('09:00');
   const [endTime, setEndTime] = useState('18:00');
+  const OBJECTIVE_OPTIONS = ['Field Work', 'Doctor Meeting', 'Payment Collection', 'Training', 'Leave'];
+
   const [objective, setObjective] = useState('Field Work');
+  const [customObjective, setCustomObjective] = useState('');
   const [doctorsList, setDoctorsList] = useState('');
   const [chemistsList, setChemistsList] = useState('');
   const [remarks, setRemarks] = useState('');
@@ -81,7 +84,14 @@ export default function TourPlanning() {
       setBeat(plan.beat);
       setStartTime(plan.startTime || '09:00');
       setEndTime(plan.endTime || '18:00');
-      setObjective(plan.objective || 'Field Work');
+      const incomingObj = (plan.objective || 'Field Work').trim();
+      if (OBJECTIVE_OPTIONS.includes(incomingObj)) {
+        setObjective(incomingObj);
+        setCustomObjective('');
+      } else {
+        setObjective('Other');
+        setCustomObjective(incomingObj);
+      }
       setDoctorsList(plan.doctorsList || '');
       setChemistsList(plan.chemistsList || '');
       setRemarks(plan.remarks || '');
@@ -95,6 +105,7 @@ export default function TourPlanning() {
       setStartTime('09:00');
       setEndTime('18:00');
       setObjective('Field Work');
+      setCustomObjective('');
       setDoctorsList('');
       setChemistsList('');
       setRemarks('');
@@ -113,6 +124,12 @@ export default function TourPlanning() {
       return;
     }
 
+    const finalObjective = objective === 'Other' ? customObjective.trim() : objective;
+    if (!finalObjective) {
+      alert('Please specify an Objective / Purpose.');
+      return;
+    }
+
     try {
       if (editingId) {
         await tourPlanService.updateTourPlan(editingId, {
@@ -123,7 +140,7 @@ export default function TourPlanning() {
           beat,
           startTime,
           endTime,
-          objective,
+          objective: finalObjective,
           docCount,
           chemistCount,
           doctorsList,
@@ -140,7 +157,7 @@ export default function TourPlanning() {
           beat,
           startTime,
           endTime,
-          objective,
+          objective: finalObjective,
           docCount,
           chemistCount,
           doctorsList,
@@ -433,13 +450,31 @@ export default function TourPlanning() {
 
               <div>
                 <label className="block text-sm font-semibold text-slate-700 mb-1">Objective / Purpose</label>
-                <select value={objective} onChange={(e) => setObjective(e.target.value)} className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-violet-500/30 outline-none">
-                  <option value="Field Work">Field Work</option>
-                  <option value="Doctor Meeting">Doctor Meeting</option>
-                  <option value="Payment Collection">Payment Collection</option>
-                  <option value="Training">Training</option>
-                  <option value="Leave">Leave</option>
+                <select
+                  value={objective}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setObjective(val);
+                    if (val !== 'Other') setCustomObjective('');
+                  }}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-violet-500/30 outline-none"
+                >
+                  {OBJECTIVE_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>{opt}</option>
+                  ))}
+                  <option value="Other">Other</option>
                 </select>
+                {objective === 'Other' && (
+                  <input
+                    required
+                    type="text"
+                    value={customObjective}
+                    onChange={(e) => setCustomObjective(e.target.value)}
+                    placeholder="Enter custom objective / purpose..."
+                    className="mt-2 w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-violet-500/30 outline-none"
+                    autoFocus
+                  />
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-4">
