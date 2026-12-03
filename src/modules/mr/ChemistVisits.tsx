@@ -160,6 +160,11 @@ export default function ChemistVisits() {
 
     let finalChemistId: number | undefined;
 
+    if (!newMobile.trim() || newMobile.trim().length !== 10) {
+      alert('Mobile Number is mandatory and must be exactly 10 digits.');
+      return;
+    }
+
     if (selectedPartyId === 'NEW_CHEMIST') {
       if (!newChemistName.trim() || newChemistName.trim().length < 3) {
         alert('Chemist Name must be at least 3 characters long.');
@@ -167,10 +172,6 @@ export default function ChemistVisits() {
       }
       if (!newShopName.trim() || newShopName.trim().length < 3) {
         alert('Shop / Pharmacy name must be at least 3 characters long.');
-        return;
-      }
-      if (newMobile && newMobile.length !== 10) {
-        alert('Mobile number must be exactly 10 digits.');
         return;
       }
       if (!newLocation.trim() || newLocation.trim().length < 3) {
@@ -542,18 +543,14 @@ export default function ChemistVisits() {
           </div>
 
           <div>
-            <label className="block text-sm font-semibold text-slate-700 mb-1">Mobile Number</label>
+            <label className="block text-sm font-semibold text-slate-700 mb-1">Mobile Number *</label>
             <input
               type="tel"
+              required
               value={newMobile}
-              readOnly={selectedPartyId !== 'NEW_CHEMIST'}
               onChange={(e) => setNewMobile(e.target.value.replace(/[^0-9]/g, '').slice(0, 10))}
-              className={`w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none ${
-                selectedPartyId === 'NEW_CHEMIST'
-                  ? 'bg-white focus:border-violet-500 text-slate-900'
-                  : 'bg-slate-50 text-slate-500'
-              }`}
-              placeholder="e.g. 9876543210"
+              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white focus:outline-none focus:border-violet-500 text-slate-900"
+              placeholder="Enter 10-digit Mobile Number"
               maxLength={10}
             />
           </div>

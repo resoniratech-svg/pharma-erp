@@ -135,6 +135,11 @@ export default function DoctorVisits() {
 
     let finalDocId = selectedDocId;
 
+    if (!newMobile.trim() || newMobile.trim().length !== 10) {
+      alert('Mobile Number is mandatory and must be exactly 10 digits.');
+      return;
+    }
+
     if (selectedDocId === 'NEW_DOCTOR') {
       if (!newDocName.trim() || newDocName.trim().length < 3) {
         alert('Doctor Name must be at least 3 characters long.');
@@ -142,10 +147,6 @@ export default function DoctorVisits() {
       }
       if (!newClinic.trim() || newClinic.trim().length < 3) {
         alert('Clinic / Hospital name must be at least 3 characters long.');
-        return;
-      }
-      if (newMobile && newMobile.length !== 10) {
-        alert('Mobile number must be exactly 10 digits.');
         return;
       }
 
@@ -454,13 +455,13 @@ export default function DoctorVisits() {
           </div>
 
           <div>
-            <label className="block text-sm font-semibold text-slate-700 mb-1">Mobile Number</label>
-            <input type="tel" value={newMobile} readOnly={selectedDocId !== 'NEW_DOCTOR'} onChange={(e) => {
+            <label className="block text-sm font-semibold text-slate-700 mb-1">Mobile Number *</label>
+            <input type="tel" required value={newMobile} onChange={(e) => {
                 const cleaned = e.target.value.replace(/[^0-9]/g, '').slice(0, 10);
                 setNewMobile(cleaned);
               }}
-              className={`w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none ${selectedDocId === 'NEW_DOCTOR' ? 'bg-white focus:border-violet-500 text-slate-900' : 'bg-slate-50 text-slate-500'}`}
-              placeholder={selectedDocId === 'NEW_DOCTOR' ? 'Enter Mobile Number' : 'e.g. 9876543210'} maxLength={10} />
+              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white focus:outline-none focus:border-violet-500 text-slate-900"
+              placeholder="Enter 10-digit Mobile Number" maxLength={10} />
           </div>
 
           <div className="grid grid-cols-2 gap-3">

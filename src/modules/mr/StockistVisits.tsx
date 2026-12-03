@@ -129,8 +129,8 @@ export default function StockistVisits() {
       alert('Firm / Hub / Location must be at least 3 characters long.');
       return;
     }
-    if (mobile && mobile.length !== 10) {
-      alert('Mobile number must be exactly 10 digits.');
+    if (!mobile.trim() || mobile.trim().length !== 10) {
+      alert('Mobile Number is mandatory and must be exactly 10 digits.');
       return;
     }
     if (!visitDate) {
@@ -508,13 +508,14 @@ export default function StockistVisits() {
               />
             </div>
             <div>
-              <label className="block text-sm font-semibold text-slate-700 mb-1">Mobile Number</label>
+              <label className="block text-sm font-semibold text-slate-700 mb-1">Mobile Number *</label>
               <input
                 type="tel"
+                required
                 value={mobile}
                 onChange={(e) => setMobile(e.target.value.replace(/[^0-9]/g, '').slice(0, 10))}
                 className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:border-violet-500"
-                placeholder="e.g. 9876543210"
+                placeholder="Enter 10-digit Mobile Number"
                 maxLength={10}
               />
             </div>
