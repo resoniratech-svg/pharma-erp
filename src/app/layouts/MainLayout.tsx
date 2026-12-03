@@ -766,7 +766,7 @@ export function MainLayout() {
 
   {/* Sidebar Nav */}
         <nav className="flex-1 overflow-y-auto no-scrollbar px-4 py-6 space-y-1">
-          {filteredNavItems.sort((a, b) => {
+          {[...filteredNavItems].sort((a, b) => {
             if (activeRole === ROLE_ACCOUNTANT) {
               const order = ['Dashboard', 'Wholesale Billing System', 'Accounting & Finance', 'Alerts & Notifications', 'Settings'];
               return order.indexOf(a.label) - order.indexOf(b.label);
@@ -780,7 +780,15 @@ export function MainLayout() {
               return order.indexOf(a.label) - order.indexOf(b.label);
             }
             if (activeRole === ROLE_MEDICAL_REPRESENTATIVE) {
-              const order = ['Dashboard', 'MR (Medical Representative)', 'GPS & Location Tracking', 'Pre-Sales CRM', 'Alerts & Notifications', 'Settings'];
+              const order = ['Dashboard', 'GPS & Location Tracking', 'MR (Medical Representative)', 'Pre-Sales CRM', 'Alerts & Notifications', 'Settings'];
+              return order.indexOf(a.label) - order.indexOf(b.label);
+            }
+            if (
+              activeRole === 'NATIONAL_SALES_HEAD' ||
+              activeRole === 'REGIONAL_SALES_MANAGER' ||
+              activeRole === ROLE_AREA_SALES_MANAGER
+            ) {
+              const order = ['Dashboard', 'GPS & Attendance', 'Sales Operations', 'CRM', 'Settings'];
               return order.indexOf(a.label) - order.indexOf(b.label);
             }
             return 0;
