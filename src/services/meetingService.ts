@@ -127,10 +127,9 @@ export const meetingService = {
     return getLocalMeetings();
   },
 
-  async loadMeetings(mrId?: number): Promise<MRMeeting[]> {
+  async loadMeetings(_mrId?: number): Promise<MRMeeting[]> {
     try {
-      const endpoint = mrId && mrId > 0 ? `/meetings/mr/${mrId}` : '/meetings';
-      const res = await apiRequest<{ success: boolean; data: any[] }>(endpoint);
+      const res = await apiRequest<{ success: boolean; data: any[] }>('/meetings');
       if (res.success && Array.isArray(res.data)) {
         const mapped = res.data.map(mapBackendToMRMeeting);
         saveLocalMeetings(mapped);

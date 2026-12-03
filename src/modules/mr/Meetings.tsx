@@ -31,28 +31,17 @@ export default function MrMeetings() {
   const [meetings, setMeetings] = useState<MRMeeting[]>([]);
   const [viewMeeting, setViewMeeting] = useState<MRMeeting | null>(null);
 
-  const mrId = Number(localStorage.getItem('mrId') || '0');
-
   useEffect(() => {
     async function loadData() {
       try {
-        const activeRole = localStorage.getItem('activeRole')?.toLowerCase();
-        const isAdminOrManager = [
-          'super-admin',
-          'super_admin',
-          'admin',
-          'national_sales_head',
-          'regional_sales_manager',
-          'area_sales_manager',
-        ].includes(activeRole || '');
-        const loaded = await meetingService.loadMeetings(isAdminOrManager ? undefined : mrId);
+        const loaded = await meetingService.loadMeetings();
         setMeetings(loaded);
       } catch (error) {
         console.error('Failed to load meetings from database:', error);
       }
     }
     loadData();
-  }, [mrId]);
+  }, []);
 
   const handleUpdateStatus = async (id: string, newStatus: 'Completed' | 'Cancelled') => {
     try {
