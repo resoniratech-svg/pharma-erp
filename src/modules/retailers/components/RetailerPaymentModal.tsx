@@ -12,6 +12,7 @@ export interface PaymentTarget {
   retailerCode?: string;
   retailerName?: string;
   distributorName?: string;
+  recipientLabel?: string;
   totalAmount: number;
   paidAmount?: number;
 }
@@ -137,7 +138,7 @@ export default function RetailerPaymentModal({
         <div className="bg-slate-50 rounded-xl p-4 border border-slate-100 mb-4 space-y-1.5 text-sm">
           {target.distributorName && (
             <div className="flex justify-between">
-              <span className="text-slate-500">Distributor</span>
+              <span className="text-slate-500">{target.recipientLabel || 'Distributor'}</span>
               <span className="font-medium text-slate-800">{target.distributorName}</span>
             </div>
           )}

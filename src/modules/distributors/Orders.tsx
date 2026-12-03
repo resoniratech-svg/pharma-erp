@@ -1,14 +1,19 @@
-import { useState, useMemo, useRef, useEffect } from 'react';
-import { Search, Plus, Trash2, Download, Eye, FileText, Filter, Edit, ChevronDown } from 'lucide-react';
+import { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import { Search, Plus, Trash2, Download, Eye, FileText, Filter, Edit, ChevronDown, CreditCard } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { generatePurchaseOrderPdf } from '../../documents/generators/pdfGenerator';
+import { applyInvoiceTemplate } from '../../documents/templates/InvoiceTemplate';
 import { inventoryService } from '../../services/inventoryService';
 import { orderService } from '../../services/orderService';
 import { productService } from '../../services/productService';
+import { billingService, type GSTInvoice } from '../../services/billingService';
+import { apiRequest } from '../../services/apiClient';
 import authService from '../../services/authService';
 import { distributorMasterService, type DistributorMasterRecord } from '../../services/distributorMasterService';
+import RetailerPaymentModal, { type PaymentTarget } from '../retailers/components/RetailerPaymentModal';
+import { calculateOrderPricing } from '../../utils/orderPricing';
 
 import {
   PageHeader, FilterBar, SearchInput, SelectFilter, ActionButton,
@@ -17,9 +22,10 @@ import {
 import { type Column, type BadgeVariant } from './components/shared';
 
 // --- Types ---
-type OrderStatus = 'Draft' | 'Pending' | 'Approved' | 'Rejected' | 'Processing' | 'Partially Fulfilled' | 'Fulfilled' | 'Cancelled';
+type OrderStatus = 'Draft' | 'Pending' | 'Approved' | 'Rejected' | 'On Hold' | 'Partially Paid' | 'Processing' | 'Partially Fulfilled' | 'Dispatched' | 'Invoice Generated' | 'Fulfilled' | 'Cancelled';
 
 interface OrderItem {
+  productId?: number;
   productCode: string;
   productName: string;
   packType: string;
@@ -32,11 +38,14 @@ interface OrderItem {
 interface Order {
   id: string;
   orderNo: string;
+  stockistId?: number;
   distributorName: string;
   distributorCode: string;
   date: string;
   expectedDeliveryDate: string;
   status: OrderStatus;
+  paymentStatus?: 'Unpaid' | 'Partially Paid' | 'Paid';
+  paidAmount?: number;
   items: OrderItem[];
   deliveryLocation: string;
   warehouse: string;
@@ -134,20 +143,43 @@ export default function Orders() {
   });
 
   const [distributorsList, setDistributorsList] = useState<DistributorMasterRecord[]>(() => distributorMasterService.getAll());
+  const [billingInvoices, setBillingInvoices] = useState<GSTInvoice[]>(() => billingService.getInvoices());
 
-  useEffect(() => {
-    orderService.loadOrders().then(allOrders => {
-      if (allOrders && allOrders.length > 0) {
+  const reloadDistributorOrders = useCallback(async () => {
+    try {
+      const [allOrders, loadedInvs] = await Promise.all([
+        orderService.loadOrders(),
+        billingService.loadInvoices().catch(() => billingService.getInvoices()),
+      ]);
+      const token = localStorage.getItem('authToken') || '';
+      const isBackendAuth = Boolean(token && !token.startsWith('local_token_'));
+      if (allOrders && (allOrders.length > 0 || isBackendAuth)) {
         setOrders(allOrders.filter((o: any) => o.isDistributorOrder !== false));
       }
-    });
+      if (Array.isArray(loadedInvs)) {
+        setBillingInvoices(loadedInvs);
+      }
+    } catch (e) {
+      console.error('Failed to reload distributor orders:', e);
+    }
+  }, []);
+
+  useEffect(() => {
+    reloadDistributorOrders();
     distributorMasterService.load().then(list => {
       if (Array.isArray(list)) setDistributorsList(list);
     }).catch(() => {});
     authService.refreshCurrentUser().then(refreshed => {
       if (refreshed) setCurrentUser(refreshed);
     }).catch(() => {});
-  }, []);
+
+    window.addEventListener('retailerOrdersUpdated', reloadDistributorOrders);
+    window.addEventListener('invoicesUpdated', reloadDistributorOrders);
+    return () => {
+      window.removeEventListener('retailerOrdersUpdated', reloadDistributorOrders);
+      window.removeEventListener('invoicesUpdated', reloadDistributorOrders);
+    };
+  }, [reloadDistributorOrders]);
 
   const findMatchedDistributor = (user: ReturnType<typeof authService.getCurrentUser>, list: DistributorMasterRecord[]) => {
     if (!user) return undefined;
@@ -181,6 +213,7 @@ export default function Orders() {
   const [viewOrder, setViewOrder] = useState<Order | null>(null);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [deleteOrder, setDeleteOrder] = useState<Order | null>(null);
+  const [paymentTarget, setPaymentTarget] = useState<PaymentTarget | null>(null);
 
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
   const [newOrderItems, setNewOrderItems] = useState<OrderItem[]>([]);
@@ -362,6 +395,13 @@ const calculateAgingDays = (invoiceDate: string) => {
     setOrders(updated);
     localStorage.setItem("pharma_erp_orders", JSON.stringify(updated));
     syncWithOutstandingLedger(updated);
+    const numericId = Number(orderId);
+    if (!isNaN(numericId) && numericId > 0) {
+      apiRequest(`/retailer-orders/${numericId}`, {
+        method: 'PUT',
+        bodyData: { status: String(newStatus).toUpperCase() },
+      }).then(() => reloadDistributorOrders()).catch(() => {});
+    }
     setViewOrder(null);
   };
 
@@ -399,8 +439,9 @@ const calculateAgingDays = (invoiceDate: string) => {
       'Order No': row.orderNo,
       'Order Date': row.date,
       'Total Items': row.items.length,
-      'Order Value': row.items.reduce((sum, i) => sum + i.amount, 0),
+      'Order Value': calcSummary(row.items).netAmount,
       'Expected Delivery': row.expectedDeliveryDate,
+      'Payment Status': row.paymentStatus || 'Unpaid',
       'Status': row.status
     }));
     const worksheet = XLSX.utils.json_to_sheet(exportData);
@@ -411,14 +452,14 @@ const calculateAgingDays = (invoiceDate: string) => {
   };
 
   const handleExportCSV = () => {
-    const headers = ['Order No', 'Order Date', 'Total Items', 'Order Value', 'Expected Delivery', 'Status'];
+    const headers = ['Order No', 'Order Date', 'Total Items', 'Order Value', 'Expected Delivery', 'Payment Status', 'Status'];
     const csvContent = [
       headers.join(','),
       ...visibleOrders.map(row => 
         [
           `"${row.orderNo}"`, `"${row.date}"`, row.items.length, 
-          row.items.reduce((sum, i) => sum + i.amount, 0),
-          `"${row.expectedDeliveryDate}"`, `"${row.status}"`
+          calcSummary(row.items).netAmount,
+          `"${row.expectedDeliveryDate}"`, `"${row.paymentStatus || 'Unpaid'}"`, `"${row.status}"`
         ].join(',')
       )
     ].join('\n');
@@ -448,7 +489,7 @@ const calculateAgingDays = (invoiceDate: string) => {
         row.orderNo,
         row.date,
         row.items.length,
-        formatCurrency(row.items.reduce((sum, i) => sum + i.amount, 0)),
+        formatCurrency(calcSummary(row.items).netAmount),
         row.expectedDeliveryDate,
         row.status
       ]),
@@ -618,6 +659,7 @@ const calculateAgingDays = (invoiceDate: string) => {
     const finalRemarks = remarks.trim();
 
     if (editingOrderId) {
+      const targetSummary = calcSummary(newOrderItems);
       updatedOrders = orders.map(o => o.id === editingOrderId ? {
         ...o,
         status,
@@ -627,6 +669,27 @@ const calculateAgingDays = (invoiceDate: string) => {
         remarks: finalRemarks,
         items: newOrderItems
       } : o);
+      const numericId = Number(editingOrderId);
+      if (!isNaN(numericId) && numericId > 0) {
+        apiRequest(`/retailer-orders/${numericId}`, {
+          method: 'PUT',
+          bodyData: {
+            status: status === 'Draft' ? 'DRAFT' : 'PENDING',
+            totalAmount: targetSummary.netAmount,
+            expectedDeliveryDate: formatDateForDisplay(expectedDate) || undefined,
+            deliveryAddress: finalAddress,
+            remarks: finalRemarks,
+            orderItems: newOrderItems.map(i => ({
+              productId: i.productId,
+              productCode: i.productCode,
+              productName: i.productName,
+              quantity: i.quantity,
+              rate: i.ptr,
+              amount: i.amount,
+            })),
+          }
+        }).then(() => reloadDistributorOrders()).catch(err => console.warn('Failed to update order on backend:', err));
+      }
     } else {
       const timestamp = Date.now().toString();
       const uniqueOrderNo = `ORD-${new Date().getFullYear()}-${timestamp.slice(-6)}`;
@@ -639,13 +702,15 @@ const calculateAgingDays = (invoiceDate: string) => {
         date: getDDMMYYYY(new Date()),
         expectedDeliveryDate: formatDateForDisplay(expectedDate) || 'Pending',
         status: status,
+        paymentStatus: 'Unpaid',
+        paidAmount: 0,
         deliveryLocation: finalAddress,
         warehouse: '',
         remarks: finalRemarks,
         items: newOrderItems
       };
       updatedOrders = [newOrder, ...orders];
-      orderService.createOrder(newOrder);
+      orderService.createOrder(newOrder).then(() => reloadDistributorOrders()).catch(() => {});
     }
     
     setOrders(updatedOrders);
@@ -658,15 +723,81 @@ const calculateAgingDays = (invoiceDate: string) => {
   };
 
   const calcSummary = (items: OrderItem[]) => {
-    const totalItems = items.length;
-    const totalQuantity = items.reduce((sum, i) => sum + i.quantity, 0);
-    const grossAmount = items.reduce((sum, i) => sum + i.amount, 0);
-    const schemeDiscount = items.reduce((sum, i) => i.scheme === '5% Off' ? sum + (i.amount * 0.05) : sum, 0);
-    const afterDiscount = grossAmount - schemeDiscount;
-    const gst = afterDiscount * 0.12; 
-    const netAmount = afterDiscount + gst;
-    return { totalItems, totalQuantity, grossAmount, schemeDiscount, gst, netAmount };
+    const pricing = calculateOrderPricing(items);
+    return {
+      totalItems: items.length,
+      totalQuantity: items.reduce((sum, i) => sum + i.quantity, 0),
+      grossAmount: pricing.grossAmount,
+      schemeDiscount: pricing.schemeDiscount,
+      gst: pricing.gstAmount,
+      netAmount: pricing.netAmount
+    };
   };
+
+  const findInvoiceForOrder = (order: Order) =>
+    billingInvoices.find(
+      inv =>
+        inv.orderNo === order.orderNo ||
+        (inv.invoiceType === 'DISTRIBUTOR' && String(inv.id) === String(order.id))
+    );
+
+  const handleDownloadDistributorInvoice = (order: Order) => {
+    const matchedInv = findInvoiceForOrder(order);
+    const summary = calcSummary(order.items);
+    const seq = String(order.orderNo || order.id).replace(/[^0-9]/g, '').slice(-6) || String(order.id);
+    const invoiceNo = matchedInv?.invoiceNo || `DIST-INV-2026-${seq}`;
+    const doc = new jsPDF();
+    applyInvoiceTemplate(
+      doc,
+      {
+        invoiceNo,
+        orderNo: order.orderNo,
+        dispatchNo: matchedInv?.dispatchNo || `DSP-${seq}`,
+        date: matchedInv?.date || order.date,
+        dueDate: matchedInv?.dueDate || order.expectedDeliveryDate || order.date,
+        distributorName: 'MJ Healthcare Pvt. Ltd.',
+        retailer: order.distributorName || loggedInDistributor.name,
+        retailerCode: order.distributorCode || loggedInDistributor.code,
+        billingAddress: order.deliveryLocation || loggedInDistributor.address || '',
+        subtotal: matchedInv?.subTotal ?? summary.afterDiscount ?? summary.grossAmount,
+        gstAmount:
+          matchedInv
+            ? (matchedInv.cgstTotal || 0) + (matchedInv.sgstTotal || 0) + (matchedInv.igstTotal || 0)
+            : summary.gst,
+        amount: matchedInv?.grandTotal ?? summary.netAmount,
+        status: order.paymentStatus === 'Paid' || matchedInv?.status?.toUpperCase() === 'PAID' ? 'Paid' : 'Unpaid',
+        items: (matchedInv?.items && matchedInv.items.length > 0 ? matchedInv.items : order.items).map((it: any) => ({
+          productName: it.productName,
+          productCode: it.productCode,
+          batchNumber: it.batchNo || it.batchNumber || '-',
+          quantity: it.qty ?? it.quantity ?? 1,
+          unitPrice: it.ptr ?? it.unitPrice ?? 0,
+          gstPct: it.gstPercent ?? 12,
+          lineAmount: it.total ?? it.amount ?? 0,
+        })),
+      },
+      'ROLE_DISTRIBUTOR'
+    );
+    doc.save(`${invoiceNo}.pdf`);
+  };
+
+  const openOrderPaymentModal = (order: Order) => {
+    const summary = calcSummary(order.items);
+    setPaymentTarget({
+      orderId: order.id,
+      orderNo: order.orderNo,
+      distributorName: 'MJ Healthcare (Company / Super Admin)',
+      recipientLabel: 'Pay To',
+      retailerName: order.distributorName || loggedInDistributor.name,
+      retailerCode: order.distributorCode || loggedInDistributor.code,
+      totalAmount: summary.netAmount,
+      paidAmount: order.paidAmount || 0,
+    });
+  };
+
+  const canPayOrder = (row: Order) =>
+    ['Approved', 'Processing', 'Partially Fulfilled', 'Dispatched', 'Invoice Generated', 'Fulfilled'].includes(row.status) &&
+    row.paymentStatus !== 'Paid';
 
   const createSummary = calcSummary(newOrderItems);
   const viewSummary = viewOrder ? calcSummary(viewOrder.items) : null;
@@ -686,15 +817,27 @@ const calculateAgingDays = (invoiceDate: string) => {
     { 
       key: 'amount', 
       label: 'Total Amount', 
-      render: (row) => <span className="font-bold text-slate-800">{formatCurrency(row.items.reduce((sum, i) => sum + i.amount, 0))}</span> 
+      render: (row) => <span className="font-bold text-slate-800">{formatCurrency(calcSummary(row.items).netAmount)}</span> 
+    },
+    {
+      key: 'paymentStatus',
+      label: 'Payment',
+      render: (row) => {
+        const pay = row.paymentStatus || 'Unpaid';
+        return (
+          <Badge variant={pay === 'Paid' ? 'success' : pay === 'Partially Paid' ? 'info' : 'warning'}>
+            {pay}
+          </Badge>
+        );
+      }
     },
     {
       key: 'status',
       label: 'Status',
       render: (row) => {
         let variant: BadgeVariant = 'secondary';
-        if (['Pending', 'Processing'].includes(row.status)) variant = 'info';
-        if (['Approved', 'Fulfilled'].includes(row.status)) variant = 'success';
+        if (['Pending', 'Processing', 'On Hold'].includes(row.status)) variant = 'info';
+        if (['Approved', 'Dispatched', 'Invoice Generated', 'Fulfilled'].includes(row.status)) variant = 'success';
         if (row.status === 'Draft') variant = 'warning';
         if (['Rejected', 'Cancelled'].includes(row.status)) variant = 'danger';
         return <Badge variant={variant}>{row.status}</Badge>;
@@ -703,35 +846,58 @@ const calculateAgingDays = (invoiceDate: string) => {
     {
       key: 'actions',
       label: 'Actions',
-      render: (row) => (
-        <div className="flex items-center gap-2" onClick={e => e.stopPropagation()}>
-          <button onClick={() => setViewOrder(row)} className="text-slate-400 hover:text-[#163c78] transition-colors p-1" title="View">
-            <Eye className="w-4 h-4" />
-          </button>
-          
-          <button 
-            onClick={() => handleEditOrder(row)}
-            className="p-1 text-slate-400 hover:text-blue-600 transition-colors" 
-            title="Edit"
-          >
-            <Edit className="w-4 h-4" />
-          </button>
-
-          <button 
-            onClick={() => setDeleteOrder(row)} 
-            className="p-1 text-slate-400 hover:text-red-600 transition-colors" 
-            title="Delete"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
-
-          {row.status === 'Fulfilled' && (
-            <button onClick={() => handleDownloadPO(row)} className="text-slate-400 hover:text-slate-900 transition-colors p-1" title="Download PDF">
-              <FileText className="w-4 h-4" />
+      render: (row) => {
+        const hasInv = Boolean(findInvoiceForOrder(row)) || ['Invoice Generated', 'Dispatched', 'Fulfilled'].includes(row.status);
+        return (
+          <div className="flex items-center gap-2" onClick={e => e.stopPropagation()}>
+            <button onClick={() => setViewOrder(row)} className="text-slate-400 hover:text-[#163c78] transition-colors p-1" title="View">
+              <Eye className="w-4 h-4" />
             </button>
-          )}
-        </div>
-      )
+
+            {canPayOrder(row) && (
+              <button
+                type="button"
+                onClick={() => openOrderPaymentModal(row)}
+                className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-md transition-colors shadow-sm"
+                title="Pay Now"
+              >
+                <CreditCard className="w-3.5 h-3.5" />
+                Pay Now
+              </button>
+            )}
+
+            {row.status === 'Draft' && (
+              <>
+                <button 
+                  onClick={() => handleEditOrder(row)}
+                  className="p-1 text-slate-400 hover:text-blue-600 transition-colors" 
+                  title="Edit"
+                >
+                  <Edit className="w-4 h-4" />
+                </button>
+
+                <button 
+                  onClick={() => setDeleteOrder(row)} 
+                  className="p-1 text-slate-400 hover:text-red-600 transition-colors" 
+                  title="Delete"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </>
+            )}
+
+            {hasInv ? (
+              <button onClick={() => handleDownloadDistributorInvoice(row)} className="text-slate-400 hover:text-[#163c78] transition-colors p-1" title="Download Invoice">
+                <Download className="w-4 h-4" />
+              </button>
+            ) : row.status !== 'Draft' && (
+              <button onClick={() => handleDownloadPO(row)} className="text-slate-400 hover:text-slate-900 transition-colors p-1" title="Download PO PDF">
+                <FileText className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        );
+      }
     }
   ];
 
@@ -884,7 +1050,31 @@ const calculateAgingDays = (invoiceDate: string) => {
                   <ActionButton onClick={() => updateOrderStatus(viewOrder.id, 'Pending')}>Submit Order</ActionButton>
                 </>
               ) : (
-                <ActionButton variant="secondary" onClick={() => setViewOrder(null)}>Close</ActionButton>
+                <>
+                  {canPayOrder(viewOrder) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetOrd = viewOrder;
+                        setViewOrder(null);
+                        openOrderPaymentModal(targetOrd);
+                      }}
+                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-semibold flex items-center gap-1.5 shadow-sm"
+                    >
+                      <CreditCard className="w-4 h-4" />
+                      Pay Now
+                    </button>
+                  )}
+                  {(Boolean(findInvoiceForOrder(viewOrder)) || ['Invoice Generated', 'Dispatched', 'Fulfilled'].includes(viewOrder.status)) && (
+                    <ActionButton
+                      icon={<Download className="w-4 h-4" />}
+                      onClick={() => handleDownloadDistributorInvoice(viewOrder)}
+                    >
+                      Download Invoice
+                    </ActionButton>
+                  )}
+                  <ActionButton variant="secondary" onClick={() => setViewOrder(null)}>Close</ActionButton>
+                </>
               )}
             </div>
           </div>
@@ -1173,6 +1363,12 @@ const calculateAgingDays = (invoiceDate: string) => {
           </div>
         </div>
       )}
+      <RetailerPaymentModal
+        open={!!paymentTarget}
+        target={paymentTarget}
+        onClose={() => setPaymentTarget(null)}
+        onSuccess={reloadDistributorOrders}
+      />
     </div>
   );
 }

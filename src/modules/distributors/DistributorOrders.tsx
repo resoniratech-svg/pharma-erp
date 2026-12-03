@@ -1,5 +1,9 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Eye, CheckCircle, XCircle, PauseCircle, Clock, CheckCircle2, IndianRupee } from 'lucide-react';
+import { Eye, CheckCircle, XCircle, PauseCircle, Clock, CheckCircle2, IndianRupee, FileText, Download } from 'lucide-react';
+import { jsPDF } from 'jspdf';
+import { applyInvoiceTemplate } from '../../documents/templates/InvoiceTemplate';
+import { billingService, type GSTInvoice } from '../../services/billingService';
+import { calculateOrderPricing } from '../../utils/orderPricing';
 import {
   PageHeader,
   FilterBar,
@@ -20,7 +24,7 @@ import { orderService } from '../../services/orderService';
 import { apiRequest } from '../../services/apiClient';
 
 // --- Types ---
-type OrderStatus = 'Draft' | 'Pending' | 'Approved' | 'Rejected' | 'Processing' | 'Partially Fulfilled' | 'Fulfilled' | 'Cancelled' | 'On Hold' | 'Partially Paid';
+type OrderStatus = 'Draft' | 'Pending' | 'Approved' | 'Rejected' | 'Processing' | 'Partially Fulfilled' | 'Dispatched' | 'Invoice Generated' | 'Fulfilled' | 'Cancelled' | 'On Hold' | 'Partially Paid';
 
 interface OrderItem {
   id?: string;
@@ -36,11 +40,14 @@ interface OrderItem {
 interface OrderData {
   id: string;
   orderNo: string;
+  stockistId?: number;
   distributorName: string;
   distributorCode: string;
   date: string;
   expectedDeliveryDate: string;
   status: OrderStatus;
+  paymentStatus?: 'Unpaid' | 'Partially Paid' | 'Paid';
+  paidAmount?: number;
   items: OrderItem[];
   deliveryLocation: string;
   warehouse: string;
@@ -84,22 +91,38 @@ const parseOrderDate = (dStr: string) => {
 
 export default function DistributorOrders() {
   const [orders, setOrders] = useState<OrderData[]>([]);
+  const [billingInvoices, setBillingInvoices] = useState<GSTInvoice[]>(() => billingService.getInvoices());
   const [outstandingRecords, setOutstandingRecords] = useState<OutstandingRecord[]>([]);
   const [actionError, setActionError] = useState<string | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
 
+  const reloadAll = async () => {
+    const [, loadedOrders, loadedInvs] = await Promise.all([
+      inventoryService.loadInventory().catch(() => []),
+      orderService.loadOrders(),
+      billingService.loadInvoices().catch(() => billingService.getInvoices()),
+    ]);
+    const nonDraft = loadedOrders.filter((o: any) => o.status !== 'Draft' && o.isDistributorOrder !== false);
+    nonDraft.sort((a: any, b: any) => parseOrderDate(b.date) - parseOrderDate(a.date));
+    setOrders(nonDraft);
+    if (Array.isArray(loadedInvs)) setBillingInvoices(loadedInvs);
+  };
+
   useEffect(() => {
-    inventoryService.loadInventory().catch(() => []);
-    orderService.loadOrders().then(allOrders => {
-      const nonDraft = allOrders.filter((o: any) => o.status !== 'Draft' && o.isDistributorOrder !== false);
-      nonDraft.sort((a: any, b: any) => parseOrderDate(b.date) - parseOrderDate(a.date));
-      setOrders(nonDraft);
-    });
+    reloadAll();
     
     const savedOutstanding = localStorage.getItem("pharma_erp_outstanding_records");
     if (savedOutstanding) {
       setOutstandingRecords(JSON.parse(savedOutstanding));
     }
+
+    const onSync = () => { reloadAll(); };
+    window.addEventListener('retailerOrdersUpdated', onSync);
+    window.addEventListener('invoicesUpdated', onSync);
+    return () => {
+      window.removeEventListener('retailerOrdersUpdated', onSync);
+      window.removeEventListener('invoicesUpdated', onSync);
+    };
   }, []);
 
   const [search, setSearch] = useState('');
@@ -140,6 +163,8 @@ export default function DistributorOrders() {
       case 'Approved':
       case 'Processing':
       case 'Partially Fulfilled':
+      case 'Dispatched':
+      case 'Invoice Generated':
       case 'Fulfilled':
         return 'success';
       case 'Pending': 
@@ -155,11 +180,126 @@ export default function DistributorOrders() {
   };
 
   const getOrderGrandTotal = (row: OrderData) => {
-    const subtotal = row.items.reduce((s, i) => s + (i.amount || 0), 0);
-    const schemeDiscount = row.items.reduce((s, i) => s + ((i as any).schemeDiscount || 0), 0);
-    const afterDiscount = Math.max(0, subtotal - schemeDiscount);
-    const gstAmount = afterDiscount * 0.12;
-    return afterDiscount + gstAmount;
+    return calculateOrderPricing(row.items).netAmount;
+  };
+
+  const findInvoiceForOrder = (row: OrderData) =>
+    billingInvoices.find(
+      inv =>
+        inv.orderNo === row.orderNo ||
+        (inv.invoiceType === 'DISTRIBUTOR' && String(inv.id) === String(row.id))
+    );
+
+  const handleGenerateAndDispatchInvoice = async (order: OrderData) => {
+    if (isUpdating) return;
+    if (order.paymentStatus !== 'Paid') {
+      setActionError('Distributor must complete payment before generating invoice / dispatching.');
+      return;
+    }
+    setActionError(null);
+    setIsUpdating(true);
+    try {
+      const numericId = String(order.id).replace(/\D/g, '');
+      if (numericId) {
+        await apiRequest(`/retailer-orders/${numericId}`, {
+          method: 'PUT',
+          bodyData: { status: 'INVOICE GENERATED' },
+        });
+      }
+
+      const fin = getFinancialSummary(order.items);
+      const seq = String(order.orderNo || order.id).replace(/[^0-9]/g, '').slice(-6) || String(order.id);
+      const existingInv = findInvoiceForOrder(order);
+      const invoiceNo = existingInv?.invoiceNo || `DIST-INV-${new Date().getFullYear()}-${seq}`;
+      const todayStr = new Date().toISOString().split('T')[0];
+      const dueDateStr = new Date(Date.now() + 15 * 86400000).toISOString().split('T')[0];
+      const distInfo = distributorOrderApprovalService.getDistributorInfo(order.distributorCode || '', order.distributorName);
+
+      billingService.saveInvoice({
+        id: String(order.id),
+        invoiceNo,
+        invoiceType: 'DISTRIBUTOR',
+        orderNo: order.orderNo,
+        dispatchNo: `DSP-DIST-${seq}`,
+        customerId: String(order.stockistId || order.distributorCode || ''),
+        stockistId: order.stockistId ? String(order.stockistId) : undefined,
+        customerName: order.distributorName || distInfo?.name || 'Distributor',
+        distributorName: order.distributorName || distInfo?.name || 'Distributor',
+        distributorCode: order.distributorCode || distInfo?.code || '',
+        date: todayStr,
+        dueDate: dueDateStr,
+        items: (order.items || []).map((it, idx) => ({
+          id: `${order.id}-item-${idx}`,
+          productId: it.productCode,
+          productCode: it.productCode,
+          productName: it.productName,
+          batchNo: 'BATCH-WH',
+          qty: it.quantity,
+          freeQty: 0,
+          ptr: it.ptr,
+          mrp: Math.round(it.ptr * 1.2 * 100) / 100,
+          discountPercent: it.scheme === '5% Off' ? 5 : 0,
+          gstPercent: 12,
+          total: Math.round(it.amount * 1.12 * 100) / 100,
+          stock: 9999,
+        })),
+        subTotal: Math.round((fin.subtotal - fin.schemeDiscount) * 100) / 100,
+        cgstTotal: Math.round((fin.gstAmount / 2) * 100) / 100,
+        sgstTotal: Math.round((fin.gstAmount / 2) * 100) / 100,
+        igstTotal: 0,
+        grandTotal: Math.round(fin.grandTotal * 100) / 100,
+        paymentMode: 'UPI',
+        status: 'Paid',
+      });
+
+      window.dispatchEvent(new Event('invoicesUpdated'));
+      window.dispatchEvent(new Event('retailerOrdersUpdated'));
+      await reloadAll();
+      setViewOrder(null);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to generate distributor invoice.');
+    } finally {
+      setIsUpdating(false);
+    }
+  };
+
+  const handleDownloadDistributorInvoice = (row: OrderData) => {
+    const matchedInv = findInvoiceForOrder(row);
+    const fin = getFinancialSummary(row.items);
+    const seq = String(row.orderNo || row.id).replace(/[^0-9]/g, '').slice(-6) || String(row.id);
+    const invoiceNo = matchedInv?.invoiceNo || `DIST-INV-${new Date().getFullYear()}-${seq}`;
+    const doc = new jsPDF();
+    applyInvoiceTemplate(
+      doc,
+      {
+        invoiceNo,
+        orderNo: row.orderNo,
+        dispatchNo: matchedInv?.dispatchNo || `DSP-DIST-${seq}`,
+        date: matchedInv?.date || row.date,
+        dueDate: matchedInv?.dueDate || row.expectedDeliveryDate || row.date,
+        distributorName: 'MJ Healthcare Pvt. Ltd.',
+        retailer: row.distributorName,
+        retailerCode: row.distributorCode,
+        billingAddress: row.deliveryLocation || '',
+        subtotal: matchedInv?.subTotal ?? Math.round((fin.subtotal - fin.schemeDiscount) * 100) / 100,
+        gstAmount: matchedInv
+          ? (matchedInv.cgstTotal || 0) + (matchedInv.sgstTotal || 0) + (matchedInv.igstTotal || 0)
+          : Math.round(fin.gstAmount * 100) / 100,
+        amount: matchedInv?.grandTotal ?? Math.round(fin.grandTotal * 100) / 100,
+        status: row.paymentStatus === 'Paid' || matchedInv?.status?.toUpperCase() === 'PAID' ? 'Paid' : 'Unpaid',
+        items: (matchedInv?.items && matchedInv.items.length > 0 ? matchedInv.items : row.items).map((it: any) => ({
+          productName: it.productName,
+          productCode: it.productCode,
+          batchNumber: it.batchNo || '-',
+          quantity: it.qty ?? it.quantity ?? 1,
+          unitPrice: it.ptr ?? it.unitPrice ?? 0,
+          gstPct: it.gstPercent ?? 12,
+          lineAmount: it.total ?? it.amount ?? 0,
+        })),
+      },
+      'ROLE_DISTRIBUTOR'
+    );
+    doc.save(`${invoiceNo}.pdf`);
   };
 
   const columns: Column<OrderData>[] = [
@@ -167,17 +307,53 @@ export default function DistributorOrders() {
     { key: 'date', label: 'Order Date' },
     { key: 'distributorName', label: 'Distributor Name', render: (row) => <span className="font-medium text-slate-800">{row.distributorName}</span> },
     { key: 'orderValue', label: 'Order Value (Inc. GST)', render: (row) => <span className="font-semibold text-emerald-600">{formatCurrency(getOrderGrandTotal(row))}</span> },
+    {
+      key: 'paymentStatus',
+      label: 'Payment',
+      render: (row) => {
+        const pay = row.paymentStatus || 'Unpaid';
+        return (
+          <Badge variant={pay === 'Paid' ? 'success' : pay === 'Partially Paid' ? 'info' : 'warning'}>
+            {pay}
+          </Badge>
+        );
+      }
+    },
     { key: 'status', label: 'Order Status', render: (row) => <Badge variant={getStatusVariant(row.status) as any}>{row.status}</Badge> },
     {
       key: 'actions',
       label: 'Actions',
-      render: (row) => (
-        <div className="flex items-center gap-2">
-          <button onClick={() => setViewOrder(row)} className="text-slate-400 hover:text-[#163c78] transition-colors p-1" title="View">
-            <Eye className="w-4 h-4" />
-          </button>
-        </div>
-      )
+      render: (row) => {
+        const hasInv = Boolean(findInvoiceForOrder(row)) || ['Invoice Generated', 'Dispatched', 'Fulfilled'].includes(row.status);
+        return (
+          <div className="flex items-center gap-2" onClick={e => e.stopPropagation()}>
+            <button onClick={() => setViewOrder(row)} className="text-slate-400 hover:text-[#163c78] transition-colors p-1" title="View">
+              <Eye className="w-4 h-4" />
+            </button>
+            {row.status === 'Approved' && row.paymentStatus === 'Paid' && !hasInv && (
+              <button
+                type="button"
+                onClick={() => handleGenerateAndDispatchInvoice(row)}
+                className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-[#163c78] hover:bg-[#0c1f3d] rounded-md transition-colors shadow-sm"
+                title="Generate Invoice"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                Generate Invoice
+              </button>
+            )}
+            {hasInv && (
+              <button
+                type="button"
+                onClick={() => handleDownloadDistributorInvoice(row)}
+                className="text-slate-500 hover:text-[#163c78] transition-colors p-1"
+                title="Download Invoice PDF"
+              >
+                <Download className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        );
+      }
     }
   ];
 
@@ -196,7 +372,7 @@ export default function DistributorOrders() {
     
     return {
       pendingCount: pendingOrders.length,
-      approvedCount: orders.filter(o => ['Approved', 'Processing', 'Partially Fulfilled', 'Fulfilled', 'Partially Paid'].includes(o.status)).length,
+      approvedCount: orders.filter(o => ['Approved', 'Processing', 'Partially Fulfilled', 'Dispatched', 'Invoice Generated', 'Fulfilled', 'Partially Paid'].includes(o.status)).length,
       rejectedCount: orders.filter(o => ['Rejected', 'Cancelled'].includes(o.status)).length,
       pendingValue: pendingOrders.reduce((sum, o) => sum + getOrderGrandTotal(o), 0)
     };
@@ -259,21 +435,8 @@ export default function DistributorOrders() {
       let backendStatus = 'PENDING';
 
       if (newStatus === 'Approved') {
-        const grandTotal = currentFinancials ? currentFinancials.grandTotal : getOrderGrandTotal(viewOrder);
-        const totalPaidSoFar = viewOrder.amountPaid || 0;
-        const newlyPaid = Number(amountPaid) || 0;
-        const cumulativePaid = totalPaidSoFar + newlyPaid;
-
-        if (cumulativePaid >= grandTotal - 0.01 || newlyPaid >= grandTotal - 0.01) {
-          finalStatus = 'Approved';
-          backendStatus = 'APPROVED';
-        } else if (cumulativePaid > 0) {
-          finalStatus = 'Partially Paid';
-          backendStatus = 'PARTIALLY_PAID';
-        } else {
-          finalStatus = 'Approved';
-          backendStatus = 'APPROVED';
-        }
+        finalStatus = 'Approved';
+        backendStatus = 'APPROVED';
       }
       else if (newStatus === 'Rejected') backendStatus = 'REJECTED';
       else if (newStatus === 'On Hold') backendStatus = 'ON_HOLD';
@@ -337,9 +500,7 @@ export default function DistributorOrders() {
 
   useEffect(() => {
     if (viewOrder) {
-      const fin = getFinancialSummary(viewOrder.items);
-      const remaining = Math.max(0, fin.grandTotal - (viewOrder.amountPaid || 0));
-      setAmountPaid(remaining > 0 ? Math.round(remaining) : Math.round(fin.grandTotal));
+      setAmountPaid(0);
     }
   }, [viewOrder]);
 
@@ -437,6 +598,7 @@ export default function DistributorOrders() {
                 <DrawerField label="Order Date" value={viewOrder.date} />
                 <DrawerField label="Requested Delivery Date" value={viewOrder.expectedDeliveryDate || "Standard"} />
                 <DrawerField label="Order Status" value={<Badge variant={getStatusVariant(viewOrder.status) as any}>{viewOrder.status}</Badge>} />
+                <DrawerField label="Payment Status" value={<Badge variant={viewOrder.paymentStatus === 'Paid' ? 'success' : viewOrder.paymentStatus === 'Partially Paid' ? 'info' : 'warning'}>{viewOrder.paymentStatus || 'Unpaid'}</Badge>} />
               </div>
             </div>
 
@@ -485,6 +647,44 @@ export default function DistributorOrders() {
                 <DrawerField label="Requested Quantity" value={<span className="font-medium text-amber-600">{currentInventory.reserved}</span>} />
               </div>
             </div>
+
+            {/* Post-Approval Invoice / Dispatch Section */}
+            {viewOrder.status === 'Approved' && (
+              <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 flex items-center justify-between gap-4">
+                <div>
+                  <p className="text-sm font-semibold text-slate-900">
+                    {viewOrder.paymentStatus === 'Paid'
+                      ? 'Distributor Payment Completed'
+                      : 'Awaiting Distributor Payment'}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {viewOrder.paymentStatus === 'Paid'
+                      ? 'You can now generate the tax invoice for this order.'
+                      : 'The distributor will complete payment via Pay Now before invoice generation / dispatch.'}
+                  </p>
+                </div>
+                {viewOrder.paymentStatus === 'Paid' && !findInvoiceForOrder(viewOrder) && (
+                  <ActionButton
+                    disabled={isUpdating}
+                    onClick={() => handleGenerateAndDispatchInvoice(viewOrder)}
+                    icon={<FileText className="w-4 h-4" />}
+                  >
+                    Generate Invoice
+                  </ActionButton>
+                )}
+              </div>
+            )}
+
+            {(Boolean(findInvoiceForOrder(viewOrder)) || ['Invoice Generated', 'Dispatched', 'Fulfilled'].includes(viewOrder.status)) && (
+              <div className="flex justify-end">
+                <ActionButton
+                  onClick={() => handleDownloadDistributorInvoice(viewOrder)}
+                  icon={<Download className="w-4 h-4" />}
+                >
+                  Download Invoice PDF
+                </ActionButton>
+              </div>
+            )}
 
             {/* Approval Section */}
             {['Pending', 'On Hold', 'Partially Paid'].includes(viewOrder.status) && (

@@ -322,7 +322,13 @@ export default function DispatchManagement() {
       });
       setAllOutwards(enrichedData);
     });
-    setAllApprovedOrders(distributorDispatchService.getApprovedOrders());
+    orderService.loadOrders().then((loaded) => {
+      setAllApprovedOrders(
+        (loaded || []).filter((o: any) => o.status === 'Approved' && o.isDistributorOrder !== false && o.paymentStatus === 'Paid')
+      );
+    }).catch(() => {
+      setAllApprovedOrders(distributorDispatchService.getApprovedOrders());
+    });
     distributorMasterService.load().catch(() => {});
 
     function handleClickOutside(event: MouseEvent) {
@@ -877,7 +883,13 @@ export default function DispatchManagement() {
       
       const updatedDispatches = [newDispatchObj, ...dispatches];
       setDispatches(updatedDispatches);
+      orderService.loadOrders().then((loaded) => {
+      setAllApprovedOrders(
+        (loaded || []).filter((o: any) => o.status === 'Approved' && o.isDistributorOrder !== false && o.paymentStatus === 'Paid')
+      );
+    }).catch(() => {
       setAllApprovedOrders(distributorDispatchService.getApprovedOrders());
+    });
       
       setShowCreateModal(false);
       resetCreateForm();

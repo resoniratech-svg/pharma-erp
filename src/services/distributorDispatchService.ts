@@ -145,9 +145,64 @@ export const distributorDispatchService = {
       }
     }
 
-    // 3. Update Order Status to Dispatched
+    // 3. Update Order Status to Dispatched on local cache and backend + generate Paid Distributor Invoice
     if (orderData && orderData.id) {
       orderService.updateOrderStatus(orderData.id, 'Dispatched');
+      const numericId = Number(orderData.id);
+      if (!isNaN(numericId) && numericId > 0) {
+        import('./apiClient').then(({ apiRequest }) => {
+          apiRequest(`/retailer-orders/${numericId}`, {
+            method: 'PUT',
+            bodyData: { status: 'DISPATCHED' },
+          }).catch(() => {});
+        });
+      }
+      import('./billingService').then(({ billingService }) => {
+        const seq = String(orderId || orderData.id).replace(/[^0-9]/g, '').slice(-6) || String(orderData.id);
+        const gross = (products || []).reduce((sum: number, p: any) => sum + Number(p.dispatchQty || 0) * Number(p.rate || p.ptr || 0), 0);
+        const gstAmt = Math.round(gross * 0.12 * 100) / 100;
+        const netTotal = Math.round((gross + gstAmt) * 100) / 100;
+        billingService.saveInvoice({
+          id: String(orderData.id),
+          invoiceNo: `DIST-INV-${new Date().getFullYear()}-${seq}`,
+          invoiceType: 'DISTRIBUTOR',
+          orderNo: orderId,
+          dispatchNo: dispatchId,
+          customerId: String(orderData.stockistId || distributorId || distributorCode || ''),
+          stockistId: orderData.stockistId ? String(orderData.stockistId) : undefined,
+          customerName: distributorName || client || 'Distributor',
+          distributorName: distributorName || client || 'Distributor',
+          distributorCode: distributorCode || '',
+          date: new Date().toISOString().split('T')[0],
+          dueDate: new Date(Date.now() + 15 * 86400000).toISOString().split('T')[0],
+          items: (products || []).map((p: any, idx: number) => ({
+            id: `${orderData.id}-${idx}`,
+            productId: p.productCode || p.productName,
+            productCode: p.productCode || 'PRD',
+            productName: p.productName || 'Product',
+            batchNo: p.batchNo || '-',
+            qty: Number(p.dispatchQty || 0),
+            freeQty: 0,
+            ptr: Number(p.rate || p.ptr || 0),
+            mrp: Math.round(Number(p.rate || p.ptr || 0) * 1.2 * 100) / 100,
+            discountPercent: 0,
+            gstPercent: 12,
+            total: Math.round(Number(p.dispatchQty || 0) * Number(p.rate || p.ptr || 0) * 1.12 * 100) / 100,
+            stock: 9999,
+          })),
+          subTotal: gross,
+          cgstTotal: gstAmt / 2,
+          sgstTotal: gstAmt / 2,
+          igstTotal: 0,
+          grandTotal: netTotal,
+          paymentMode: 'UPI',
+          status: orderData.paymentStatus === 'Paid' ? 'Paid' : 'Unpaid',
+          transportMode: 'Road',
+          transportCompany: transporter,
+          vehicleNo: vehicleNumber,
+          lrNumber,
+        });
+      });
     }
 
     // 4. Create Dispatch Tracking Record

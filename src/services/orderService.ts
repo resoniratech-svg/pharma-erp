@@ -1,4 +1,5 @@
 import { apiRequest } from './apiClient';
+import { calculateOrderPricing, resolveGstInclusiveOrderTotal } from '../utils/orderPricing';
 
 const STORAGE_KEY = 'pharma_erp_orders';
 
@@ -60,33 +61,64 @@ export const orderService = {
         apiOrders = response.data.map((o: any) => {
           const stringId = String(o.id);
           const localExisting = existingOrders.find((ex: any) => ex.id === stringId || ex.id === o.orderNumber);
-          
+          const mappedItems = (o.orderItems || o.items || []).map((i: any) => ({
+            productId: i.productId,
+            productCode: i.product?.code || i.productCode || `PRD-${i.productId}`,
+            productName: i.product?.name || i.productName || 'Unknown Product',
+            packType: i.product?.packType || i.packType || '-',
+            ptr: Number(i.rate || i.ptr || 0),
+            quantity: Number(i.quantity || 0),
+            amount: Number(i.amount || 0),
+            scheme: i.scheme || 'No Scheme'
+          }));
+          const rawStatusUpper = String(o.status || 'PENDING').trim().toUpperCase();
+          const mappedStatus =
+            rawStatusUpper === 'DRAFT' ? 'Draft' :
+            rawStatusUpper === 'PENDING' ? 'Pending' :
+            rawStatusUpper === 'APPROVED' ? 'Approved' :
+            rawStatusUpper === 'REJECTED' ? 'Rejected' :
+            rawStatusUpper === 'ON_HOLD' ? 'On Hold' :
+            rawStatusUpper === 'PARTIALLY_PAID' ? 'Partially Paid' :
+            rawStatusUpper === 'PROCESSING' ? 'Processing' :
+            rawStatusUpper === 'PARTIALLY_FULFILLED' ? 'Partially Fulfilled' :
+            rawStatusUpper === 'DISPATCHED' ? 'Dispatched' :
+            rawStatusUpper === 'INVOICE GENERATED' || rawStatusUpper === 'INVOICED' ? 'Invoice Generated' :
+            rawStatusUpper === 'FULFILLED' || rawStatusUpper === 'DELIVERED' || rawStatusUpper === 'COMPLETED' ? 'Fulfilled' :
+            rawStatusUpper === 'CANCELLED' ? 'Cancelled' :
+            (o.status || 'Pending');
+
+          const payUpper = String(o.paymentStatus || '').trim().toUpperCase();
+          const mappedPaymentStatus =
+            payUpper === 'PAID' || payUpper === 'COMPLETED'
+              ? 'Paid'
+              : payUpper === 'PARTIALLY_PAID' || payUpper === 'PARTIAL'
+                ? 'Partially Paid'
+                : 'Unpaid';
+
           return {
             id: stringId,
             orderNo: o.orderNumber || o.orderNo || `ORD-${o.id}`,
+            stockistId: o.stockistId || o.stockist?.id,
             distributor: o.stockist?.name || o.retailer?.name || localExisting?.distributorName || o.distributorName || 'Distributor',
             distributorName: o.stockist?.name || o.retailer?.name || localExisting?.distributorName || o.distributorName || 'Distributor',
             distributorCode: o.stockist?.code || o.retailer?.code || localExisting?.distributorCode || o.distributorCode || '',
+            distributorAddress: o.stockist?.address || '',
+            distributorMobile: o.stockist?.mobile || '',
             retailerCode: o.retailer?.code || localExisting?.retailerCode || '',
-            paymentType: localExisting?.paymentType,
-            amountPaid: localExisting?.amountPaid,
+            paymentType: o.paymentMode || localExisting?.paymentType,
+            paymentStatus: mappedPaymentStatus,
+            paidAmount: Number(o.paidAmount ?? localExisting?.paidAmount ?? 0),
+            amountPaid: Number(o.paidAmount ?? localExisting?.amountPaid ?? 0),
+            paymentRef: o.paymentRef || '',
+            paidAt: o.paidAt || null,
             date: o.createdAt ? new Date(o.createdAt).toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
             expectedDeliveryDate: o.expectedDeliveryDate || localExisting?.expectedDeliveryDate || new Date().toISOString().split('T')[0],
             deliveryLocation: o.deliveryAddress || localExisting?.deliveryLocation || '',
             remarks: o.remarks || localExisting?.remarks || '',
-            totalAmount: Number(o.totalAmount || 0),
+            totalAmount: resolveGstInclusiveOrderTotal(mappedItems, o.totalAmount),
             isDistributorOrder: Boolean(o.stockistId && !o.retailerId && !o.chemistId && !o.hospitalId),
-            status: o.status === 'PENDING' ? 'Pending' : o.status === 'APPROVED' ? 'Approved' : o.status === 'REJECTED' ? 'Rejected' : o.status === 'ON_HOLD' ? 'On Hold' : o.status === 'PARTIALLY_PAID' ? 'Partially Paid' : (o.status || 'Pending'),
-            items: (o.orderItems || o.items || []).map((i: any) => ({
-              productId: i.productId,
-              productCode: i.product?.code || i.productCode || `PRD-${i.productId}`,
-              productName: i.product?.name || i.productName || 'Unknown Product',
-              packType: i.product?.packType || i.packType || '-',
-              ptr: Number(i.rate || i.ptr || 0),
-              quantity: Number(i.quantity || 0),
-              amount: Number(i.amount || 0),
-              scheme: i.scheme || 'No Scheme'
-            }))
+            status: mappedStatus,
+            items: mappedItems
           };
         });
       }
@@ -158,12 +190,14 @@ export const orderService = {
         amount: Number(i.amount || (i.quantity || 1) * (i.ptr || i.rate || 100))
       }));
 
-      const totalAmount = (order.items || []).reduce((sum: number, i: any) => sum + (i.amount || 0), 0);
+      const pricing = calculateOrderPricing(order.items || []);
 
       const response = await apiRequest<{ success: boolean; data: any }>('/retailer-orders', {
         method: 'POST',
         bodyData: {
-          totalAmount: totalAmount,
+          orderNumber: order.orderNo,
+          totalAmount: pricing.netAmount,
+          status: order.status === 'Draft' ? 'DRAFT' : 'PENDING',
           expectedDeliveryDate: order.expectedDeliveryDate,
           deliveryAddress: order.deliveryLocation || order.deliveryAddress,
           remarks: order.remarks,

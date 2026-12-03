@@ -23,12 +23,14 @@ export interface InvoiceItem {
 export interface GSTInvoice {
   id: string;
   invoiceNo: string;
+  invoiceType?: 'RETAILER' | 'DISTRIBUTOR';
   orderNo?: string;
   dispatchNo?: string;
   customerId: string;
   customerName: string;
   retailerId?: string;
   retailerCode?: string;
+  stockistId?: string;
   distributorName?: string;
   distributorCode?: string;
   date: string;
@@ -171,17 +173,20 @@ export const billingService = {
             }];
           }
 
+          const invTypeUpper = String(inv.invoiceType || payloadObj?.invoiceType || (inv.stockistId && !inv.retailerId ? 'DISTRIBUTOR' : 'RETAILER')).toUpperCase();
           return {
             id: String(inv.id),
             invoiceNo: invKey,
+            invoiceType: invTypeUpper === 'DISTRIBUTOR' ? 'DISTRIBUTOR' : 'RETAILER',
             orderNo: payloadObj?.orderNo || localMatch?.orderNo || undefined,
             dispatchNo: payloadObj?.dispatchNo || localMatch?.dispatchNo || undefined,
-            customerId: String(inv.retailerId || (localMatch ? localMatch.customerId : '1')),
-            customerName: inv.retailer ? inv.retailer.name : (payloadObj?.customerName || (localMatch ? localMatch.customerName : (inv.customerName || 'Walk-in Customer'))),
+            customerId: String(inv.retailerId || inv.stockistId || (localMatch ? localMatch.customerId : '1')),
+            customerName: inv.stockist?.name || inv.retailer?.name || payloadObj?.customerName || (localMatch ? localMatch.customerName : (inv.customerName || 'Walk-in Customer')),
             retailerId: inv.retailerId ? String(inv.retailerId) : localMatch?.retailerId,
             retailerCode: inv.retailer?.code || payloadObj?.retailerCode || localMatch?.retailerCode,
-            distributorName: payloadObj?.distributorName || localMatch?.distributorName,
-            distributorCode: payloadObj?.distributorCode || localMatch?.distributorCode,
+            stockistId: inv.stockistId ? String(inv.stockistId) : (payloadObj?.stockistId ? String(payloadObj.stockistId) : localMatch?.stockistId),
+            distributorName: inv.stockist?.name || payloadObj?.distributorName || localMatch?.distributorName,
+            distributorCode: inv.stockist?.code || payloadObj?.distributorCode || localMatch?.distributorCode,
             date: inv.createdAt ? new Date(inv.createdAt).toISOString().split('T')[0] : (localMatch?.date || new Date().toISOString().split('T')[0]),
             dueDate: payloadObj?.dueDate || inv.dueDate || (localMatch?.dueDate || (inv.createdAt ? new Date(inv.createdAt).toISOString().split('T')[0] : new Date().toISOString().split('T')[0])),
             items: resolvedItems,
@@ -258,15 +263,20 @@ export const billingService = {
     }
 
     // 2. Asynchronous backend persistence to PostgreSQL
-    const parsedRetailerId = parseInt(String(invoice.retailerId || invoice.customerId || ''), 10);
+    const isDistInv = invoice.invoiceType === 'DISTRIBUTOR';
+    const parsedRetailerId = !isDistInv ? parseInt(String(invoice.retailerId || invoice.customerId || ''), 10) : NaN;
     const retailerId = !isNaN(parsedRetailerId) && parsedRetailerId > 0 ? parsedRetailerId : undefined;
+    const parsedStockistId = parseInt(String(invoice.stockistId || (isDistInv ? invoice.customerId : '') || ''), 10);
+    const stockistId = !isNaN(parsedStockistId) && parsedStockistId > 0 ? parsedStockistId : undefined;
 
     apiRequest('/invoices', {
       method: 'POST',
       bodyData: {
         invoiceNumber: invoice.invoiceNo,
+        invoiceType: invoice.invoiceType || (isDistInv ? 'DISTRIBUTOR' : 'RETAILER'),
         retailerId,
         retailerCode: invoice.retailerCode,
+        stockistId,
         orderNo: invoice.orderNo,
         dispatchNo: invoice.dispatchNo,
         distributorName: invoice.distributorName,
