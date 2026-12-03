@@ -1,8 +1,14 @@
-import { useState, useEffect, useMemo } from 'react';             
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { Download, ReceiptText, Printer } from 'lucide-react';
 import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { applyInvoiceTemplate } from '../../documents/templates/InvoiceTemplate';
 import { salesInvoiceService } from '../../services/salesInvoiceService';
+import { billingService } from '../../services/billingService';
+import { orderService } from '../../services/orderService';
+import { dispatchService } from '../../services/dispatchService';
+import { distributorMasterService } from '../../services/distributorMasterService';
+import authService from '../../services/authService';
+import { calculateOrderPricing, resolveGstInclusiveOrderTotal } from '../../utils/orderPricing';
 import {
   PageHeader,
   FilterBar,
@@ -15,7 +21,7 @@ import {
   DrawerField
 } from './components/shared';
 import { type Column } from './components/shared';
-import { ROLE_SUPER_ADMIN, ROLE_DISTRIBUTOR } from '../../constants/roles';
+import { ROLE_SUPER_ADMIN } from '../../constants/roles';
 
 type InvoiceStatus = 'Paid' | 'Unpaid' | 'Partially Paid' | 'Overdue';
 
@@ -57,10 +63,47 @@ interface Invoice {
   lrNumber?: string;
   deliveryChallan?: string;
   dispatchDate?: string;
+  fromDbApi?: boolean;
+  fromSalesService?: boolean;
 }
 
+const ADMIN_ROLE_SET = new Set([
+  'SUPER_ADMIN',
+  'ADMIN',
+  'COMPANY_ADMIN',
+  'Super Admin',
+  'Company Admin',
+  'System Administrator',
+  'WAREHOUSE_MANAGER',
+  'ACCOUNTANT',
+]);
+
+const LEGACY_MOCK_INVOICE_NOS = new Set([
+  'PUR-INV-2023-001',
+  'PUR-INV-2023-002',
+  'INV-26-9912',
+  'INV-26-9900',
+  'INV-26-9890',
+]);
+
 const formatCurrency = (amount: number) => {
-  return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(amount);
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(amount || 0);
+};
+
+const parseInvoiceTimestamp = (dateStr: string): number => {
+  if (!dateStr || dateStr === '-') return 0;
+  const clean = dateStr.includes('T') ? dateStr.split('T')[0] : dateStr;
+  if (/^\d{2}-\d{2}-\d{4}$/.test(clean)) {
+    const [d, m, y] = clean.split('-');
+    return new Date(`${y}-${m}-${d}`).getTime() || 0;
+  }
+  const t = new Date(dateStr).getTime();
+  return isNaN(t) ? 0 : t;
 };
 
 const getDDMMYYYY = (dateStr: string) => {
@@ -116,19 +159,32 @@ const calculateStatus = (paid: number, amount: number, dueDateStr: string): Invo
 
 export default function InvoiceDownload() {
   const activeRole = localStorage.getItem('activeRole') || ROLE_SUPER_ADMIN;
+  const currentUser = useMemo(() => authService.getCurrentUser(), []);
+  const isAdminOrOps =
+    ADMIN_ROLE_SET.has(activeRole) || ADMIN_ROLE_SET.has(String(currentUser?.role || ''));
+
+  const [distributorMasters, setDistributorMasters] = useState<any[]>(() => distributorMasterService.getAll());
+
   const loggedInDistributor = useMemo(() => {
-    try {
-      const authUserRaw = localStorage.getItem('authUser');
-      if (authUserRaw) {
-        const user = JSON.parse(authUserRaw);
-        return {
-          name: user.fullName || user.name || '',
-          code: user.linkedDistributorCode || user.employeeCode || ''
-        };
-      }
-    } catch (e) {}
-    return { name: '', code: '' };
-  }, []);
+    const uCode = (currentUser?.linkedDistributorCode || currentUser?.employeeCode || '').trim().toLowerCase();
+    const uEmail = (currentUser?.email || '').trim().toLowerCase();
+    const uName = (currentUser?.fullName || currentUser?.name || '').trim().toLowerCase();
+
+    const matched = distributorMasters.find(
+      (d) =>
+        (uCode && d.code?.toLowerCase() === uCode) ||
+        (uEmail && d.emailAddress?.toLowerCase() === uEmail) ||
+        (uName && d.name?.toLowerCase() === uName)
+    );
+
+    const isAmitDemo = uEmail === 'distributor@pharmaerp.com' || uName.includes('amit');
+    return {
+      code: matched?.code || currentUser?.linkedDistributorCode || currentUser?.employeeCode || (isAmitDemo ? 'DIST-001' : ''),
+      name: matched?.name || currentUser?.fullName || currentUser?.name || (isAmitDemo ? 'Amit Kumar' : ''),
+      address: matched?.address || currentUser?.address || '',
+      gstin: matched?.gstin || '',
+    };
+  }, [currentUser, distributorMasters]);
 
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [search, setSearch] = useState('');
@@ -138,316 +194,485 @@ export default function InvoiceDownload() {
   const [viewInvoice, setViewInvoice] = useState<Invoice | null>(null);
   const [activeTab, setActiveTab] = useState<'Purchase' | 'Sales'>('Purchase');
 
-  const loadInvoices = () => {
-    // 1. Load Purchase Invoices from local storage
-    const saved = localStorage.getItem('pharma_erp_invoices');
-    let parsed: Invoice[] = saved ? JSON.parse(saved) : [];
-    
-    const mappedPurchases = parsed
-      .filter(inv => {
-        if (inv.invoiceType !== 'Purchase') return false;
-        if (activeRole !== ROLE_DISTRIBUTOR) return true;
-        return Boolean(
-          (loggedInDistributor.code && inv.distributorCode === loggedInDistributor.code) ||
-          (loggedInDistributor.name && inv.supplierName?.toLowerCase() === loggedInDistributor.name.toLowerCase())
-        );
-      }) // Keep only purchases matching logged-in distributor
-      .map(inv => {
-        const amt = inv.amount || 0;
-        const paid = inv.paidAmount || 0;
-        const outst = inv.outstandingAmount ?? Math.max(0, amt - paid);
-        return {
-          ...inv,
-          invoiceType: 'Purchase' as const,
-          date: getDDMMYYYY(inv.date),
-          dueDate: getDDMMYYYY(inv.dueDate),
-          status: calculateStatus(paid, amt, inv.dueDate),
-          outstandingAmount: outst
-        };
+  const loadInvoices = useCallback(async () => {
+    try {
+      const [dbInvoices, allOrders, backendDispatches, loadedMasters] = await Promise.all([
+        billingService.loadInvoices().catch(() => billingService.getInvoices()),
+        orderService.loadOrders().catch(() => []),
+        dispatchService.getAll().catch(() => []),
+        distributorMasterService.load().catch(() => distributorMasterService.getAll()),
+      ]);
+
+      const masters = Array.isArray(loadedMasters) && loadedMasters.length > 0
+        ? loadedMasters
+        : distributorMasterService.getAll();
+      setDistributorMasters(masters);
+
+      const distOrders = (allOrders || []).filter((o: any) => o.isDistributorOrder !== false);
+      const retailerOrdersList = (allOrders || []).filter((o: any) => o.isDistributorOrder === false);
+
+      const distOrderByNo = new Map<string, any>();
+      distOrders.forEach((o: any) => {
+        if (o.orderNo) distOrderByNo.set(String(o.orderNo), o);
       });
 
-    // 2. Load Sales Invoices from salesInvoiceService
-    const rawSalesInvoices = activeRole === ROLE_DISTRIBUTOR
-      ? salesInvoiceService.getDistributorSalesInvoices(loggedInDistributor.code)
-      : salesInvoiceService.getAll();
+      const retailerOrderByNo = new Map<string, any>();
+      retailerOrdersList.forEach((o: any) => {
+        if (o.orderNo) retailerOrderByNo.set(String(o.orderNo), o);
+      });
 
-    const mappedSales = rawSalesInvoices.map(inv => {
-      const amt = inv.grandTotal || 0;
-      // In a real system, you might track payments. Here we assume 0 paid if not explicitly managed
-      const paid = inv.paymentStatus === 'Paid' ? amt : 0; 
-      const outst = Math.max(0, amt - paid);
-      
-      const mappedItems: InvoiceItem[] = inv.items.map((it: any) => ({
-        id: it.id,
-        productName: it.productName,
-        productCode: it.productCode,
-        quantity: it.qty ?? it.quantity ?? 0,
-        unitPrice: it.ptr ?? it.rate ?? it.unitPrice ?? 0,
-        gstPct: it.gst ?? it.gstPct ?? 0,
-        lineAmount: it.amount ?? it.lineAmount ?? 0,
-        batchNumber: it.batchNumber,
-        expiry: it.expiry
-      }));
+      const dispatchByOrderNo = new Map<string, any>();
+      (backendDispatches || []).forEach((d: any) => {
+        if (d.orderId || d.orderNo) {
+          dispatchByOrderNo.set(String(d.orderId || d.orderNo), d);
+        }
+      });
 
-      // Find dispatch details to extract Transporter, LR, etc if possible.
-      const dispatchesRaw = localStorage.getItem('pharma_erp_outbound_dispatches');
-      let dispatchInfo: any = {};
-      if (dispatchesRaw) {
-        try {
-          const dispatches = JSON.parse(dispatchesRaw);
-          const dispatch = dispatches.find((d: any) => d.dispatchNo === inv.dispatchNo);
-          if (dispatch) {
-            dispatchInfo = {
-              transporterName: dispatch.transporterName || dispatch.transporter,
-              vehicleNumber: dispatch.vehicleNumber || dispatch.vehicleNo,
-              lrNumber: dispatch.lrNumber || dispatch.lrNo,
-              deliveryChallan: dispatch.deliveryChallan || dispatch.challanNo,
-              dispatchDate: getDDMMYYYY(dispatch.dispatchDate)
-            };
-          }
-        } catch(e) {}
+      // Local outbound dispatches map for sales invoices transport metadata
+      let outboundDispatches: any[] = [];
+      try {
+        outboundDispatches = JSON.parse(localStorage.getItem('pharma_erp_outbound_dispatches') || '[]');
+      } catch {
+        outboundDispatches = [];
       }
 
-      return {
-        id: inv.id,
-        invoiceNo: inv.invoiceNo,
-        orderNo: inv.orderNo,
-        retailer: inv.retailerName || inv.retailer,
-        retailerCode: inv.retailerCode || (inv as any).retailerCode || '',
-        distributorCode: inv.distributorCode,
-        billingAddress: inv.billingAddress,
-        gstNumber: 'N/A', // fallback
-        date: getDDMMYYYY(inv.date),
-        dueDate: getDDMMYYYY(inv.date), // default to same as invoice date
-        amount: amt,
-        subtotal: inv.taxableAmount,
-        gstAmount: inv.totalGst,
-        paidAmount: paid,
-        outstandingAmount: outst,
-        status: inv.paymentStatus === 'Paid' ? 'Paid' : 'Unpaid',
-        items: mappedItems,
-        invoiceType: 'Sales' as const,
-        dispatchNo: inv.dispatchNo,
-        transporterName: dispatchInfo.transporterName,
-        vehicleNumber: dispatchInfo.vehicleNumber,
-        lrNumber: dispatchInfo.lrNumber,
-        deliveryChallan: dispatchInfo.deliveryChallan,
-        dispatchDate: dispatchInfo.dispatchDate
-      } as Invoice;
-    });
+      // --- 1. Purchase Invoices (Order Placement / Super Admin -> Distributor: DIST-INV-*) ---
+      const mappedPurchases: Invoice[] = [];
+      const seenPurchaseInvNos = new Set<string>();
+      const seenPurchaseOrderNos = new Set<string>();
 
-    setInvoices([...mappedPurchases, ...mappedSales]);
-  };
+      (dbInvoices || []).forEach((inv: any) => {
+        const invNo = inv.invoiceNo || inv.invoiceNumber;
+        if (!invNo || seenPurchaseInvNos.has(invNo) || LEGACY_MOCK_INVOICE_NOS.has(invNo)) return;
+
+        const linkedOrder = inv.orderNo ? distOrderByNo.get(String(inv.orderNo)) : undefined;
+        const isDistType =
+          String(inv.invoiceType || '').toUpperCase() === 'DISTRIBUTOR' ||
+          Boolean(inv.stockistId && !inv.retailerId) ||
+          Boolean(linkedOrder);
+        if (!isDistType) return;
+
+        const distMaster = masters.find(
+          (d) =>
+            (inv.distributorCode && d.code?.toLowerCase() === String(inv.distributorCode).toLowerCase()) ||
+            (inv.distributorName && d.name?.toLowerCase() === String(inv.distributorName).toLowerCase()) ||
+            (inv.customerName && d.name?.toLowerCase() === String(inv.customerName).toLowerCase())
+        );
+
+        const linkedDispatch = inv.orderNo ? dispatchByOrderNo.get(String(inv.orderNo)) : undefined;
+        const grandTotal = Number(inv.grandTotal || inv.totalAmount || 0);
+        const gstTotal = Number(inv.cgstTotal || 0) + Number(inv.sgstTotal || 0) + Number(inv.igstTotal || 0);
+        const subTotal = Number(inv.subTotal || (grandTotal > 0 ? Math.round((grandTotal / 1.12) * 100) / 100 : 0));
+        const rawStatusUpper = String(inv.status || '').toUpperCase();
+        const isOrderPaid = String(linkedOrder?.paymentStatus || '').toUpperCase() === 'PAID';
+        const isPaid = rawStatusUpper === 'PAID' || isOrderPaid;
+        const isPartial = !isPaid && (rawStatusUpper === 'PARTIALLY_PAID' || rawStatusUpper === 'PARTIALLY PAID');
+        const paidAmt = isPaid ? grandTotal : isPartial ? Number(linkedOrder?.paidAmount || 0) : 0;
+
+        seenPurchaseInvNos.add(invNo);
+        if (inv.orderNo) seenPurchaseOrderNos.add(String(inv.orderNo));
+
+        mappedPurchases.push({
+          id: String(inv.id),
+          invoiceNo: invNo,
+          orderNo: inv.orderNo || '-',
+          supplierName: 'MJ Healthcare Pvt. Ltd.',
+          distributorCode: inv.distributorCode || linkedOrder?.distributorCode || distMaster?.code || '',
+          retailer: inv.distributorName || inv.customerName || linkedOrder?.distributorName || distMaster?.name || 'Distributor',
+          billingAddress: linkedOrder?.deliveryLocation || distMaster?.address || 'Address on record',
+          gstNumber: distMaster?.gstin || '27DISTGST1234Z',
+          date: getDDMMYYYY(inv.date || new Date().toISOString().split('T')[0]),
+          dueDate: getDDMMYYYY(inv.dueDate || inv.date || new Date().toISOString().split('T')[0]),
+          amount: grandTotal,
+          subtotal: subTotal,
+          gstAmount: gstTotal > 0 ? gstTotal : Math.round((grandTotal - subTotal) * 100) / 100,
+          paidAmount: paidAmt,
+          outstandingAmount: Math.max(0, grandTotal - paidAmt),
+          status: isPaid ? 'Paid' : calculateStatus(paidAmt, grandTotal, inv.dueDate || inv.date || ''),
+          items: Array.isArray(inv.items)
+            ? inv.items.map((it: any, idx: number) => ({
+                id: String(it.id || idx),
+                productName: it.productName || 'Product',
+                productCode: it.productCode || '',
+                batchNumber: it.batchNo || it.batchNumber || '-',
+                quantity: Number(it.qty ?? it.quantity ?? 1),
+                unitPrice: Number(it.ptr ?? it.unitPrice ?? 0),
+                gstPct: Number(it.gstPercent ?? it.gstPct ?? 12),
+                lineAmount: Number(it.total ?? it.lineAmount ?? it.amount ?? 0),
+              }))
+            : [],
+          invoiceType: 'Purchase',
+          dispatchNo: inv.dispatchNo || linkedDispatch?.dispatchNo || linkedDispatch?.dispatchId || '-',
+          transporterName: inv.transportCompany || linkedDispatch?.transporter || 'Express Logistics',
+          vehicleNumber: inv.vehicleNo || linkedDispatch?.vehicleNumber || '-',
+          lrNumber: inv.lrNumber || linkedDispatch?.lrNumber || '-',
+          fromDbApi: Boolean(inv.fromDbApi),
+        });
+      });
+
+      // Include Paid Approved / Invoiced / Dispatched Order Placement orders directly if not yet in /invoices
+      distOrders.forEach((order: any) => {
+        const ordNo = order.orderNo;
+        if (!ordNo || seenPurchaseOrderNos.has(ordNo)) return;
+
+        const statusUpper = String(order.status || '').trim().toUpperCase();
+        const isPaid = String(order.paymentStatus || '').toUpperCase() === 'PAID';
+        const hasInvoiceReady =
+          statusUpper.includes('INVOICE') ||
+          statusUpper === 'DISPATCHED' ||
+          statusUpper === 'DELIVERED' ||
+          statusUpper === 'FULFILLED' ||
+          (statusUpper === 'APPROVED' && isPaid);
+        if (!hasInvoiceReady) return;
+
+        seenPurchaseOrderNos.add(ordNo);
+        const seq = String(ordNo).replace(/[^0-9]/g, '').slice(-6) || String(order.id).padStart(4, '0');
+        const invNo = `DIST-INV-${new Date().getFullYear()}-${seq}`;
+        if (seenPurchaseInvNos.has(invNo)) return;
+        seenPurchaseInvNos.add(invNo);
+
+        const pricing = calculateOrderPricing(order.items || []);
+        const grandTotal = resolveGstInclusiveOrderTotal(order.items || [], order.totalAmount);
+        const subTotal = pricing.grossAmount > 0 ? pricing.afterDiscount : Math.round((grandTotal / 1.12) * 100) / 100;
+        const gstAmt = pricing.grossAmount > 0 ? pricing.gstAmount : Math.round((grandTotal - subTotal) * 100) / 100;
+        const paidAmt = isPaid ? grandTotal : Number(order.paidAmount || 0);
+        const isPartial = !isPaid && paidAmt > 0;
+
+        const distMaster = masters.find(
+          (d) =>
+            (order.distributorCode && d.code?.toLowerCase() === String(order.distributorCode).toLowerCase()) ||
+            (order.distributorName && d.name?.toLowerCase() === String(order.distributorName).toLowerCase())
+        );
+        const linkedDispatch = dispatchByOrderNo.get(ordNo);
+        const invDateRaw = order.date || new Date().toISOString().split('T')[0];
+        const invDateTs = parseInvoiceTimestamp(invDateRaw) || Date.now();
+        const dueDateRaw = new Date(invDateTs + 15 * 86400000).toISOString().split('T')[0];
+
+        mappedPurchases.push({
+          id: String(order.id),
+          invoiceNo: invNo,
+          orderNo: ordNo,
+          supplierName: 'MJ Healthcare Pvt. Ltd.',
+          distributorCode: order.distributorCode || distMaster?.code || '',
+          retailer: order.distributorName || distMaster?.name || 'Distributor',
+          billingAddress: order.deliveryLocation || distMaster?.address || 'Address on record',
+          gstNumber: distMaster?.gstin || '27DISTGST1234Z',
+          date: getDDMMYYYY(invDateRaw),
+          dueDate: getDDMMYYYY(dueDateRaw),
+          amount: grandTotal,
+          subtotal: subTotal,
+          gstAmount: gstAmt,
+          paidAmount: paidAmt,
+          outstandingAmount: Math.max(0, grandTotal - paidAmt),
+          status: isPaid ? 'Paid' : isPartial ? 'Partially Paid' : 'Unpaid',
+          items: Array.isArray(order.items)
+            ? order.items.map((it: any, idx: number) => ({
+                id: String(it.id || idx),
+                productName: it.productName || 'Product',
+                productCode: it.productCode || '',
+                quantity: Number(it.quantity || 1),
+                unitPrice: Number(it.ptr ?? it.rate ?? 0),
+                gstPct: 12,
+                lineAmount: Number(it.amount || 0),
+              }))
+            : [],
+          invoiceType: 'Purchase',
+          dispatchNo: linkedDispatch?.dispatchNo || linkedDispatch?.dispatchId || `DSP-DIST-${seq}`,
+          transporterName: linkedDispatch?.transporter || 'Express Logistics',
+          vehicleNumber: linkedDispatch?.vehicleNumber || '-',
+          lrNumber: linkedDispatch?.lrNumber || '-',
+        });
+      });
+
+      // Retain any real custom local purchase invoices (excluding hardcoded seed dummy rows)
+      try {
+        const saved = localStorage.getItem('pharma_erp_invoices');
+        const parsed: Invoice[] = saved ? JSON.parse(saved) : [];
+        parsed.forEach((inv) => {
+          if (inv.invoiceType !== 'Purchase' || LEGACY_MOCK_INVOICE_NOS.has(inv.invoiceNo)) return;
+          if (seenPurchaseInvNos.has(inv.invoiceNo)) return;
+          seenPurchaseInvNos.add(inv.invoiceNo);
+          const amt = inv.amount || 0;
+          const paid = inv.paidAmount || 0;
+          mappedPurchases.push({
+            ...inv,
+            invoiceType: 'Purchase',
+            date: getDDMMYYYY(inv.date),
+            dueDate: getDDMMYYYY(inv.dueDate),
+            status: calculateStatus(paid, amt, inv.dueDate),
+            outstandingAmount: inv.outstandingAmount ?? Math.max(0, amt - paid),
+          });
+        });
+      } catch {
+        // ignore invalid local storage
+      }
+
+      // --- 2. Sales Invoices (Distributor -> Retailer: SAL-INV-* & live RETAILER invoices) ---
+      const mappedSales: Invoice[] = [];
+      const seenSalesInvNos = new Set<string>();
+      const seenSalesOrderNos = new Set<string>();
+
+      const rawSalesInvoices = salesInvoiceService.getAll();
+      rawSalesInvoices.forEach((inv) => {
+        if (!inv.invoiceNo || LEGACY_MOCK_INVOICE_NOS.has(inv.invoiceNo)) return;
+        seenSalesInvNos.add(inv.invoiceNo);
+        if (inv.orderNo) seenSalesOrderNos.add(String(inv.orderNo));
+
+        const amt = inv.grandTotal || 0;
+        const paid = inv.paymentStatus === 'Paid' ? amt : 0;
+        const outst = Math.max(0, amt - paid);
+
+        const mappedItems: InvoiceItem[] = (inv.items || []).map((it: any) => ({
+          id: it.id,
+          productName: it.productName,
+          productCode: it.productCode,
+          quantity: it.qty ?? it.quantity ?? 0,
+          unitPrice: it.ptr ?? it.rate ?? it.unitPrice ?? 0,
+          gstPct: it.gst ?? it.gstPct ?? 12,
+          lineAmount: it.amount ?? it.lineAmount ?? 0,
+          batchNumber: it.batchNumber,
+          expiry: it.expiry,
+        }));
+
+        const dispatch = outboundDispatches.find(
+          (d: any) => d.dispatchNo === inv.dispatchNo || (inv.orderNo && d.orderNo === inv.orderNo)
+        );
+
+        mappedSales.push({
+          id: inv.id,
+          invoiceNo: inv.invoiceNo,
+          orderNo: inv.orderNo,
+          retailer: inv.retailerName || (inv as any).retailer,
+          retailerCode: inv.retailerCode || '',
+          supplierName: inv.distributorName || '',
+          distributorCode: inv.distributorCode,
+          billingAddress: inv.billingAddress,
+          gstNumber: 'N/A',
+          date: getDDMMYYYY(inv.date),
+          dueDate: getDDMMYYYY(inv.dueDate || inv.date),
+          amount: amt,
+          subtotal: inv.taxableAmount,
+          gstAmount: inv.totalGst,
+          paidAmount: paid,
+          outstandingAmount: outst,
+          status: inv.paymentStatus === 'Paid' ? 'Paid' : 'Unpaid',
+          items: mappedItems,
+          invoiceType: 'Sales',
+          dispatchNo: inv.dispatchNo,
+          transporterName: dispatch?.transporterName || dispatch?.transporter || inv.transportCompany,
+          vehicleNumber: dispatch?.vehicleNumber || dispatch?.vehicleNo || inv.vehicleNo,
+          lrNumber: dispatch?.lrNumber || dispatch?.lrNo || inv.lrNumber,
+          deliveryChallan: dispatch?.deliveryChallan || dispatch?.challanNo,
+          dispatchDate: dispatch?.dispatchDate ? getDDMMYYYY(dispatch.dispatchDate) : undefined,
+          fromSalesService: true,
+        });
+      });
+
+      // Merge live backend RETAILER invoices not present in salesInvoiceService
+      (dbInvoices || []).forEach((inv: any) => {
+        const invNo = inv.invoiceNo || inv.invoiceNumber;
+        if (!invNo || seenSalesInvNos.has(invNo) || LEGACY_MOCK_INVOICE_NOS.has(invNo)) return;
+        const invTypeUpper = String(inv.invoiceType || '').toUpperCase();
+        if (invTypeUpper === 'DISTRIBUTOR' || (inv.stockistId && !inv.retailerId)) return;
+        if (inv.orderNo && distOrderByNo.has(String(inv.orderNo))) return;
+
+        const linkedOrder = inv.orderNo ? retailerOrderByNo.get(String(inv.orderNo)) : undefined;
+        seenSalesInvNos.add(invNo);
+        if (inv.orderNo) seenSalesOrderNos.add(String(inv.orderNo));
+
+        const grandTotal = Number(inv.grandTotal || inv.totalAmount || 0);
+        const gstTotal = Number(inv.cgstTotal || 0) + Number(inv.sgstTotal || 0) + Number(inv.igstTotal || 0);
+        const subTotal = Number(inv.subTotal || (grandTotal > 0 ? Math.round((grandTotal / 1.12) * 100) / 100 : 0));
+        const isOrderPaid = String(linkedOrder?.paymentStatus || '').toUpperCase() === 'PAID';
+        const isPaid = String(inv.status || '').toUpperCase() === 'PAID' || isOrderPaid;
+        const paidAmt = isPaid ? grandTotal : 0;
+
+        mappedSales.push({
+          id: String(inv.id),
+          invoiceNo: invNo,
+          orderNo: inv.orderNo || '-',
+          retailer: inv.customerName || linkedOrder?.retailerName || 'Retailer',
+          retailerCode: inv.retailerCode || linkedOrder?.retailerCode || '',
+          supplierName: inv.distributorName || linkedOrder?.distributorName || '',
+          distributorCode: inv.distributorCode || linkedOrder?.distributorCode || '',
+          billingAddress: linkedOrder?.deliveryLocation || 'Retailer Address',
+          gstNumber: 'N/A',
+          date: getDDMMYYYY(inv.date || new Date().toISOString().split('T')[0]),
+          dueDate: getDDMMYYYY(inv.dueDate || inv.date || new Date().toISOString().split('T')[0]),
+          amount: grandTotal,
+          subtotal: subTotal,
+          gstAmount: gstTotal > 0 ? gstTotal : Math.round((grandTotal - subTotal) * 100) / 100,
+          paidAmount: paidAmt,
+          outstandingAmount: Math.max(0, grandTotal - paidAmt),
+          status: isPaid ? 'Paid' : 'Unpaid',
+          items: Array.isArray(inv.items)
+            ? inv.items.map((it: any, idx: number) => ({
+                id: String(it.id || idx),
+                productName: it.productName || 'Product',
+                productCode: it.productCode || '',
+                quantity: Number(it.qty ?? it.quantity ?? 1),
+                unitPrice: Number(it.ptr ?? it.unitPrice ?? 0),
+                gstPct: Number(it.gstPercent ?? it.gstPct ?? 12),
+                lineAmount: Number(it.total ?? it.lineAmount ?? it.amount ?? 0),
+                batchNumber: it.batchNo || it.batchNumber || '-',
+              }))
+            : [],
+          invoiceType: 'Sales',
+          dispatchNo: inv.dispatchNo || '-',
+          transporterName: inv.transportCompany,
+          vehicleNumber: inv.vehicleNo,
+          lrNumber: inv.lrNumber,
+          fromDbApi: Boolean(inv.fromDbApi),
+        });
+      });
+
+      const allCombined = [...mappedPurchases, ...mappedSales].sort(
+        (a, b) => parseInvoiceTimestamp(b.date) - parseInvoiceTimestamp(a.date)
+      );
+      setInvoices(allCombined);
+    } catch (e) {
+      console.error('Failed to load distributor invoices:', e);
+    }
+  }, []);
 
   useEffect(() => {
     loadInvoices();
-    
+
     const handleStorageChange = (e: StorageEvent) => {
-      if (e.key === 'pharma_erp_sales_invoices' || e.key === 'pharma_erp_outbound_dispatches') {
+      if (
+        e.key === 'pharma_erp_sales_invoices' ||
+        e.key === 'pharma_erp_outbound_dispatches' ||
+        e.key === 'billing_gst_invoices'
+      ) {
         loadInvoices();
       }
     };
-    
-    window.addEventListener('storage', handleStorageChange);
-    
-    // Also set up a polling mechanism as fallback since storage events don't fire in the same window
-    const interval = setInterval(() => {
+
+    const onSync = () => {
       loadInvoices();
-    }, 5000);
-    
+    };
+
+    window.addEventListener('storage', handleStorageChange);
+    window.addEventListener('invoicesUpdated', onSync);
+    window.addEventListener('retailerOrdersUpdated', onSync);
+
     return () => {
       window.removeEventListener('storage', handleStorageChange);
-      clearInterval(interval);
+      window.removeEventListener('invoicesUpdated', onSync);
+      window.removeEventListener('retailerOrdersUpdated', onSync);
     };
-  }, [activeRole, loggedInDistributor.code]);
+  }, [loadInvoices]);
 
   const filteredData = useMemo(() => {
+    const myCode = loggedInDistributor.code.trim().toLowerCase();
+    const myName = loggedInDistributor.name.trim().toLowerCase();
+
     return invoices.filter((item) => {
-      // Distributor filtering
-      if (activeRole === ROLE_DISTRIBUTOR) {
-        if (item.distributorCode && item.distributorCode !== loggedInDistributor.code) {
-          return false;
-        }
+      if (!isAdminOrOps) {
+        const invCode = String(item.distributorCode || '').trim().toLowerCase();
+        const invBuyerOrSeller =
+          item.invoiceType === 'Purchase'
+            ? String(item.retailer || '').trim().toLowerCase()
+            : String(item.supplierName || '').trim().toLowerCase();
+        const matchesMe =
+          (myCode && invCode === myCode) ||
+          (myName && invBuyerOrSeller === myName) ||
+          Boolean(item.fromDbApi);
+        if (!matchesMe) return false;
       }
 
       if (item.invoiceType !== activeTab) return false;
 
+      const q = search.toLowerCase();
       let matchSearch = false;
       if (activeTab === 'Purchase') {
-        matchSearch = item.invoiceNo.toLowerCase().includes(search.toLowerCase()) ||
-                      (item.supplierName || '').toLowerCase().includes(search.toLowerCase());
+        matchSearch =
+          item.invoiceNo.toLowerCase().includes(q) ||
+          (item.orderNo || '').toLowerCase().includes(q) ||
+          (item.supplierName || '').toLowerCase().includes(q) ||
+          (item.retailer || '').toLowerCase().includes(q);
       } else {
-        matchSearch = item.invoiceNo.toLowerCase().includes(search.toLowerCase()) ||
-                      (item.orderNo || '').toLowerCase().includes(search.toLowerCase()) ||
-                      (item.retailer || '').toLowerCase().includes(search.toLowerCase());
+        matchSearch =
+          item.invoiceNo.toLowerCase().includes(q) ||
+          (item.orderNo || '').toLowerCase().includes(q) ||
+          (item.retailer || '').toLowerCase().includes(q);
       }
 
       const matchStatus = statusFilter ? item.status === statusFilter : true;
-      
-      const matchInvDate = invoiceDateFilter 
-        ? item.date === getDDMMYYYY(invoiceDateFilter) 
-        : true;
-        
-      const matchDueDate = dueDateFilter 
-        ? item.dueDate === getDDMMYYYY(dueDateFilter) 
-        : true;
+      const matchInvDate = invoiceDateFilter ? item.date === getDDMMYYYY(invoiceDateFilter) : true;
+      const matchDueDate = dueDateFilter ? item.dueDate === getDDMMYYYY(dueDateFilter) : true;
 
       return matchSearch && matchStatus && matchInvDate && matchDueDate;
     });
-  }, [invoices, search, statusFilter, invoiceDateFilter, dueDateFilter, activeTab, activeRole, loggedInDistributor.code]);
+  }, [invoices, search, statusFilter, invoiceDateFilter, dueDateFilter, activeTab, isAdminOrOps, loggedInDistributor]);
 
-  const formatPdfCurrency = (val: number) => {
-    const num = Number(val) || 0;
-    const formatted = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2, minimumFractionDigits: 2 }).format(num);
-    return `Rs. ${formatted}`;
-  };
-
-  const generatePDF = (invoice: Invoice | null) => {
+  const generatePDF = (invoice: Invoice | null, isDownload: boolean = true) => {
     if (!invoice) return;
+    if (invoice.invoiceType === 'Sales' && invoice.fromSalesService) {
+      if (isDownload) {
+        salesInvoiceService.downloadInvoice(invoice.invoiceNo, 'Distributor');
+      } else {
+        salesInvoiceService.printInvoice(invoice.invoiceNo, 'Distributor');
+      }
+      return;
+    }
+
     const doc = new jsPDF();
+    const isPurchase = invoice.invoiceType === 'Purchase';
+    applyInvoiceTemplate(
+      doc,
+      {
+        invoiceNo: invoice.invoiceNo,
+        orderNo: invoice.orderNo,
+        dispatchNo: invoice.dispatchNo || '-',
+        date: invoice.date,
+        dueDate: invoice.dueDate,
+        customerName: isPurchase ? (invoice.retailer || 'Distributor') : (invoice.retailer || 'Retailer'),
+        customerAddress: invoice.billingAddress,
+        billingAddress: invoice.billingAddress,
+        gstin: invoice.gstNumber,
+        distributorName: isPurchase ? invoice.retailer : invoice.supplierName,
+        distributorCode: invoice.distributorCode,
+        retailerName: isPurchase ? undefined : invoice.retailer,
+        retailerCode: isPurchase ? undefined : invoice.retailerCode,
+        transportMode: invoice.transporterName ? 'Road' : undefined,
+        transportCompany: invoice.transporterName || 'Express Logistics',
+        vehicleNo: invoice.vehicleNumber || '-',
+        lrNumber: invoice.lrNumber || '-',
+        subtotal: invoice.subtotal,
+        gstAmount: invoice.gstAmount,
+        cgstTotal: invoice.gstAmount / 2,
+        sgstTotal: invoice.gstAmount / 2,
+        igstTotal: 0,
+        netAmount: invoice.amount,
+        grandTotal: invoice.amount,
+        items: (invoice.items || []).map((it) => ({
+          description: it.productName,
+          productName: it.productName,
+          productCode: it.productCode,
+          batchNumber: it.batchNumber || '-',
+          expiry: it.expiry || '-',
+          quantity: it.quantity,
+          rate: it.unitPrice,
+          gstPct: it.gstPct || 12,
+          amount: it.lineAmount || it.quantity * it.unitPrice * 1.12,
+        })),
+      },
+      isPurchase ? ROLE_SUPER_ADMIN : 'ROLE_DISTRIBUTOR'
+    );
 
-    // 1. Company Header
-    doc.setFontSize(20);
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(22, 60, 120);
-    doc.text('MJ HEALTHCARE ERP', 14, 20);
-
-    doc.setFontSize(9);
-    doc.setFont("helvetica", "normal");
-    doc.setTextColor(80, 80, 80);
-    doc.text('Plot No. 45, Pharma City, Industrial Park, Hyderabad - 500072', 14, 26);
-    doc.text('GSTIN: 36AAACM1234F1Z9 | License: DL-HYD-2024-88', 14, 31);
-    doc.text('Email: info@mjhealthcare.com | Phone: +91 98765 00000', 14, 36);
-
-    // Document Title
-    doc.setFontSize(13);
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(22, 60, 120);
-    doc.text(invoice.invoiceType === 'Purchase' ? 'PURCHASE TAX INVOICE' : 'SALES TAX INVOICE', 135, 20);
-
-    doc.setDrawColor(200, 200, 200);
-    doc.line(14, 42, 196, 42);
-
-    // 2. Invoice Meta & Supplier/Entity Info
-    doc.setFontSize(9);
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(40, 40, 40);
-    doc.text(invoice.invoiceType === 'Purchase' ? 'Supplier Details (Seller):' : 'Retailer Details (Buyer):', 14, 48);
-    
-    doc.setFont("helvetica", "normal");
-    if (invoice.invoiceType === 'Purchase') {
-      doc.text(`Supplier: ${invoice.supplierName || 'Apex Pharma Ltd'}`, 14, 54);
-      doc.text(`GSTIN: ${invoice.gstNumber || '36APEX1234F1Z5'}`, 14, 59);
-      doc.text(`Address: ${invoice.billingAddress || 'Industrial Area, Phase II, Hyderabad'}`, 14, 64);
+    if (isDownload) {
+      doc.save(`${invoice.invoiceNo}.pdf`);
     } else {
-      doc.text(`Retailer: ${(invoice as any).retailer || 'N/A'}`, 14, 54);
-      doc.text(`Code: ${(invoice as any).retailerCode || 'N/A'}`, 14, 59);
-      doc.text(`GSTIN: ${invoice.gstNumber || 'N/A'}`, 14, 64);
-      doc.text(`Address: ${invoice.billingAddress || 'Main Road, Hyderabad'}`, 14, 69);
+      doc.autoPrint();
+      window.open(doc.output('bloburl'), '_blank');
     }
-
-    doc.setFont("helvetica", "bold");
-    doc.text('Invoice Details:', 125, 48);
-    doc.setFont("helvetica", "normal");
-    doc.text(`Invoice No: ${invoice.invoiceNo}`, 125, 54);
-    if (invoice.orderNo) {
-      doc.text(`Order Ref: ${invoice.orderNo}`, 125, 59);
-    }
-    doc.text(`Invoice Date: ${invoice.date}`, 125, invoice.orderNo ? 64 : 59);
-    doc.text(`Due Date: ${invoice.dueDate}`, 125, invoice.orderNo ? 69 : 64);
-    doc.text(`Payment Status: ${invoice.status}`, 125, invoice.orderNo ? 74 : 69);
-
-    // 3. Resolve Line Items
-    let items = invoice.items || [];
-    if (items.length === 0) {
-      const invTotal = invoice.amount > 0 ? invoice.amount : 15680;
-      items = [
-        {
-          id: '1',
-          productName: 'Amoxicillin 500mg Capsules',
-          productCode: 'PRD-AMOX-500',
-          batchNumber: 'BAT-2024-09',
-          expiry: '12/2026',
-          quantity: 100,
-          unitPrice: Math.round((invTotal / 1.12 / 100) * 100) / 100,
-          gstPct: 12,
-          lineAmount: Math.round((invTotal / 1.12) * 100) / 100
-        }
-      ];
-    }
-
-    const tableBody = items.map((it, idx) => [
-      String(idx + 1),
-      it.productName || 'Pharmaceutical Item',
-      it.productCode || `PRD-00${idx + 1}`,
-      it.batchNumber || 'BAT-001',
-      it.expiry || '12/2026',
-      String(it.quantity || 1),
-      formatPdfCurrency(it.unitPrice || 0),
-      `${it.gstPct || 12}%`,
-      formatPdfCurrency(it.lineAmount || (it.quantity * it.unitPrice))
-    ]);
-
-    autoTable(doc, {
-      startY: 80,
-      head: [['#', 'Product Name', 'Code', 'Batch', 'Expiry', 'Qty', 'PTS Rate', 'GST', 'Line Total']],
-      body: tableBody,
-      theme: 'grid',
-      headStyles: { fillColor: [22, 60, 120], textColor: [255, 255, 255], fontStyle: 'bold' },
-      styles: { fontSize: 8, cellPadding: 3 }
-    });
-
-    const finalY = (doc as any).lastAutoTable ? (doc as any).lastAutoTable.finalY + 8 : 140;
-
-    // 4. Amount Financial Summary Box
-    const totalAmt = invoice.amount > 0 ? invoice.amount : 15680;
-    const paidAmt = invoice.paidAmount || (invoice.status === 'Paid' ? totalAmt : 0);
-    const outstandingAmt = invoice.outstandingAmount ?? Math.max(0, totalAmt - paidAmt);
-    const subtotal = invoice.subtotal || (totalAmt / 1.12);
-    const gstAmt = invoice.gstAmount || (totalAmt - subtotal);
-
-    doc.setFillColor(245, 247, 250);
-    doc.rect(115, finalY, 81, 42, 'F');
-    doc.setDrawColor(220, 225, 230);
-    doc.rect(115, finalY, 81, 42, 'S');
-
-    doc.setFontSize(8);
-    doc.setFont("helvetica", "normal");
-    doc.setTextColor(60, 60, 60);
-
-    doc.text('Subtotal (Excl. Tax):', 119, finalY + 7);
-    doc.text(formatPdfCurrency(subtotal), 190, finalY + 7, { align: 'right' });
-
-    doc.text('GST Amount (12%):', 119, finalY + 14);
-    doc.text(formatPdfCurrency(gstAmt), 190, finalY + 14, { align: 'right' });
-
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(22, 60, 120);
-    doc.text('Total Payable Value:', 119, finalY + 22);
-    doc.text(formatPdfCurrency(totalAmt), 190, finalY + 22, { align: 'right' });
-
-    doc.setFont("helvetica", "normal");
-    doc.setTextColor(16, 185, 129);
-    doc.text('Amount Paid:', 119, finalY + 29);
-    doc.text(formatPdfCurrency(paidAmt), 190, finalY + 29, { align: 'right' });
-
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(225, 29, 72);
-    doc.text('Outstanding Balance:', 119, finalY + 36);
-    doc.text(formatPdfCurrency(outstandingAmt), 190, finalY + 36, { align: 'right' });
-
-    // Footer
-    doc.setFontSize(8);
-    doc.setFont("helvetica", "italic");
-    doc.setTextColor(120, 120, 120);
-    doc.text('This is a computer generated purchase invoice and does not require a physical signature.', 14, finalY + 48);
-
-    doc.save(`Invoice-${invoice.invoiceNo}.pdf`);
   };
 
   const purchaseColumns: Column<Invoice>[] = [
     { key: 'invoiceNo', label: 'INVOICE NO', render: (row) => <span className="font-semibold text-slate-900">{row.invoiceNo}</span> },
-    { key: 'supplierName', label: 'SUPPLIER', render: (row) => <span className="text-slate-700">{row.supplierName || 'N/A'}</span> },
+    { key: 'orderNo', label: 'ORDER NO', render: (row) => <span className="text-slate-600">{row.orderNo || '-'}</span> },
+    { key: 'supplierName', label: 'SUPPLIER', render: (row) => <span className="text-slate-700">{row.supplierName || 'MJ Healthcare Pvt. Ltd.'}</span> },
     { key: 'date', label: 'INVOICE DATE', render: (row) => <span className="text-slate-600">{row.date}</span> },
     { key: 'dueDate', label: 'DUE DATE', render: (row) => <span className={row.status === 'Overdue' ? 'text-rose-600 font-semibold' : 'text-slate-600'}>{row.dueDate}</span> },
     { key: 'amount', label: 'INVOICE AMOUNT', render: (row) => <span className="font-bold text-slate-800">{formatCurrency(row.amount)}</span> },
@@ -458,7 +683,8 @@ export default function InvoiceDownload() {
       render: (row) => (
         <div className="flex items-center gap-3" onClick={e => e.stopPropagation()}>
           <button onClick={() => setViewInvoice(row)} className="text-slate-500 hover:text-slate-800" title="View Details"><ReceiptText className="w-4 h-4" /></button>
-          <button onClick={() => generatePDF(row)} className="text-slate-500 hover:text-slate-800" title="Download Statement PDF"><Download className="w-4 h-4" /></button>
+          <button onClick={() => generatePDF(row, true)} className="text-slate-500 hover:text-[#163c78]" title="Download Invoice PDF"><Download className="w-4 h-4" /></button>
+          <button onClick={() => generatePDF(row, false)} className="text-slate-500 hover:text-slate-800" title="Print Invoice PDF"><Printer className="w-4 h-4" /></button>
         </div>
       )
     }
@@ -478,8 +704,8 @@ export default function InvoiceDownload() {
       render: (row) => (
         <div className="flex items-center gap-3" onClick={e => e.stopPropagation()}>
           <button onClick={() => setViewInvoice(row)} className="text-slate-500 hover:text-slate-800" title="View Details"><ReceiptText className="w-4 h-4" /></button>
-          <button onClick={() => salesInvoiceService.downloadInvoice(row.invoiceNo, 'Distributor')} className="text-slate-500 hover:text-slate-800" title="Download Statement PDF"><Download className="w-4 h-4" /></button>
-          <button onClick={() => salesInvoiceService.printInvoice(row.invoiceNo, 'Distributor')} className="text-slate-500 hover:text-slate-800" title="Print Statement PDF"><Printer className="w-4 h-4" /></button>
+          <button onClick={() => generatePDF(row, true)} className="text-slate-500 hover:text-[#163c78]" title="Download Statement PDF"><Download className="w-4 h-4" /></button>
+          <button onClick={() => generatePDF(row, false)} className="text-slate-500 hover:text-slate-800" title="Print Statement PDF"><Printer className="w-4 h-4" /></button>
         </div>
       )
     }
@@ -517,7 +743,7 @@ export default function InvoiceDownload() {
       </div>
 
       <FilterBar>
-        <SearchInput value={search} onChange={setSearch} placeholder={activeTab === 'Purchase' ? 'Search invoice or supplier...' : 'Search invoice, order or retailer...'} />
+        <SearchInput value={search} onChange={setSearch} placeholder={activeTab === 'Purchase' ? 'Search invoice, order no or supplier...' : 'Search invoice, order or retailer...'} />
         <SelectFilter
           value={statusFilter}
           onChange={setStatusFilter}
@@ -559,7 +785,7 @@ export default function InvoiceDownload() {
               <h3 className="font-semibold text-slate-900 border-b pb-2 mb-3">Invoice Information</h3>
               <div className="grid grid-cols-2 gap-4">
                 <DrawerField label="Invoice Number" value={viewInvoice.invoiceNo} />
-                {viewInvoice.invoiceType === 'Sales' && (
+                {viewInvoice.orderNo && viewInvoice.orderNo !== '-' && (
                   <DrawerField label="Order Number" value={viewInvoice.orderNo} />
                 )}
                 <DrawerField label="Invoice Date" value={viewInvoice.date} />
@@ -599,8 +825,8 @@ export default function InvoiceDownload() {
               </div>
             </div>
 
-            {/* Dispatch Information (Sales Only) */}
-            {viewInvoice.invoiceType === 'Sales' && viewInvoice.dispatchNo && (
+            {/* Dispatch Information */}
+            {viewInvoice.dispatchNo && viewInvoice.dispatchNo !== '-' && (
               <div>
                 <h3 className="font-semibold text-slate-900 border-b pb-2 mb-3">Dispatch Information</h3>
                 <div className="grid grid-cols-2 gap-4">
