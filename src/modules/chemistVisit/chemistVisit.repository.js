@@ -24,8 +24,14 @@ const createChemistVisitRepo = async (data) => {
       partyType,
       visitDate,
       visitTime: data.visitTime ? String(data.visitTime).trim() : null,
-      visitType: data.visitType ? String(data.visitType).trim() : "Routine Visit",
+      visitType: data.visitType ? String(data.visitType).trim() : (partyType === "STOCKIST" ? "Routine Visit" : "Routine Visit"),
       stockCheck: data.stockCheck ? String(data.stockCheck).trim() : "Pending",
+      stockistType: data.stockistType ? String(data.stockistType).trim() : (partyType === "STOCKIST" ? "Wholesale Distributor" : null),
+      stockistClass: data.stockistClass ? String(data.stockistClass).replace(/^Class\s+/i, "").trim() : (partyType === "STOCKIST" ? "B" : null),
+      businessPotential: data.businessPotential ? String(data.businessPotential).trim() : (partyType === "STOCKIST" ? "Medium" : null),
+      samplesGiven: data.samplesGiven !== undefined && data.samplesGiven !== null && data.samplesGiven !== ""
+        ? Number(data.samplesGiven) || 0
+        : 0,
       quantity: data.quantity ? String(data.quantity).trim() : null,
       status: data.status ? String(data.status).trim() : "Completed",
       remarks: data.remarks || "",

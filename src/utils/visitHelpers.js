@@ -293,12 +293,12 @@ async function resolveOrCreateStockist(tx, input = {}) {
   }
 
   const generatedCode = code || `STK-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
-  return tx.stockist.create({
+    return tx.stockist.create({
     data: {
       name,
       code: generatedCode,
       mobile: String(input.mobile || "0000000000").trim(),
-      address: String(input.location || input.address || input.shopName || "Stockist Address").trim(),
+      address: String(input.location || input.firmLocation || input.clinic || input.address || input.shopName || "Stockist Address").trim(),
       isActive: true,
     },
   });

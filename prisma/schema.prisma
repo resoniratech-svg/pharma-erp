@@ -742,6 +742,10 @@ model ChemistVisit {
   visitTime         String?
   visitType         String?
   stockCheck        String?
+  stockistType      String?
+  stockistClass     String?
+  businessPotential String?
+  samplesGiven      Int?
   quantity          String?
   status            String    @default("Completed")
   remarks           String?
