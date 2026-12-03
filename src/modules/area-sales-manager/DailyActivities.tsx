@@ -7,8 +7,10 @@ import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { asmService } from '../../services/asmService';
+import { TeamVisitManager } from '../../components/visits/TeamVisitManager';
 
 export default function DailyActivities() {
+  const [sectionTab, setSectionTab] = useState<'visits' | 'dcr'>('visits');
   const [activities, setActivities] = useState<any[]>([]);
   const [search, setSearch] = useState('');
   const [dateFilter, setDateFilter] = useState('Today');
@@ -21,16 +23,19 @@ export default function DailyActivities() {
     const loadActivities = async () => {
       try {
         const rawData = await asmService.getMRDailyActivities();
-        const mappedData = rawData.map((d: any) => ({
-          id: d.id?.toString(),
-          date: new Date(d.reportDate).toLocaleDateString(),
-          mrName: d.mr?.employee?.employeeName || 'Unknown',
-          type: 'Daily Report',
-          customer: `Doc: ${d.doctorVisits || 0}, Chem: ${d.chemistVisits || 0}`,
-          territory: d.mr?.employee?.territory || '-',
-          status: d.status,
-          details: `Orders: ${d.ordersCollected || 0} | Remarks: ${d.remarks || '-'}`
-        }));
+        const mappedData = rawData.map((d: any) => {
+          const emp = d.mr?.user?.employee || d.mr?.employee;
+          return {
+            id: d.id?.toString(),
+            date: new Date(d.reportDate).toLocaleDateString(),
+            mrName: emp?.name || emp?.employeeName || d.mr?.name || 'Unknown',
+            type: 'Daily Report',
+            customer: `Doc: ${d.doctorVisits || 0}, Chem: ${d.chemistVisits || 0}`,
+            territory: emp?.territory || d.mr?.territory || '-',
+            status: d.status,
+            details: `Orders: ${d.ordersCollected || 0} | Remarks: ${d.remarks || '-'}`
+          };
+        });
         setActivities(mappedData);
       } catch (e) {
         console.warn("Failed to load activities", e);
@@ -130,9 +135,10 @@ export default function DailyActivities() {
   return (
     <div className="p-6">
       <PageHeader 
-        title="Daily Activities" 
-        subtitle="Monitor daily field activities, doctor visits, chemist visits, and order bookings of your MRs."
+        title="Daily Activities & Field Visits" 
+        subtitle="Monitor MR Doctor, Chemist, and Stockist visits, upload visit sheets via Excel, and review DCR submissions."
         actions={
+          sectionTab === 'dcr' ? (
           <div className="relative">
             <button 
               onClick={() => setIsExportOpen(!isExportOpen)}
@@ -170,8 +176,39 @@ export default function DailyActivities() {
               </>
             )}
           </div>
+          ) : null
         }
       />
+
+      <div className="flex flex-wrap items-center gap-2 mb-6">
+        <button
+          type="button"
+          onClick={() => setSectionTab('visits')}
+          className={`px-4 py-2 text-sm font-semibold rounded-lg transition-colors ${
+            sectionTab === 'visits' ? 'bg-[#163c78] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+          }`}
+        >
+          Doctor, Chemist & Stockist Visits
+        </button>
+        <button
+          type="button"
+          onClick={() => setSectionTab('dcr')}
+          className={`px-4 py-2 text-sm font-semibold rounded-lg transition-colors ${
+            sectionTab === 'dcr' ? 'bg-[#163c78] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+          }`}
+        >
+          Daily Call Reports ({activities.length})
+        </button>
+      </div>
+
+      {sectionTab === 'visits' ? (
+        <TeamVisitManager
+          embedded
+          title="MR Field Visits (Doctor, Chemist & Stockist)"
+          roleLabel="ASM"
+        />
+      ) : (
+        <>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         <SummaryCard 
@@ -314,6 +351,8 @@ export default function DailyActivities() {
           </div>
         )}
       </Drawer>
+        </>
+      )}
     </div>
   );
 }

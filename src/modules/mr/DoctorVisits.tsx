@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import { Plus, Download, Filter, MapPin, Trash2 } from 'lucide-react';
+import { useState, useEffect, useCallback } from 'react';
+import { Plus, Download, Filter, MapPin, Trash2, Upload, FileSpreadsheet } from 'lucide-react';
 import {
   PageHeader,
   FilterBar,
@@ -18,6 +18,8 @@ import type { DoctorVisit } from '../../services/doctorVisitService';
 import { doctorService } from '../../services/doctorService';
 import { attendanceService } from '../../services/attendanceService';
 import type { DoctorRecord } from '../../services/doctorService';
+import { VisitExcelImportModal } from '../../components/visits/VisitExcelImportModal';
+import { exportVisitsToExcel } from '../../utils/visitExcelUtils';
 
 export default function DoctorVisits() {
   const [visits, setVisits] = useState<DoctorVisit[]>([]);
@@ -26,6 +28,7 @@ export default function DoctorVisits() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [isImportOpen, setIsImportOpen] = useState(false);
 
   // Form fields
   const [newDocName, setNewDocName] = useState('');
@@ -45,28 +48,30 @@ export default function DoctorVisits() {
 
   const mrId = Number(localStorage.getItem('mrId') || '0');
 
-  // Load from backend on mount
-  useEffect(() => {
-    async function loadData() {
-      try {
-        const activeRole = localStorage.getItem('activeRole')?.toLowerCase();
-        let loadedVisits: any[] = [];
-        
-        if (activeRole === 'super-admin' || activeRole === 'super_admin' || activeRole === 'admin') {
-          loadedVisits = await doctorVisitService.loadAllDoctorVisits();
-        } else if (mrId > 0) {
-          loadedVisits = await doctorVisitService.loadDoctorVisits(mrId);
-        }
-        
-        setVisits(loadedVisits);
-        const loadedDocs = await doctorService.getDoctors();
-        setDoctors(loadedDocs);
-      } catch (error) {
-        console.error('Failed to load doctor visits or doctors:', error);
+  const loadData = useCallback(async () => {
+    try {
+      const activeRole = localStorage.getItem('activeRole')?.toLowerCase();
+      let loadedVisits: any[] = [];
+
+      if (activeRole === 'super-admin' || activeRole === 'super_admin' || activeRole === 'admin') {
+        loadedVisits = await doctorVisitService.loadAllDoctorVisits();
+      } else if (mrId > 0) {
+        loadedVisits = await doctorVisitService.loadDoctorVisits(mrId);
+      } else {
+        loadedVisits = await doctorVisitService.loadAllDoctorVisits();
       }
+
+      setVisits(loadedVisits);
+      const loadedDocs = await doctorService.getDoctors();
+      setDoctors(loadedDocs);
+    } catch (error) {
+      console.error('Failed to load doctor visits or doctors:', error);
     }
-    loadData();
   }, [mrId]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
 
   // Handle selecting doctor from master list
   const handleSelectDoctor = (docIdStr: string) => {
@@ -166,6 +171,8 @@ export default function DoctorVisits() {
     try {
       const mapped = await doctorVisitService.addDoctorVisit(mrId, {
         doctorId: Number(finalDocId),
+        visitDate: newVisitDate,
+        visitTime: finalVisitTime,
         remarks: newRemarks,
         productsDiscussed: newProductsDiscussed,
         samplesGiven: newSamplesGiven,
@@ -361,14 +368,27 @@ export default function DoctorVisits() {
         title="Doctor Visit Entry"
         subtitle="Manage and track scheduled calls and visits to healthcare professionals."
         actions={
-          <>
+          <div className="flex flex-wrap items-center gap-2">
+            <ActionButton variant="secondary" icon={<Upload className="w-4 h-4" />} onClick={() => setIsImportOpen(true)}>
+              Upload Excel
+            </ActionButton>
+            <ActionButton
+              variant="secondary"
+              icon={<FileSpreadsheet className="w-4 h-4" />}
+              onClick={() => {
+                if (visits.length === 0) { alert('No data to export.'); return; }
+                exportVisitsToExcel('doctor', visits, `doctor_visits_${new Date().toISOString().slice(0, 10)}.xlsx`, false);
+              }}
+            >
+              Export Excel
+            </ActionButton>
             <ActionButton variant="secondary" icon={<Download className="w-4 h-4" />} onClick={handleExport}>
-              Export Log
+              Export CSV
             </ActionButton>
             <ActionButton onClick={() => setIsDrawerOpen(true)} icon={<Plus className="w-4 h-4" />}>
               Log Visit
             </ActionButton>
-          </>
+          </div>
         }
       />
 
@@ -531,6 +551,18 @@ export default function DoctorVisits() {
 
         </form>
       </Drawer>
+
+      <VisitExcelImportModal
+        isOpen={isImportOpen}
+        onClose={() => setIsImportOpen(false)}
+        type="doctor"
+        includeMrColumn={false}
+        onImport={async (rows) => {
+          await doctorVisitService.bulkImportDoctorVisits(rows);
+          await loadData();
+          alert(`✅ Imported ${rows.length} doctor visit(s) successfully!`);
+        }}
+      />
     </div>
   );
 }

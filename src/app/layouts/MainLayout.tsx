@@ -258,6 +258,7 @@ const NavModules = {
 
 const ROLE_NAV_MAP: Record<string, NavItem[]> = {
   SUPER_ADMIN: [
+    NavModules.GPS,
     NavModules.SuperAdmin,
     NavModules.ProductManagement,
     NavModules.Inventory,
@@ -265,7 +266,6 @@ const ROLE_NAV_MAP: Record<string, NavItem[]> = {
     NavModules.DistributorPortal,
     NavModules.RetailerSystem,
     NavModules.MR,
-    NavModules.GPS,
     NavModules.CRM,
     NavModules.Accounting,
     NavModules.Billing,
@@ -274,6 +274,15 @@ const ROLE_NAV_MAP: Record<string, NavItem[]> = {
     NavModules.Settings,
   ],
   NATIONAL_SALES_HEAD: [
+    {
+      label: 'GPS & Attendance',
+      icon: Clock,
+      subItems: [
+        { label: 'Check In', path: '/workspace/gps/check-in' },
+        { label: 'Check Out', path: '/workspace/gps/check-out' },
+        { label: 'Attendance', path: '/workspace/national-sales-head/attendance' },
+      ],
+    },
     { 
       label: 'Sales Operations', 
       icon: TrendingUp, 
@@ -299,15 +308,6 @@ const ROLE_NAV_MAP: Record<string, NavItem[]> = {
         ]
     },
     {
-      label: 'GPS & Attendance',
-      icon: Clock,
-      subItems: [
-        { label: 'Check In', path: '/workspace/gps/check-in' },
-        { label: 'Check Out', path: '/workspace/gps/check-out' },
-        { label: 'Attendance', path: '/workspace/national-sales-head/attendance' },
-      ],
-    },
-    {
       label: 'Settings',
       icon: Settings,
       subItems: [
@@ -317,6 +317,15 @@ const ROLE_NAV_MAP: Record<string, NavItem[]> = {
   ],
 
   REGIONAL_SALES_MANAGER: [
+    {
+      label: 'GPS & Attendance',
+      icon: Clock,
+      subItems: [
+        { label: 'Check In', path: '/workspace/gps/check-in' },
+        { label: 'Check Out', path: '/workspace/gps/check-out' },
+        { label: 'Attendance', path: '/workspace/regional-sales-manager/attendance' },
+      ],
+    },
     { 
       label: 'Sales Operations', 
       icon: TrendingUp, 
@@ -343,15 +352,6 @@ const ROLE_NAV_MAP: Record<string, NavItem[]> = {
         ]
     },
     {
-      label: 'GPS & Attendance',
-      icon: Clock,
-      subItems: [
-        { label: 'Check In', path: '/workspace/gps/check-in' },
-        { label: 'Check Out', path: '/workspace/gps/check-out' },
-        { label: 'Attendance', path: '/workspace/regional-sales-manager/attendance' },
-      ],
-    },
-    {
       label: 'Settings',
       icon: Settings,
       subItems: [
@@ -360,6 +360,15 @@ const ROLE_NAV_MAP: Record<string, NavItem[]> = {
     }
   ],
   AREA_SALES_MANAGER: [
+    {
+      label: 'GPS & Attendance',
+      icon: Clock,
+      subItems: [
+        { label: 'Check In', path: '/workspace/gps/check-in' },
+        { label: 'Check Out', path: '/workspace/gps/check-out' },
+        { label: 'Attendance', path: '/workspace/area-sales-manager/attendance' },
+      ],
+    },
     { 
       label: 'Sales Operations', 
       icon: TrendingUp, 
@@ -383,15 +392,6 @@ const ROLE_NAV_MAP: Record<string, NavItem[]> = {
           { label: 'Activity Timeline', path: '/workspace/crm/activities' },
           { label: 'Lead Conversion', path: '/workspace/crm/lead-conversion-tracking' },
         ]
-    },
-    {
-      label: 'GPS & Attendance',
-      icon: Clock,
-      subItems: [
-        { label: 'Check In', path: '/workspace/gps/check-in' },
-        { label: 'Check Out', path: '/workspace/gps/check-out' },
-        { label: 'Attendance', path: '/workspace/area-sales-manager/attendance' },
-      ],
     },
     {
       label: 'Settings',
@@ -424,8 +424,8 @@ const ROLE_NAV_MAP: Record<string, NavItem[]> = {
     NavModules.Settings
   ],
   MEDICAL_REPRESENTATIVE: [
-    NavModules.MR,
     NavModules.GPS,
+    NavModules.MR,
     NavModules.CRM,
     NavModules.Alerts,
     NavModules.Settings
