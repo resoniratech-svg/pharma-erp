@@ -57,6 +57,21 @@ export const distributorDispatchService = {
       expectedDeliveryDate
     } = dispatchData;
 
+    if (orderData && orderData.id) {
+      const numericId = Number(orderData.id);
+      if (!isNaN(numericId) && numericId > 0) {
+        const { apiRequest } = await import('./apiClient');
+        const upd = await apiRequest<{ success: boolean; message?: string }>(`/retailer-orders/${numericId}`, {
+          method: 'PUT',
+          bodyData: { status: 'DISPATCHED' },
+        });
+        if (upd && upd.success === false) {
+          throw new Error(upd.message || 'Failed to update distributor order status to Dispatched.');
+        }
+      }
+      orderService.updateOrderStatus(orderData.id, 'Dispatched');
+    }
+
     try {
       const { apiRequest } = await import('./apiClient');
       await apiRequest('/dispatches', {
@@ -72,7 +87,7 @@ export const distributorDispatchService = {
           totalItems: totalItems,
           quantity: totalQuantity,
           totalQuantity: totalQuantity,
-          status: status && status !== 'Ready to Ship' ? status : "PENDING",
+          status: 'Dispatched',
           remarks: remarks || "",
           driverName: driverName || "",
           driverMobile: driverMobile || "",
@@ -145,18 +160,8 @@ export const distributorDispatchService = {
       }
     }
 
-    // 3. Update Order Status to Dispatched on local cache and backend + generate Paid Distributor Invoice
+    // 3. Update Order Status locally + generate Paid Distributor GST Invoice
     if (orderData && orderData.id) {
-      orderService.updateOrderStatus(orderData.id, 'Dispatched');
-      const numericId = Number(orderData.id);
-      if (!isNaN(numericId) && numericId > 0) {
-        import('./apiClient').then(({ apiRequest }) => {
-          apiRequest(`/retailer-orders/${numericId}`, {
-            method: 'PUT',
-            bodyData: { status: 'DISPATCHED' },
-          }).catch(() => {});
-        });
-      }
       import('./billingService').then(({ billingService }) => {
         const seq = String(orderId || orderData.id).replace(/[^0-9]/g, '').slice(-6) || String(orderData.id);
         const gross = (products || []).reduce((sum: number, p: any) => sum + Number(p.dispatchQty || 0) * Number(p.rate || p.ptr || 0), 0);
@@ -202,6 +207,8 @@ export const distributorDispatchService = {
           vehicleNo: vehicleNumber,
           lrNumber,
         });
+        window.dispatchEvent(new Event('invoicesUpdated'));
+        window.dispatchEvent(new Event('retailerOrdersUpdated'));
       });
     }
 

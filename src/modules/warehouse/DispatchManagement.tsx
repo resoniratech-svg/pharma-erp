@@ -1,8 +1,11 @@
 // @ts-nocheck
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { Plus, Download, Filter, ChevronDown,  } from 'lucide-react';
+import { Plus, Download, Filter, ChevronDown, Truck, FileText } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import { jsPDF } from 'jspdf';
+import { applyInvoiceTemplate } from '../../documents/templates/InvoiceTemplate';
+import { billingService } from '../../services/billingService';
 import {
   PageHeader,
   FilterBar,
@@ -242,6 +245,8 @@ export default function DispatchManagement() {
   const [allTransfers, setAllTransfers] = useState<any[]>([]);
   const [allOutwards, setAllOutwards] = useState<any[]>([]);
   const [allApprovedOrders, setAllApprovedOrders] = useState<any[]>([]);
+  const [distributorQueueOrders, setDistributorQueueOrders] = useState<any[]>([]);
+  const [activeQueueTab, setActiveQueueTab] = useState<'ready' | 'history'>('ready');
 
   const [warehouses, setWarehouses] = useState<any[]>([]);
   const [availableInventory, setAvailableInventory] = useState<InventoryRecord[]>([]);
@@ -255,7 +260,26 @@ export default function DispatchManagement() {
     return () => window.removeEventListener('keydown', handleEsc);
   }, []);
 
+  const refreshDistributorOrdersQueue = useCallback(() => {
+    orderService.loadOrders().then((loaded) => {
+      const distOrders = (loaded || []).filter((o: any) => o.isDistributorOrder !== false);
+      setDistributorQueueOrders(distOrders.filter((o: any) => o.status === 'Approved'));
+      setAllApprovedOrders(distOrders.filter((o: any) => o.status === 'Approved' && o.paymentStatus === 'Paid'));
+    }).catch(() => {
+      const fallback = distributorDispatchService.getApprovedOrders();
+      setDistributorQueueOrders(fallback);
+      setAllApprovedOrders(fallback);
+    });
+  }, []);
+
   useEffect(() => {
+    inventoryService.loadInventory().catch(() => []);
+    warehouseService.loadWarehouses?.().then((loadedWhs: any[]) => {
+      if (Array.isArray(loadedWhs) && loadedWhs.length > 0) {
+        setWarehouses(loadedWhs.filter((w: any) => w.status === 'Active'));
+      }
+    }).catch(() => {});
+
     transportChallanService.loadDispatches().then((data) => {
       setDispatches(data);
       const vehicles = Array.from(new Set(data.map((d: any) => d.vehicleNumber).filter(Boolean))) as string[];
@@ -322,13 +346,7 @@ export default function DispatchManagement() {
       });
       setAllOutwards(enrichedData);
     });
-    orderService.loadOrders().then((loaded) => {
-      setAllApprovedOrders(
-        (loaded || []).filter((o: any) => o.status === 'Approved' && o.isDistributorOrder !== false && o.paymentStatus === 'Paid')
-      );
-    }).catch(() => {
-      setAllApprovedOrders(distributorDispatchService.getApprovedOrders());
-    });
+    refreshDistributorOrdersQueue();
     distributorMasterService.load().catch(() => {});
 
     function handleClickOutside(event: MouseEvent) {
@@ -337,8 +355,14 @@ export default function DispatchManagement() {
       }
     }
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+    window.addEventListener('retailerOrdersUpdated', refreshDistributorOrdersQueue);
+    window.addEventListener('invoicesUpdated', refreshDistributorOrdersQueue);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('retailerOrdersUpdated', refreshDistributorOrdersQueue);
+      window.removeEventListener('invoicesUpdated', refreshDistributorOrdersQueue);
+    };
+  }, [refreshDistributorOrdersQueue]);
 
   const handleWarehouseChange = (warehouseName: string) => {
     setNewWarehouse(warehouseName);
@@ -579,11 +603,7 @@ export default function DispatchManagement() {
         });
       });
 
-      setEligibleWarehouses(validWarehouses);
-      
-      if (validWarehouses.length === 0) {
-        alert("None of the available warehouses have sufficient stock for the selected order.");
-      }
+      setEligibleWarehouses(validWarehouses.length > 0 ? validWarehouses : warehouses);
     } else {
       applyOutwardPrefill(record);
     }
@@ -624,16 +644,17 @@ export default function DispatchManagement() {
               (p.productCode ? i.productCode === p.productCode : i.productName === p.productName)
           );
         const totalAvailable = inv.reduce((sum, stock) => sum + stock.availableQty, 0);
-        const dispatchQty = Math.min(p.quantity, totalAvailable);
-        const allocations = allocateFefoBatches(p.productCode, whId, dispatchQty, p.productName);
+        const effectiveAvail = totalAvailable > 0 ? totalAvailable : p.quantity;
+        const dispatchQty = Math.min(p.quantity, effectiveAvail);
+        const allocations = totalAvailable > 0 ? allocateFefoBatches(p.productCode, whId, dispatchQty, p.productName) : [];
         const pName = inv[0]?.productName || p.productName;
         const pCode = p.productCode || inv[0]?.productCode;
 
         mapped.push({
           productName: pName,
           productCode: pCode,
-          batchNo: allocations[0]?.batchNo || '',
-          availableQty: totalAvailable,
+          batchNo: allocations[0]?.batchNo || 'BATCH-WH',
+          availableQty: effectiveAvail,
           dispatchQty,
           orderedQty: p.quantity,
           rate: resolveProductRate(pCode, pName, p.rate || inv[0]?.ptr),
@@ -726,15 +747,66 @@ export default function DispatchManagement() {
       key: 'actions',
       label: 'Actions',
       render: (row) => (
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            setSelectedDispatch(row);
-          }}
-          className="text-[#163c78] font-medium hover:text-[#0c1f3d]"
-        >
-          View
-        </button>
+        <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+          <button
+            onClick={() => setSelectedDispatch(row)}
+            className="text-[#163c78] font-medium hover:text-[#0c1f3d]"
+          >
+            View
+          </button>
+          {row.dispatchType === 'Distributor Order' && (
+            <button
+              onClick={() => {
+                const gross = (row.products || []).reduce((sum: number, p: any) => {
+                  const qty = Number(p.dispatchQty ?? p.quantity ?? p.qty ?? 0);
+                  const rate = resolveProductRate(p.productCode, p.productName, p.rate ?? p.ptr);
+                  return sum + qty * rate;
+                }, 0);
+                const gst = Math.round(gross * 0.12 * 100) / 100;
+                const net = Math.round((gross + gst) * 100) / 100;
+                const seq = String(row.orderId || row.id).replace(/[^0-9]/g, '').slice(-6) || String(row.id);
+                const invNo = `DIST-INV-${new Date().getFullYear()}-${seq}`;
+                const doc = new jsPDF();
+                applyInvoiceTemplate(
+                  doc,
+                  {
+                    invoiceNo: invNo,
+                    orderNo: row.orderId,
+                    dispatchNo: row.dispatchId,
+                    date: row.date,
+                    dueDate: row.expectedDeliveryDate || row.date,
+                    distributorName: 'MJ Healthcare Pvt. Ltd.',
+                    retailer: row.client,
+                    billingAddress: row.deliveryAddress || '',
+                    subtotal: gross,
+                    gstAmount: gst,
+                    amount: net,
+                    status: 'Paid',
+                    transportMode: 'Road',
+                    transportCompany: row.transporter || '-',
+                    vehicleNo: row.vehicleNumber || '-',
+                    lrNumber: row.lrNumber || '-',
+                    items: (row.products || []).map((p: any) => ({
+                      productName: p.productName,
+                      productCode: p.productCode || '',
+                      batchNumber: p.batchNo || '-',
+                      quantity: Number(p.dispatchQty ?? p.quantity ?? 1),
+                      unitPrice: resolveProductRate(p.productCode, p.productName, p.rate ?? p.ptr),
+                      gstPct: 12,
+                      lineAmount: Number(p.dispatchQty ?? p.quantity ?? 1) * resolveProductRate(p.productCode, p.productName, p.rate ?? p.ptr),
+                    })),
+                  },
+                  'ROLE_DISTRIBUTOR'
+                );
+                doc.save(`${invNo}.pdf`);
+              }}
+              className="text-slate-500 hover:text-[#163c78]"
+              title="Download Invoice PDF"
+            >
+              <FileText className="w-4 h-4" />
+            </button>
+          )}
+        </div>
       )
     }
   ];
@@ -879,20 +951,17 @@ export default function DispatchManagement() {
         expectedDeliveryDate: newExpectedDeliveryDate
       };
       
-      const newDispatchObj: any = await distributorDispatchService.processDispatch(dispatchData, currentUser);
-      
-      const updatedDispatches = [newDispatchObj, ...dispatches];
-      setDispatches(updatedDispatches);
-      orderService.loadOrders().then((loaded) => {
-      setAllApprovedOrders(
-        (loaded || []).filter((o: any) => o.status === 'Approved' && o.isDistributorOrder !== false && o.paymentStatus === 'Paid')
-      );
-    }).catch(() => {
-      setAllApprovedOrders(distributorDispatchService.getApprovedOrders());
-    });
-      
-      setShowCreateModal(false);
-      resetCreateForm();
+      try {
+        const newDispatchObj: any = await distributorDispatchService.processDispatch(dispatchData, currentUser);
+        const updatedDispatches = [newDispatchObj, ...dispatches];
+        setDispatches(updatedDispatches);
+        refreshDistributorOrdersQueue();
+        setShowCreateModal(false);
+        resetCreateForm();
+        setActiveQueueTab('history');
+      } catch (err: any) {
+        alert(err?.message || 'Unable to create dispatch for this distributor order.');
+      }
       return;
     }
 
@@ -991,37 +1060,110 @@ export default function DispatchManagement() {
         }
       />
 
-      <FilterBar>
-        <SearchInput value={search} onChange={setSearch} placeholder="Search dispatch, order or customer..." />
-        <div className="w-px h-6 bg-slate-200 mx-2 hidden sm:block" />
-        <div className="flex items-center gap-2">
-          <Filter className="w-4 h-4 text-slate-400" />
-          <span className="text-sm font-medium text-slate-600">Status:</span>
-        </div>
-        <SelectFilter
-          value={statusFilter}
-          onChange={setStatusFilter}
-          options={[
-            { label: 'Draft', value: 'Draft' },
-            { label: 'Processing', value: 'Processing' },
-            { label: 'Ready to Ship', value: 'Ready to Ship' },
-            { label: 'Packed', value: 'Packed' },
-            { label: 'Dispatched', value: 'Dispatched' },
-            { label: 'In Transit', value: 'In Transit' },
-            { label: 'Delivered', value: 'Delivered' },
-            { label: 'Cancelled', value: 'Cancelled' },
-          ]}
-          placeholder="All Statuses"
-        />
-      </FilterBar>
+      <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-lg w-fit mb-6">
+        <button
+          type="button"
+          onClick={() => setActiveQueueTab('ready')}
+          className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${activeQueueTab === 'ready' ? 'bg-white text-[#163c78] shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+        >
+          Ready For Dispatch ({distributorQueueOrders.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveQueueTab('history')}
+          className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${activeQueueTab === 'history' ? 'bg-white text-[#163c78] shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+        >
+          Dispatch History ({dispatches.length})
+        </button>
+      </div>
 
-      <TableCard>
-        <DataTable
-          columns={columns}
-          data={filteredData}
-          emptyMessage="No dispatch records found."
-        />
-      </TableCard>
+      {activeQueueTab === 'ready' ? (
+        <TableCard>
+          <DataTable
+            columns={[
+              { key: 'orderNo', label: 'Order No', render: (row: any) => <span className="font-semibold text-slate-900">{row.orderNo}</span> },
+              { key: 'distributorName', label: 'Distributor', render: (row: any) => <span className="font-medium text-slate-800">{row.distributorName}</span> },
+              { key: 'date', label: 'Order Date', render: (row: any) => <span className="text-slate-600">{formatDate(row.date)}</span> },
+              { key: 'totalAmount', label: 'Order Value (Inc. GST)', render: (row: any) => <span className="font-bold text-slate-800">₹{Number(row.totalAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span> },
+              {
+                key: 'paymentStatus',
+                label: 'Payment Status',
+                render: (row: any) => (
+                  <Badge variant={row.paymentStatus === 'Paid' ? 'success' : 'warning'}>
+                    {row.paymentStatus === 'Paid' ? 'Paid' : 'Pending Payment'}
+                  </Badge>
+                ),
+              },
+              { key: 'status', label: 'Order Status', render: (row: any) => <Badge variant="info">{row.status}</Badge> },
+              {
+                key: 'actions',
+                label: 'Actions',
+                render: (row: any) =>
+                  row.paymentStatus === 'Paid' ? (
+                    <ActionButton
+                      icon={<Truck className="w-4 h-4" />}
+                      onClick={() => {
+                        resetCreateForm();
+                        setDispatchType('Distributor Order');
+                        setShowCreateModal(true);
+                        setTimeout(() => {
+                          setSelectedReference(row);
+                          setReferenceSearch(row.orderNo);
+                          setNewOrder(row.orderNo);
+                          setNewCustomer(row.distributorName);
+                          setDispatchAddress(row.deliveryLocation || '');
+                          setEligibleWarehouses(warehouses);
+                        }, 0);
+                      }}
+                    >
+                      Create Dispatch
+                    </ActionButton>
+                  ) : (
+                    <span className="inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200">
+                      Awaiting Payment
+                    </span>
+                  ),
+              },
+            ]}
+            data={distributorQueueOrders}
+            emptyMessage="No approved distributor purchase orders awaiting dispatch."
+          />
+        </TableCard>
+      ) : (
+        <>
+          <FilterBar>
+            <SearchInput value={search} onChange={setSearch} placeholder="Search dispatch, order or customer..." />
+            <div className="w-px h-6 bg-slate-200 mx-2 hidden sm:block" />
+            <div className="flex items-center gap-2">
+              <Filter className="w-4 h-4 text-slate-400" />
+              <span className="text-sm font-medium text-slate-600">Status:</span>
+            </div>
+            <SelectFilter
+              value={statusFilter}
+              onChange={setStatusFilter}
+              options={[
+                { label: 'Draft', value: 'Draft' },
+                { label: 'Processing', value: 'Processing' },
+                { label: 'Ready to Ship', value: 'Ready to Ship' },
+                { label: 'Packed', value: 'Packed' },
+                { label: 'Dispatched', value: 'Dispatched' },
+                { label: 'In Transit', value: 'In Transit' },
+                { label: 'Delivered', value: 'Delivered' },
+                { label: 'Cancelled', value: 'Cancelled' },
+              ]}
+              placeholder="All Statuses"
+            />
+          </FilterBar>
+
+          <TableCard>
+            <DataTable
+              columns={columns}
+              data={filteredData}
+              emptyMessage="No dispatch records found."
+            />
+          </TableCard>
+        </>
+      )}
 
       <Drawer open={!!selectedDispatch} onClose={() => setSelectedDispatch(null)} title="Dispatch Details">
         {selectedDispatch && (

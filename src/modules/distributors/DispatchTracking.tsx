@@ -24,6 +24,8 @@ import { salesInvoiceService } from '../../services/salesInvoiceService';
 import { billingService } from '../../services/billingService';
 import { batchService } from '../../services/batchService';
 import { retailerOrderService } from '../../services/retailerOrderService';
+import { orderService } from '../../services/orderService';
+import { applyInvoiceTemplate } from '../../documents/templates/InvoiceTemplate';
 import { distributorStockService, type DistributorStockRecord } from '../../services/distributorStockService';
 import { distributorMasterService } from '../../services/distributorMasterService';
 import { retailerMasterService } from '../../services/retailerMasterService';
@@ -54,6 +56,7 @@ interface DispatchItem {
   actualDeliveryDate: string;
   dispatchStatus: 'Pending Dispatch' | 'Packed' | 'Dispatched' | 'In Transit' | 'Out For Delivery' | 'Delivered' | 'Delayed' | 'Cancelled';
   podStatus: 'Pending POD' | 'Uploaded' | 'Verified';
+  paymentStatus?: string;
   driverName: string;
   driverMobile: string;
   milestones: Milestone[];
@@ -532,85 +535,116 @@ export default function DispatchTracking() {
 
   const fetchInboundDispatches = async () => {
     try {
-      const dispatchesList = await dispatchService.getAll();
-      let allDispatches = dispatchesList.filter((d: any) => d.dispatchType === 'Distributor Order' || !d.dispatchType);
-      
+      const [dispatchesList, allOrders, loadedInvoices] = await Promise.all([
+        dispatchService.getAll().catch(() => []),
+        orderService.loadOrders().catch(() => []),
+        billingService.loadInvoices().catch(() => billingService.getInvoices()),
+      ]);
+
+      const distOrders = (allOrders || []).filter((o: any) => o.isDistributorOrder !== false);
+      const orderByNo = new Map<string, any>();
+      distOrders.forEach((o: any) => {
+        if (o.orderNo) orderByNo.set(String(o.orderNo), o);
+      });
+
+      let allDispatches = (dispatchesList || []).filter(
+        (d: any) =>
+          d.dispatchType === 'Distributor Order' ||
+          (!d.dispatchType && !String(d.dispatchNo || '').startsWith('DISP-OUT-'))
+      );
+
       if (allDispatches.length === 0) {
         const localDispatches = JSON.parse(localStorage.getItem('pharma_erp_dispatches') || '[]');
-        if (localDispatches.length > 0) {
-          allDispatches = localDispatches;
+        if (Array.isArray(localDispatches) && localDispatches.length > 0) {
+          allDispatches = localDispatches.filter((d: any) => d.dispatchType === 'Distributor Order' || !d.dispatchType);
         }
       }
 
       const mappedDispatches: DispatchItem[] = allDispatches.map((d: any) => {
         const rawOrderNo = d.orderNo || d.orderId;
-        const validOrderNo = (rawOrderNo && rawOrderNo !== 'N/A') ? rawOrderNo : '';
-        const orderNum = validOrderNo || (d.dispatchNo ? `ORD-${d.dispatchNo.replace('OUT-', '').replace('DISP-', '')}` : 'ORD-2026-1001');
+        const validOrderNo = rawOrderNo && rawOrderNo !== 'N/A' ? String(rawOrderNo) : '';
+        const orderNum = validOrderNo || (d.dispatchNo ? `ORD-${String(d.dispatchNo).replace('OUT-', '').replace('DISP-', '')}` : '-');
+        const matchedOrder = orderByNo.get(orderNum);
+        const stUpper = String(d.status || '').toUpperCase();
+        const dispStatus: DispatchItem['dispatchStatus'] =
+          stUpper === 'DELIVERED' || stUpper === 'SUCCESS'
+            ? 'Delivered'
+            : stUpper === 'IN_TRANSIT' || stUpper === 'IN TRANSIT'
+              ? 'In Transit'
+              : stUpper === 'CANCELLED'
+                ? 'Cancelled'
+                : 'Dispatched';
+
         return {
           id: String(d.id),
-          dispatchNo: d.dispatchNo || `DISP-${d.id}`,
+          dispatchNo: d.dispatchNo || d.dispatchId || `DSP-${d.id}`,
           orderNo: orderNum,
-          distributorId: d.distributorId ? String(d.distributorId) : '',
-          distributorCode: d.distributorCode || 'DIST-001',
-          distributorName: d.distributorName || d.customerName || 'Metro Pharma Distributors',
-          distributor: d.customerName || d.distributorName || 'Metro Pharma Distributors',
-          dispatchDate: getDDMMYYYY(d.dispatchDate || d.createdAt || '18-07-2026'),
-          transporter: d.transporter || 'VRL Logistics',
-          vehicleNo: d.vehicleNumber || 'MH-04-AB-1234',
-          lrNo: d.lrNumber || d.lrNo || 'LR-89012',
-          expectedDeliveryDate: d.expectedDeliveryDate ? getDDMMYYYY(d.expectedDeliveryDate) : '22-07-2026',
-          actualDeliveryDate: d.actualDeliveryDate ? getDDMMYYYY(d.actualDeliveryDate) : '19-07-2026',
-          dispatchStatus: d.status === 'PENDING' ? 'Dispatched' : (d.status || 'Delivered'),
-          podStatus: d.podStatus || (d.status === 'DELIVERED' ? 'Uploaded' : 'Pending POD'),
-          driverName: d.driverName || 'Ramesh Singh',
-          driverMobile: d.driverMobile || '+91 98765 12345',
-          remarks: d.remarks || 'Standard Dispatch',
+          distributorId: d.distributorId ? String(d.distributorId) : (matchedOrder?.stockistId ? String(matchedOrder.stockistId) : ''),
+          distributorCode: d.distributorCode || matchedOrder?.distributorCode || loggedInDistributor.code || 'DIST-001',
+          distributorName: d.distributorName || d.customerName || matchedOrder?.distributorName || loggedInDistributor.name || 'Distributor',
+          distributor: d.customerName || d.distributorName || matchedOrder?.distributorName || 'Distributor',
+          dispatchDate: getDDMMYYYY(d.dispatchDate || d.createdAt || new Date().toISOString().split('T')[0]),
+          transporter: d.transporter || 'Express Logistics',
+          vehicleNo: d.vehicleNumber || '-',
+          lrNo: d.lrNumber || d.lrNo || '-',
+          expectedDeliveryDate: d.expectedDeliveryDate ? getDDMMYYYY(d.expectedDeliveryDate) : 'TBD',
+          actualDeliveryDate: d.actualDeliveryDate ? getDDMMYYYY(d.actualDeliveryDate) : 'TBD',
+          dispatchStatus: dispStatus,
+          podStatus: d.podStatus || (dispStatus === 'Delivered' ? 'Uploaded' : 'Pending POD'),
+          paymentStatus: matchedOrder?.paymentStatus || (loadedInvoices.some((inv: any) => inv.orderNo === orderNum && String(inv.status || '').toUpperCase() === 'PAID') ? 'Paid' : 'Unpaid'),
+          driverName: d.driverName || '-',
+          driverMobile: d.driverMobile || '-',
           milestones: [
-            { status: 'Ready to Ship', location: d.sourceWarehouse || 'Central Depot', date: '18-07-2026', completed: true },
-            { status: 'In Transit', location: 'On the road', date: '19-07-2026', completed: true },
-            { status: 'Delivered', location: d.customerName || 'Metro Pharma Hub', date: '22-07-2026', completed: true }
-          ]
+            { status: 'Ready to Ship', location: d.sourceWarehouse || 'Central Depot', date: getDDMMYYYY(d.dispatchDate || d.createdAt || ''), completed: true },
+            { status: 'Dispatched', location: d.transporter || 'In Transit', date: getDDMMYYYY(d.dispatchDate || d.createdAt || ''), completed: true },
+            { status: 'Delivered', location: d.customerName || 'Distributor Hub', date: d.actualDeliveryDate ? getDDMMYYYY(d.actualDeliveryDate) : 'Pending', completed: dispStatus === 'Delivered' },
+          ],
         };
       });
 
-      if (mappedDispatches.length === 0) {
-        const seedDispatches: DispatchItem[] = [
-          {
-            id: '1', dispatchNo: 'OUT-2026-008', orderNo: 'ORD-2026-1001', distributorCode: 'DIST-001', distributorName: 'Metro Pharma Distributors', distributor: 'Metro Pharma Distributors',
-            dispatchDate: '18-07-2026', transporter: 'Delhivery', vehicleNo: 'MH-12-CD-5678', lrNo: '765455', expectedDeliveryDate: '30-07-2026', actualDeliveryDate: 'TBD',
-            dispatchStatus: 'Delivered', podStatus: 'Uploaded', driverName: 'Sunil Kumar', driverMobile: '+91 98222 33344',
+      // Synthesize inbound rows for DISPATCHED / INVOICE GENERATED distributor orders if not yet in /dispatches
+      const seenOrdNos = new Set(mappedDispatches.map((m) => m.orderNo));
+      distOrders.forEach((ord: any) => {
+        const stUpper = String(ord.status || '').toUpperCase();
+        if (['DISPATCHED', 'INVOICE GENERATED', 'FULFILLED'].includes(stUpper) && ord.orderNo && !seenOrdNos.has(ord.orderNo)) {
+          const seq = String(ord.orderNo).replace(/[^0-9]/g, '').slice(-6) || String(ord.id);
+          const matchedInv = (loadedInvoices || []).find((inv: any) => inv.orderNo === ord.orderNo);
+          mappedDispatches.unshift({
+            id: `ord-${ord.id}`,
+            dispatchNo: matchedInv?.dispatchNo || `DSP-DIST-${seq}`,
+            orderNo: ord.orderNo,
+            distributorId: ord.stockistId ? String(ord.stockistId) : '',
+            distributorCode: ord.distributorCode || loggedInDistributor.code || 'DIST-001',
+            distributorName: ord.distributorName || loggedInDistributor.name || 'Distributor',
+            distributor: ord.distributorName || 'Distributor',
+            dispatchDate: getDDMMYYYY(ord.date || new Date().toISOString().split('T')[0]),
+            transporter: matchedInv?.transportCompany || 'Express Logistics',
+            vehicleNo: matchedInv?.vehicleNo || '-',
+            lrNo: matchedInv?.lrNumber || '-',
+            expectedDeliveryDate: ord.expectedDeliveryDate ? getDDMMYYYY(ord.expectedDeliveryDate) : 'TBD',
+            actualDeliveryDate: 'TBD',
+            dispatchStatus: stUpper === 'FULFILLED' ? 'Delivered' : 'Dispatched',
+            podStatus: stUpper === 'FULFILLED' ? 'Uploaded' : 'Pending POD',
+            paymentStatus: ord.paymentStatus || 'Unpaid',
+            driverName: '-',
+            driverMobile: '-',
             milestones: [
-              { status: 'Ready to Ship', location: 'Central Warehouse', date: '18-07-2026', completed: true },
-              { status: 'In Transit', location: 'In Transit', date: '19-07-2026', completed: true },
-              { status: 'Delivered', location: 'Metro Pharma Hub', date: '22-07-2026', completed: true }
-            ]
-          },
-          {
-            id: '2', dispatchNo: 'OUT-2026-007', orderNo: 'ORD-2026-1002', distributorCode: 'DIST-001', distributorName: 'Metro Pharma Distributors', distributor: 'Metro Pharma Distributors',
-            dispatchDate: '18-07-2026', transporter: 'VRL Logistics', vehicleNo: 'MH-04-AB-1234', lrNo: '654321', expectedDeliveryDate: '22-07-2026', actualDeliveryDate: '20-07-2026',
-            dispatchStatus: 'Delivered', podStatus: 'Uploaded', driverName: 'Ramesh Singh', driverMobile: '+91 98765 12345',
-            milestones: [
-              { status: 'Ready to Ship', location: 'Central Warehouse', date: '18-07-2026', completed: true },
-              { status: 'In Transit', location: 'In Transit', date: '19-07-2026', completed: true },
-              { status: 'Delivered', location: 'Metro Pharma Hub', date: '20-07-2026', completed: true }
-            ]
-          },
-          {
-            id: '3', dispatchNo: 'OUT-2026-005', orderNo: 'ORD-2026-1003', distributorCode: 'DIST-001', distributorName: 'Metro Pharma Distributors', distributor: 'Metro Pharma Distributors',
-            dispatchDate: '18-07-2026', transporter: 'Express Cargo', vehicleNo: 'MH-14-XY-9999', lrNo: 'LR-55443', expectedDeliveryDate: '25-07-2026', actualDeliveryDate: '21-07-2026',
-            dispatchStatus: 'Delivered', podStatus: 'Uploaded', driverName: 'Vikram Sharma', driverMobile: '+91 98333 44455',
-            milestones: [
-              { status: 'Ready to Ship', location: 'Central Warehouse', date: '18-07-2026', completed: true },
-              { status: 'In Transit', location: 'In Transit', date: '19-07-2026', completed: true },
-              { status: 'Delivered', location: 'Metro Pharma Hub', date: '21-07-2026', completed: true }
-            ]
-          }
-        ];
-        setInboundDispatches(seedDispatches);
-        return;
-      }
+              { status: 'Approved & Paid', location: 'MJ Healthcare', date: getDDMMYYYY(ord.date || ''), completed: true },
+              { status: stUpper === 'FULFILLED' ? 'Delivered' : 'Dispatched', location: 'In Transit', date: getDDMMYYYY(ord.date || ''), completed: true },
+            ],
+          });
+        }
+      });
 
-      setInboundDispatches(mappedDispatches);
+      const scopedInbound = mappedDispatches.filter((d) => {
+        if (isSuperAdmin || !loggedInDistributor.code) return true;
+        return (
+          (d.distributorCode && d.distributorCode.toLowerCase() === loggedInDistributor.code.toLowerCase()) ||
+          (loggedInDistributor.name && d.distributorName?.toLowerCase() === loggedInDistributor.name.toLowerCase())
+        );
+      });
+
+      setInboundDispatches(scopedInbound);
     } catch (e) {
       console.error("Error formatting backend dispatch records", e);
       setInboundDispatches([]);
@@ -1464,6 +1498,45 @@ export default function DispatchTracking() {
   };
 
   // ----- COLUMNS -----
+  const handleDownloadInboundInvoice = (row: DispatchItem) => {
+    const matchedInv = billingInvoices.find((inv: any) => inv.orderNo === row.orderNo || inv.dispatchNo === row.dispatchNo);
+    const seq = String(row.orderNo || row.id).replace(/[^0-9]/g, '').slice(-6) || String(row.id);
+    const invoiceNo = matchedInv?.invoiceNo || `DIST-INV-${new Date().getFullYear()}-${seq}`;
+    const doc = new jsPDF();
+    applyInvoiceTemplate(
+      doc,
+      {
+        invoiceNo,
+        orderNo: row.orderNo,
+        dispatchNo: row.dispatchNo,
+        date: matchedInv?.date || row.dispatchDate,
+        dueDate: matchedInv?.dueDate || row.expectedDeliveryDate || row.dispatchDate,
+        distributorName: 'MJ Healthcare Pvt. Ltd.',
+        retailer: row.distributorName || row.distributor,
+        retailerCode: row.distributorCode || '',
+        subtotal: matchedInv?.subTotal || 0,
+        gstAmount: matchedInv ? (matchedInv.cgstTotal || 0) + (matchedInv.sgstTotal || 0) + (matchedInv.igstTotal || 0) : 0,
+        amount: matchedInv?.grandTotal || 0,
+        status: row.paymentStatus === 'Paid' || matchedInv?.status?.toUpperCase() === 'PAID' ? 'Paid' : 'Unpaid',
+        transportMode: matchedInv?.transportMode || 'Road',
+        transportCompany: matchedInv?.transportCompany || row.transporter,
+        vehicleNo: matchedInv?.vehicleNo || row.vehicleNo,
+        lrNumber: matchedInv?.lrNumber || row.lrNo,
+        items: (matchedInv?.items || []).map((it: any) => ({
+          productName: it.productName,
+          productCode: it.productCode || '',
+          batchNumber: it.batchNo || '-',
+          quantity: it.qty ?? 1,
+          unitPrice: it.ptr ?? 0,
+          gstPct: it.gstPercent ?? 12,
+          lineAmount: it.total ?? 0,
+        })),
+      },
+      'ROLE_DISTRIBUTOR'
+    );
+    doc.save(`${invoiceNo}.pdf`);
+  };
+
   const inboundColumns: Column<DispatchItem>[] = [
     { key: 'dispatchNo', label: 'Dispatch No', render: (row) => <span className="font-semibold text-slate-900">{row.dispatchNo}</span> },
     { key: 'orderNo', label: 'Order No', render: (row) => <span className="text-slate-600">{row.orderNo}</span> },
@@ -1471,6 +1544,15 @@ export default function DispatchTracking() {
     { key: 'transporter', label: 'Transporter', render: (row) => <span className="text-slate-600">{row.transporter}</span> },
     { key: 'lrNo', label: 'LR Number', render: (row) => <span className="font-medium text-slate-800">{row.lrNo}</span> },
     { key: 'expectedDeliveryDate', label: 'Expected Delivery', render: (row) => <span className="text-slate-600">{row.expectedDeliveryDate}</span> },
+    {
+      key: 'paymentStatus',
+      label: 'Payment',
+      render: (row) => (
+        <Badge variant={row.paymentStatus === 'Paid' ? 'success' : 'warning'}>
+          {row.paymentStatus || 'Unpaid'}
+        </Badge>
+      ),
+    },
     { key: 'dispatchStatus', label: 'Dispatch Status', render: (row) => <Badge variant={getDispatchStatusVariant(row.dispatchStatus) as any}>{row.dispatchStatus}</Badge> },
     { key: 'podStatus', label: 'POD Status', render: (row) => <Badge variant={getPodStatusVariant(row.podStatus) as any}>{row.podStatus}</Badge> },
     {
@@ -1483,6 +1565,9 @@ export default function DispatchTracking() {
           </button>
           <button onClick={() => setTrackDispatch(row)} className="text-slate-400 hover:text-blue-600 transition-colors p-1" title="Track Shipment">
             <Map className="w-4 h-4" />
+          </button>
+          <button onClick={() => handleDownloadInboundInvoice(row)} className="text-slate-400 hover:text-[#163c78] transition-colors p-1" title="Download Invoice">
+            <Download className="w-4 h-4" />
           </button>
         </div>
       )

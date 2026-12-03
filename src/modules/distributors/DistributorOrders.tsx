@@ -1,8 +1,11 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Eye, CheckCircle, XCircle, PauseCircle, Clock, CheckCircle2, IndianRupee, FileText, Download } from 'lucide-react';
+import { Eye, CheckCircle, XCircle, PauseCircle, Clock, CheckCircle2, IndianRupee, Download, Truck, X } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import { applyInvoiceTemplate } from '../../documents/templates/InvoiceTemplate';
 import { billingService, type GSTInvoice } from '../../services/billingService';
+import { distributorDispatchService } from '../../services/distributorDispatchService';
+import { warehouseService } from '../../services/warehouseService';
+import authService from '../../services/authService';
 import { calculateOrderPricing } from '../../utils/orderPricing';
 import {
   PageHeader,
@@ -96,16 +99,33 @@ export default function DistributorOrders() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
 
+  const [dispatchOrder, setDispatchOrder] = useState<OrderData | null>(null);
+  const [warehouses, setWarehouses] = useState<any[]>(() => warehouseService.getAll().filter((w: any) => w.status === 'Active'));
+  const [dispatchForm, setDispatchForm] = useState({
+    dispatchId: '',
+    dispatchDate: new Date().toISOString().split('T')[0],
+    sourceWarehouse: 'Main Warehouse',
+    warehouseId: undefined as number | undefined,
+    transporter: 'Express Logistics',
+    vehicleNumber: '',
+    lrNumber: '',
+    expectedDeliveryDate: '',
+    remarks: '',
+  });
+  const [dispatchError, setDispatchError] = useState('');
+
   const reloadAll = async () => {
-    const [, loadedOrders, loadedInvs] = await Promise.all([
+    const [, loadedOrders, loadedInvs, loadedWhs] = await Promise.all([
       inventoryService.loadInventory().catch(() => []),
       orderService.loadOrders(),
       billingService.loadInvoices().catch(() => billingService.getInvoices()),
+      warehouseService.loadWarehouses?.().catch(() => warehouseService.getAll()) ?? Promise.resolve(warehouseService.getAll()),
     ]);
     const nonDraft = loadedOrders.filter((o: any) => o.status !== 'Draft' && o.isDistributorOrder !== false);
     nonDraft.sort((a: any, b: any) => parseOrderDate(b.date) - parseOrderDate(a.date));
     setOrders(nonDraft);
     if (Array.isArray(loadedInvs)) setBillingInvoices(loadedInvs);
+    if (Array.isArray(loadedWhs)) setWarehouses(loadedWhs.filter((w: any) => w.status === 'Active'));
   };
 
   useEffect(() => {
@@ -190,74 +210,98 @@ export default function DistributorOrders() {
         (inv.invoiceType === 'DISTRIBUTOR' && String(inv.id) === String(row.id))
     );
 
-  const handleGenerateAndDispatchInvoice = async (order: OrderData) => {
-    if (isUpdating) return;
+  const openCreateDispatchModal = (order: OrderData) => {
     if (order.paymentStatus !== 'Paid') {
-      setActionError('Distributor must complete payment before generating invoice / dispatching.');
+      setActionError('Distributor must complete payment before dispatching this order.');
       return;
     }
-    setActionError(null);
+    const ts = Date.now().toString().slice(-6);
+    const defaultWh = warehouses[0];
+    let expDate = '';
+    if (order.expectedDeliveryDate && /^\d{2}-\d{2}-\d{4}$/.test(order.expectedDeliveryDate)) {
+      const [d, m, y] = order.expectedDeliveryDate.split('-');
+      expDate = `${y}-${m}-${d}`;
+    } else if (order.expectedDeliveryDate && /^\d{4}-\d{2}-\d{2}$/.test(order.expectedDeliveryDate)) {
+      expDate = order.expectedDeliveryDate;
+    }
+    setDispatchForm({
+      dispatchId: `DSP-DIST-${ts}`,
+      dispatchDate: new Date().toISOString().split('T')[0],
+      sourceWarehouse: defaultWh?.name || 'Central Warehouse',
+      warehouseId: defaultWh?.id ? Number(defaultWh.id) : undefined,
+      transporter: 'Express Logistics',
+      vehicleNumber: '',
+      lrNumber: `LR-${ts}`,
+      expectedDeliveryDate: expDate || new Date(Date.now() + 3 * 86400000).toISOString().split('T')[0],
+      remarks: `Dispatch for ${order.orderNo}`,
+    });
+    setDispatchError('');
+    setDispatchOrder(order);
+  };
+
+  const handleConfirmDistributorDispatch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dispatchOrder || isUpdating) return;
+    if (!dispatchForm.transporter.trim()) {
+      setDispatchError('Transporter name is required.');
+      return;
+    }
+    if (!dispatchForm.lrNumber.trim()) {
+      setDispatchError('LR Number is required.');
+      return;
+    }
+    setDispatchError('');
     setIsUpdating(true);
     try {
-      const numericId = String(order.id).replace(/\D/g, '');
-      if (numericId) {
-        await apiRequest(`/retailer-orders/${numericId}`, {
-          method: 'PUT',
-          bodyData: { status: 'INVOICE GENERATED' },
-        });
-      }
+      const user = authService.getCurrentUser() || { fullName: 'Super Admin' };
+      const fin = getFinancialSummary(dispatchOrder.items);
+      const products = (dispatchOrder.items || []).map((it) => ({
+        productCode: it.productCode,
+        productName: it.productName,
+        batchNo: 'BATCH-WH',
+        availableQty: it.quantity,
+        dispatchQty: it.quantity,
+        orderedQty: it.quantity,
+        rate: it.ptr,
+      }));
+      const totalQty = products.reduce((s, p) => s + Number(p.dispatchQty || 0), 0);
 
-      const fin = getFinancialSummary(order.items);
-      const seq = String(order.orderNo || order.id).replace(/[^0-9]/g, '').slice(-6) || String(order.id);
-      const existingInv = findInvoiceForOrder(order);
-      const invoiceNo = existingInv?.invoiceNo || `DIST-INV-${new Date().getFullYear()}-${seq}`;
-      const todayStr = new Date().toISOString().split('T')[0];
-      const dueDateStr = new Date(Date.now() + 15 * 86400000).toISOString().split('T')[0];
-      const distInfo = distributorOrderApprovalService.getDistributorInfo(order.distributorCode || '', order.distributorName);
+      await distributorDispatchService.processDispatch(
+        {
+          dispatchId: dispatchForm.dispatchId,
+          date: dispatchForm.dispatchDate,
+          dispatchType: 'Distributor Order',
+          orderId: dispatchOrder.orderNo,
+          client: dispatchOrder.distributorName,
+          distributorId: dispatchOrder.stockistId || dispatchOrder.distributorCode,
+          distributorCode: dispatchOrder.distributorCode,
+          distributorName: dispatchOrder.distributorName,
+          sourceWarehouse: dispatchForm.sourceWarehouse,
+          warehouseId: dispatchForm.warehouseId,
+          products,
+          transporter: dispatchForm.transporter.trim(),
+          lrNumber: dispatchForm.lrNumber.trim(),
+          vehicleNumber: dispatchForm.vehicleNumber.trim() || '-',
+          driverName: '',
+          driverMobile: '',
+          remarks: dispatchForm.remarks.trim(),
+          totalItems: products.length,
+          totalQuantity: totalQty,
+          transportCharges: 0,
+          totalValue: Math.round(fin.grandTotal * 100) / 100,
+          deliveryAddress: dispatchOrder.deliveryLocation,
+          status: 'Dispatched',
+          orderData: dispatchOrder,
+          expectedDeliveryDate: dispatchForm.expectedDeliveryDate,
+        },
+        user
+      );
 
-      billingService.saveInvoice({
-        id: String(order.id),
-        invoiceNo,
-        invoiceType: 'DISTRIBUTOR',
-        orderNo: order.orderNo,
-        dispatchNo: `DSP-DIST-${seq}`,
-        customerId: String(order.stockistId || order.distributorCode || ''),
-        stockistId: order.stockistId ? String(order.stockistId) : undefined,
-        customerName: order.distributorName || distInfo?.name || 'Distributor',
-        distributorName: order.distributorName || distInfo?.name || 'Distributor',
-        distributorCode: order.distributorCode || distInfo?.code || '',
-        date: todayStr,
-        dueDate: dueDateStr,
-        items: (order.items || []).map((it, idx) => ({
-          id: `${order.id}-item-${idx}`,
-          productId: it.productCode,
-          productCode: it.productCode,
-          productName: it.productName,
-          batchNo: 'BATCH-WH',
-          qty: it.quantity,
-          freeQty: 0,
-          ptr: it.ptr,
-          mrp: Math.round(it.ptr * 1.2 * 100) / 100,
-          discountPercent: it.scheme === '5% Off' ? 5 : 0,
-          gstPercent: 12,
-          total: Math.round(it.amount * 1.12 * 100) / 100,
-          stock: 9999,
-        })),
-        subTotal: Math.round((fin.subtotal - fin.schemeDiscount) * 100) / 100,
-        cgstTotal: Math.round((fin.gstAmount / 2) * 100) / 100,
-        sgstTotal: Math.round((fin.gstAmount / 2) * 100) / 100,
-        igstTotal: 0,
-        grandTotal: Math.round(fin.grandTotal * 100) / 100,
-        paymentMode: 'UPI',
-        status: 'Paid',
-      });
-
-      window.dispatchEvent(new Event('invoicesUpdated'));
-      window.dispatchEvent(new Event('retailerOrdersUpdated'));
       await reloadAll();
+      setDispatchOrder(null);
       setViewOrder(null);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Failed to generate distributor invoice.');
+      setDispatchError(err instanceof Error ? err.message : 'Failed to dispatch order.');
     } finally {
       setIsUpdating(false);
     }
@@ -330,15 +374,15 @@ export default function DistributorOrders() {
             <button onClick={() => setViewOrder(row)} className="text-slate-400 hover:text-[#163c78] transition-colors p-1" title="View">
               <Eye className="w-4 h-4" />
             </button>
-            {row.status === 'Approved' && row.paymentStatus === 'Paid' && !hasInv && (
+            {row.status === 'Approved' && row.paymentStatus === 'Paid' && (
               <button
                 type="button"
-                onClick={() => handleGenerateAndDispatchInvoice(row)}
+                onClick={() => openCreateDispatchModal(row)}
                 className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-[#163c78] hover:bg-[#0c1f3d] rounded-md transition-colors shadow-sm"
-                title="Generate Invoice"
+                title="Create Dispatch & Generate Invoice"
               >
-                <FileText className="w-3.5 h-3.5" />
-                Generate Invoice
+                <Truck className="w-3.5 h-3.5" />
+                Create Dispatch
               </button>
             )}
             {hasInv && (
@@ -659,17 +703,17 @@ export default function DistributorOrders() {
                   </p>
                   <p className="text-xs text-slate-500 mt-0.5">
                     {viewOrder.paymentStatus === 'Paid'
-                      ? 'You can now generate the tax invoice for this order.'
-                      : 'The distributor will complete payment via Pay Now before invoice generation / dispatch.'}
+                      ? 'Create dispatch to ship this order and automatically generate the Paid invoice.'
+                      : 'The distributor will complete payment via Pay Now before dispatch.'}
                   </p>
                 </div>
-                {viewOrder.paymentStatus === 'Paid' && !findInvoiceForOrder(viewOrder) && (
+                {viewOrder.paymentStatus === 'Paid' && (
                   <ActionButton
                     disabled={isUpdating}
-                    onClick={() => handleGenerateAndDispatchInvoice(viewOrder)}
-                    icon={<FileText className="w-4 h-4" />}
+                    onClick={() => openCreateDispatchModal(viewOrder)}
+                    icon={<Truck className="w-4 h-4" />}
                   >
-                    Generate Invoice
+                    Create Dispatch
                   </ActionButton>
                 )}
               </div>
@@ -691,38 +735,8 @@ export default function DistributorOrders() {
               <div>
                 <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-3">Approval Section</h3>
                 <div className="bg-slate-50 rounded-xl p-4 border border-slate-100 space-y-4">
-                  
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">Payment Type</label>
-                      <select
-                        value={paymentType}
-                        onChange={(e) => setPaymentType(e.target.value)}
-                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#163c78]/20 focus:border-[#163c78]"
-                      >
-                        <option value="UPI">UPI</option>
-                        <option value="Hand Cash">Hand Cash</option>
-                        <option value="Bank Transfer">Bank Transfer</option>
-                        <option value="Cheque">Cheque</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">Amount Paid (₹)</label>
-                      <input
-                        type="number"
-                        value={amountPaid}
-                        onChange={(e) => setAmountPaid(e.target.value ? Number(e.target.value) : '')}
-                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#163c78]/20 focus:border-[#163c78]"
-                        placeholder="Enter amount paid"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="flex justify-between p-3 bg-white border border-slate-200 rounded-lg">
-                    <span className="text-sm font-medium text-slate-600">Remaining Outstanding</span>
-                    <span className="text-sm font-bold text-rose-600">
-                      {formatCurrency(currentFinancials.grandTotal - (viewOrder.amountPaid || 0) - (Number(amountPaid) || 0))}
-                    </span>
+                  <div className="text-xs text-slate-600 bg-white border border-slate-200 rounded-lg p-3">
+                    Once approved, the order status changes to <strong>Approved</strong> and the distributor can complete payment via <strong>Pay Now</strong> before dispatch.
                   </div>
 
                   {actionError && (
@@ -748,6 +762,141 @@ export default function DistributorOrders() {
           </div>
         )}
       </Drawer>
+
+      {/* --- Create Dispatch Modal --- */}
+      {dispatchOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-100">
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-[#163c78]/10 text-[#163c78] flex items-center justify-center">
+                  <Truck className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-slate-900">Create Distributor Dispatch</h3>
+                  <p className="text-xs text-slate-500">Order {dispatchOrder.orderNo} · {dispatchOrder.distributorName}</p>
+                </div>
+              </div>
+              <button type="button" onClick={() => setDispatchOrder(null)} className="text-slate-400 hover:text-slate-600 p-1">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {dispatchError && (
+              <div className="mb-3 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs font-medium text-rose-700">
+                {dispatchError}
+              </div>
+            )}
+
+            <form onSubmit={handleConfirmDistributorDispatch} className="space-y-3 text-sm">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Dispatch No</label>
+                  <input value={dispatchForm.dispatchId} disabled className="w-full border border-slate-200 bg-slate-50 rounded-lg px-3 py-2 text-xs text-slate-600" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Dispatch Date *</label>
+                  <input
+                    type="date"
+                    required
+                    value={dispatchForm.dispatchDate}
+                    onChange={(e) => setDispatchForm({ ...dispatchForm, dispatchDate: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Source Warehouse</label>
+                {warehouses.length > 0 ? (
+                  <select
+                    value={dispatchForm.sourceWarehouse}
+                    onChange={(e) => {
+                      const wh = warehouses.find((w) => w.name === e.target.value);
+                      setDispatchForm({
+                        ...dispatchForm,
+                        sourceWarehouse: e.target.value,
+                        warehouseId: wh?.id ? Number(wh.id) : undefined,
+                      });
+                    }}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs bg-white"
+                  >
+                    {warehouses.map((wh) => (
+                      <option key={wh.id} value={wh.name}>{wh.name}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    value={dispatchForm.sourceWarehouse}
+                    onChange={(e) => setDispatchForm({ ...dispatchForm, sourceWarehouse: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs"
+                  />
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Transporter *</label>
+                  <input
+                    required
+                    value={dispatchForm.transporter}
+                    onChange={(e) => setDispatchForm({ ...dispatchForm, transporter: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">LR Number *</label>
+                  <input
+                    required
+                    value={dispatchForm.lrNumber}
+                    onChange={(e) => setDispatchForm({ ...dispatchForm, lrNumber: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Vehicle Number</label>
+                  <input
+                    placeholder="e.g. KA-01-AB-1234"
+                    value={dispatchForm.vehicleNumber}
+                    onChange={(e) => setDispatchForm({ ...dispatchForm, vehicleNumber: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Expected Delivery</label>
+                  <input
+                    type="date"
+                    value={dispatchForm.expectedDeliveryDate}
+                    onChange={(e) => setDispatchForm({ ...dispatchForm, expectedDeliveryDate: e.target.value })}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Remarks</label>
+                <input
+                  value={dispatchForm.remarks}
+                  onChange={(e) => setDispatchForm({ ...dispatchForm, remarks: e.target.value })}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
+                <ActionButton type="button" variant="secondary" onClick={() => setDispatchOrder(null)} disabled={isUpdating}>
+                  Cancel
+                </ActionButton>
+                <ActionButton type="submit" disabled={isUpdating} icon={<Truck className="w-4 h-4" />}>
+                  {isUpdating ? 'Dispatching...' : 'Confirm & Dispatch'}
+                </ActionButton>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
