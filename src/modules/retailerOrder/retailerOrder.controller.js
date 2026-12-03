@@ -394,6 +394,10 @@ const updateRetailerOrder = async (req, res) => {
       "FULFILLED",
       "REJECTED",
       "ON_HOLD",
+      "INVOICE GENERATED",
+      "INVOICED",
+      "DISPATCHED",
+      "DELIVERED",
     ]);
     if (
       isDistributorPurchaseOrder &&
@@ -404,6 +408,19 @@ const updateRetailerOrder = async (req, res) => {
         success: false,
         message: "Only Super Admin or authorized operations staff can approve distributor orders.",
       });
+    }
+
+    if (
+      isDistributorPurchaseOrder &&
+      ["DISPATCHED", "DELIVERED", "INVOICE GENERATED", "INVOICED", "FULFILLED"].includes(incomingStatusUpper)
+    ) {
+      const paymentStatusUpper = String(existing.paymentStatus || "UNPAID").trim().toUpperCase();
+      if (paymentStatusUpper !== "PAID") {
+        return res.status(400).json({
+          success: false,
+          message: "Distributor payment must be completed before dispatching or invoicing this order.",
+        });
+      }
     }
 
     const RETAILER_DISTRIBUTOR_ACTION_STATUSES = new Set([

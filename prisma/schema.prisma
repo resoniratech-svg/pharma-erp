@@ -391,6 +391,7 @@ model Stockist {
   retailers         Retailer[]
   retailerOrders    RetailerOrder[]
   distributorStocks DistributorStock[]
+  invoices          Invoice[]
   paymentCollections PaymentCollection[]
 }
 
@@ -424,7 +425,9 @@ model Retailer {
 model Invoice {
   companyId Int @default(1)
   id                 Int           @id @default(autoincrement())
-  retailerId         Int
+  retailerId         Int?
+  stockistId         Int?
+  invoiceType        String        @default("RETAILER")
   invoiceNumber      String        @unique
   invoiceDate        DateTime      @default(now())
   subTotal           Float
@@ -446,7 +449,8 @@ model Invoice {
   signedQrCode       String?
   outstandingAmount  Float         @default(0)
   creditNotes        CreditNote[]
-  retailer           Retailer      @relation(fields: [retailerId], references: [id])
+  retailer           Retailer?     @relation(fields: [retailerId], references: [id])
+  stockist           Stockist?     @relation(fields: [stockistId], references: [id])
   invoiceItems       InvoiceItem[]
   paymentCollections PaymentCollection[]
 }

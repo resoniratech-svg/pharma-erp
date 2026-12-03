@@ -306,8 +306,10 @@ function canAccessDispatch(scope, dispatch) {
 function canAccessInvoice(scope, invoice) {
   if (!invoice) return false;
   if (scope.isAdmin || scope.isOperationalStaff) return true;
+  const invType = String(invoice.invoiceType || invoice.jsonPayload?.invoiceType || '').toUpperCase();
   if (scope.isRetailer) {
     if (!scope.retailer) return false;
+    if (invType === "DISTRIBUTOR" || (!invoice.retailerId && invoice.stockistId)) return false;
     if (invoice.retailerId === scope.retailer.id) return true;
     const retCode = normalizeText(scope.retailer.code);
     if (retCode && (normalizeText(invoice.retailer?.code) === retCode || normalizeText(invoice.jsonPayload?.retailerCode) === retCode)) {
@@ -316,8 +318,11 @@ function canAccessInvoice(scope, invoice) {
     return false;
   }
   if (scope.isDistributor) {
+    if (scope.stockist && invoice.stockistId && invoice.stockistId === scope.stockist.id) return true;
     if (scope.stockist && invoice.retailer?.stockistId === scope.stockist.id) return true;
     const { names, codes } = getDistributorIdentitySet(scope);
+    if (invoice.stockist?.code && codes.has(normalizeText(invoice.stockist.code))) return true;
+    if (invoice.stockist?.name && names.has(normalizeText(invoice.stockist.name))) return true;
     const payloadBuyer = normalizeText(invoice.jsonPayload?.customerName || invoice.jsonPayload?.distributorName);
     const payloadCode = normalizeText(invoice.jsonPayload?.distributorCode);
     if (payloadBuyer && names.has(payloadBuyer)) return true;

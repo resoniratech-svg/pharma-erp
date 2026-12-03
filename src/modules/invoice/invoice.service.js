@@ -22,6 +22,8 @@ const buildJsonPayload = (data, existingPayload = null) => {
     "vehicleNo",
     "lrNumber",
     "packages",
+    "invoiceType",
+    "stockistId",
   ];
   let hasAny = Object.keys(base).length > 0;
   for (const key of fields) {
@@ -35,7 +37,8 @@ const buildJsonPayload = (data, existingPayload = null) => {
 
 const createInvoiceService = async (data) => {
   let retailerId = data.retailerId && !isNaN(parseInt(data.retailerId, 10)) ? parseInt(data.retailerId, 10) : null;
-  
+  let stockistId = data.stockistId && !isNaN(parseInt(data.stockistId, 10)) ? parseInt(data.stockistId, 10) : null;
+
   if (retailerId) {
     const exists = await prisma.retailer.findUnique({ where: { id: retailerId } });
     if (!exists) retailerId = null;
@@ -45,60 +48,91 @@ const createInvoiceService = async (data) => {
   if (data.orderNo) {
     linkedOrderForPayment = await prisma.retailerOrder.findFirst({
       where: { orderNumber: String(data.orderNo) },
-      select: { retailerId: true, paymentStatus: true, paymentMode: true },
+      select: { retailerId: true, stockistId: true, paymentStatus: true, paymentMode: true },
     });
     if (!retailerId && linkedOrderForPayment?.retailerId) {
       retailerId = linkedOrderForPayment.retailerId;
     }
+    if (!stockistId && !linkedOrderForPayment?.retailerId && linkedOrderForPayment?.stockistId) {
+      stockistId = linkedOrderForPayment.stockistId;
+    }
   }
 
-  if (!retailerId && data.retailerCode) {
-    const foundByCode = await prisma.retailer.findFirst({
-      where: { code: { equals: String(data.retailerCode), mode: 'insensitive' } }
-    });
-    if (foundByCode) retailerId = foundByCode.id;
-  }
+  const isDistributorInvoice = Boolean(
+    String(data.invoiceType || "").toUpperCase() === "DISTRIBUTOR" ||
+    (linkedOrderForPayment && linkedOrderForPayment.stockistId && !linkedOrderForPayment.retailerId) ||
+    (stockistId && !retailerId && !data.retailerCode)
+  );
+  const invoiceType = isDistributorInvoice ? "DISTRIBUTOR" : "RETAILER";
 
-  if (!retailerId && data.customerName) {
-    const found = await prisma.retailer.findFirst({
-      where: { name: { equals: data.customerName, mode: 'insensitive' } }
-    });
-    if (found) retailerId = found.id;
-  }
+  if (isDistributorInvoice) {
+    retailerId = null;
+    if (stockistId) {
+      const stExists = await prisma.stockist.findUnique({ where: { id: stockistId } });
+      if (!stExists) stockistId = null;
+    }
+    if (!stockistId && data.distributorCode) {
+      const byCode = await prisma.stockist.findFirst({
+        where: { code: { equals: String(data.distributorCode), mode: "insensitive" } },
+      });
+      if (byCode) stockistId = byCode.id;
+    }
+    if (!stockistId && (data.distributorName || data.customerName)) {
+      const nameVal = String(data.distributorName || data.customerName);
+      const byName = await prisma.stockist.findFirst({
+        where: { name: { equals: nameVal, mode: "insensitive" } },
+      });
+      if (byName) stockistId = byName.id;
+    }
+  } else {
+    if (!retailerId && data.retailerCode) {
+      const foundByCode = await prisma.retailer.findFirst({
+        where: { code: { equals: String(data.retailerCode), mode: 'insensitive' } }
+      });
+      if (foundByCode) retailerId = foundByCode.id;
+    }
 
-  if (!retailerId) {
-    let fallbackRetailer = await prisma.retailer.findFirst();
-    if (!fallbackRetailer) {
-      let stockist = await prisma.stockist.findFirst();
-      if (!stockist) {
-        stockist = await prisma.stockist.create({
+    if (!retailerId && data.customerName) {
+      const found = await prisma.retailer.findFirst({
+        where: { name: { equals: data.customerName, mode: 'insensitive' } }
+      });
+      if (found) retailerId = found.id;
+    }
+
+    if (!retailerId) {
+      let fallbackRetailer = await prisma.retailer.findFirst();
+      if (!fallbackRetailer) {
+        let stockist = await prisma.stockist.findFirst();
+        if (!stockist) {
+          stockist = await prisma.stockist.create({
+            data: {
+              name: "Default Stockist",
+              code: "STK-DEFAULT",
+              mobile: "9999999999"
+            }
+          });
+        }
+        fallbackRetailer = await prisma.retailer.create({
           data: {
-            name: "Default Stockist",
-            code: "STK-DEFAULT",
-            mobile: "9999999999"
+            stockistId: stockist.id,
+            name: data.customerName || "Default Retailer",
+            code: `RET-${Date.now()}`,
+            mobile: "9999999999",
+            address: "Main Store"
           }
         });
       }
-      fallbackRetailer = await prisma.retailer.create({
-        data: {
-          stockistId: stockist.id,
-          name: data.customerName || "Default Retailer",
-          code: `RET-${Date.now()}`,
-          mobile: "9999999999",
-          address: "Main Store"
-        }
-      });
+      retailerId = fallbackRetailer.id;
     }
-    retailerId = fallbackRetailer.id;
   }
 
-  let invoiceNumber = data.invoiceNumber || data.invoiceNo || `GST-${Date.now()}`;
+  let invoiceNumber = data.invoiceNumber || data.invoiceNo || (isDistributorInvoice ? `DIST-INV-${Date.now()}` : `GST-${Date.now()}`);
   const existingInv = await prisma.invoice.findUnique({ where: { invoiceNumber } });
   const existingOrderNo = existingInv?.jsonPayload && typeof existingInv.jsonPayload === "object"
     ? existingInv.jsonPayload.orderNo
     : null;
 
-  const jsonPayload = buildJsonPayload(data, existingInv?.jsonPayload);
+  const jsonPayload = buildJsonPayload({ ...data, invoiceType, stockistId }, existingInv?.jsonPayload);
 
   const isOrderPaid = String(linkedOrderForPayment?.paymentStatus || "").toUpperCase() === "PAID";
   const resolvedInvoiceStatus = isOrderPaid ? "PAID" : (data.status || "PENDING");
@@ -108,6 +142,8 @@ const createInvoiceService = async (data) => {
     if (!data.orderNo || !existingOrderNo || existingOrderNo === data.orderNo) {
       return repository.updateInvoiceRepo(existingInv.id, {
         retailerId,
+        stockistId,
+        invoiceType,
         subTotal: Number(data.subTotal || 0),
         gstAmount: Number(data.gstAmount || 0),
         totalAmount: totalAmt,
@@ -121,7 +157,9 @@ const createInvoiceService = async (data) => {
 
   const payload = {
     invoiceNumber,
-    retailerId: retailerId,
+    retailerId,
+    stockistId,
+    invoiceType,
     subTotal: Number(data.subTotal || 0),
     gstAmount: Number(data.gstAmount || 0),
     totalAmount: totalAmt,

@@ -191,9 +191,12 @@ const createPaymentCollection = async (req, res) => {
     const result = await prisma.$transaction(async (tx) => {
       // If paying against an order, also settle any matching existing invoice in DB
       let linkedInvoice = invoice;
-      if (!linkedInvoice && retailerOrder && (retailerOrder.retailerId || targetRetailerId)) {
+      if (!linkedInvoice && retailerOrder && (retailerOrder.retailerId || targetRetailerId || retailerOrder.stockistId)) {
+        const whereClause = retailerOrder.retailerId || targetRetailerId
+          ? { retailerId: retailerOrder.retailerId || targetRetailerId }
+          : { stockistId: retailerOrder.stockistId };
         const candidateInvoices = await tx.invoice.findMany({
-          where: { retailerId: retailerOrder.retailerId || targetRetailerId },
+          where: whereClause,
           orderBy: { id: "desc" },
         });
         linkedInvoice =

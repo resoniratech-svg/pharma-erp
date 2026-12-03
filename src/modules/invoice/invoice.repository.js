@@ -8,6 +8,7 @@ const createInvoiceRepo =
       data,
       include: {
         retailer: true,
+        stockist: true,
         invoiceItems: true,
       },
     });
@@ -21,6 +22,7 @@ const getInvoicesRepo =
       orderBy: { id: 'desc' },
       include: {
         retailer: true,
+        stockist: true,
         invoiceItems: {
           include: {
             product: true,
@@ -39,6 +41,7 @@ const getInvoiceByIdRepo =
 
       include: {
         retailer: true,
+        stockist: true,
 
         invoiceItems: {
           include: {
@@ -56,6 +59,11 @@ const updateInvoiceRepo =
     return prisma.invoice.update({
       where: { id },
       data,
+      include: {
+        retailer: true,
+        stockist: true,
+        invoiceItems: true,
+      },
     });
 
   };
