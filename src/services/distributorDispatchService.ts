@@ -1,6 +1,7 @@
 import { orderService } from './orderService';
 import { inventoryService } from './inventoryService';
 import activityLogService from './activityLogService';
+import { calculateOrderPricing } from '../utils/orderPricing';
 
 export interface DispatchTrackingRecord {
   id: string;
@@ -164,9 +165,16 @@ export const distributorDispatchService = {
     if (orderData && orderData.id) {
       import('./billingService').then(({ billingService }) => {
         const seq = String(orderId || orderData.id).replace(/[^0-9]/g, '').slice(-6) || String(orderData.id);
-        const gross = (products || []).reduce((sum: number, p: any) => sum + Number(p.dispatchQty || 0) * Number(p.rate || p.ptr || 0), 0);
-        const gstAmt = Math.round(gross * 0.12 * 100) / 100;
-        const netTotal = Math.round((gross + gstAmt) * 100) / 100;
+        const pricing = calculateOrderPricing(
+          (products || []).map((p: any) => ({
+            quantity: Number(p.dispatchQty || 0),
+            rate: Number(p.rate || p.ptr || 0),
+            scheme: p.scheme,
+          }))
+        );
+        const gross = pricing.afterDiscount;
+        const gstAmt = pricing.gstAmount;
+        const netTotal = pricing.netAmount;
         billingService.saveInvoice({
           id: String(orderData.id),
           invoiceNo: `DIST-INV-${new Date().getFullYear()}-${seq}`,
@@ -180,21 +188,27 @@ export const distributorDispatchService = {
           distributorCode: distributorCode || '',
           date: new Date().toISOString().split('T')[0],
           dueDate: new Date(Date.now() + 15 * 86400000).toISOString().split('T')[0],
-          items: (products || []).map((p: any, idx: number) => ({
-            id: `${orderData.id}-${idx}`,
-            productId: p.productCode || p.productName,
-            productCode: p.productCode || 'PRD',
-            productName: p.productName || 'Product',
-            batchNo: p.batchNo || '-',
-            qty: Number(p.dispatchQty || 0),
-            freeQty: 0,
-            ptr: Number(p.rate || p.ptr || 0),
-            mrp: Math.round(Number(p.rate || p.ptr || 0) * 1.2 * 100) / 100,
-            discountPercent: 0,
-            gstPercent: 12,
-            total: Math.round(Number(p.dispatchQty || 0) * Number(p.rate || p.ptr || 0) * 1.12 * 100) / 100,
-            stock: 9999,
-          })),
+          items: (products || []).map((p: any, idx: number) => {
+            const qty = Number(p.dispatchQty || 0);
+            const ptr = Number(p.rate || p.ptr || 0);
+            const discountPercent = p.scheme === '5% Off' ? 5 : 0;
+            const discounted = qty * ptr * (1 - discountPercent / 100);
+            return {
+              id: `${orderData.id}-${idx}`,
+              productId: p.productCode || p.productName,
+              productCode: p.productCode || 'PRD',
+              productName: p.productName || 'Product',
+              batchNo: p.batchNo || '-',
+              qty,
+              freeQty: 0,
+              ptr,
+              mrp: Math.round(ptr * 1.2 * 100) / 100,
+              discountPercent,
+              gstPercent: 12,
+              total: Math.round(discounted * 1.12 * 100) / 100,
+              stock: 9999,
+            };
+          }),
           subTotal: gross,
           cgstTotal: gstAmt / 2,
           sgstTotal: gstAmt / 2,

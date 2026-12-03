@@ -33,6 +33,7 @@ import { distributorMasterService } from '../../services/distributorMasterServic
 import { productService } from '../../services/productService';
 import { batchService } from '../../services/batchService';
 import authService from '../../services/authService';
+import { calculateOrderPricing } from '../../utils/orderPricing';
 
 
 const formatDate = (dateString: string) => {
@@ -60,6 +61,7 @@ interface OrderProduct {
   dispatchQty: number;
   orderedQty?: number;
   rate?: number;
+  scheme?: string;
   batchAllocations?: BatchAllocation[];
 }
 
@@ -648,7 +650,7 @@ export default function DispatchManagement() {
     
     if (dispatchType === 'Distributor Order' && selectedReference) {
       const whId = String(wh.id);
-      const groupedOrderItems = new Map<string, { productCode?: string; productName: string; quantity: number; rate?: number }>();
+      const groupedOrderItems = new Map<string, { productCode?: string; productName: string; quantity: number; rate?: number; scheme?: string }>();
 
       (selectedReference.items || []).forEach((p: any) => {
         const key = (p.productCode || p.productName || p.product || '').trim().toLowerCase();
@@ -659,6 +661,7 @@ export default function DispatchManagement() {
             productName: p.productName || p.product || p.productCode || 'Product',
             quantity: Number(p.quantity) || 0,
             rate: Number(p.ptr ?? p.rate) || 0,
+            scheme: p.scheme || '',
           });
         } else {
           existing.quantity += Number(p.quantity) || 0;
@@ -690,6 +693,7 @@ export default function DispatchManagement() {
           dispatchQty,
           orderedQty: p.quantity,
           rate: resolveProductRate(pCode, pName, p.rate || inv[0]?.ptr),
+          scheme: p.scheme || '',
           batchAllocations: allocations,
         });
       });
@@ -733,13 +737,23 @@ export default function DispatchManagement() {
   const autoCalculatedSummary = useMemo(() => {
     const totalItems = newProducts.length;
     const totalQuantity = newProducts.reduce((acc, curr) => acc + (Number(curr.dispatchQty) || 0), 0);
-    const itemsValue = newProducts.reduce(
-      (acc, curr) => acc + ((Number(curr.dispatchQty) || 0) * (Number(curr.rate) || 0)),
-      0
+    const pricing = calculateOrderPricing(
+      newProducts.map((curr) => ({
+        quantity: Number(curr.dispatchQty) || 0,
+        rate: Number(curr.rate) || 0,
+        scheme: curr.scheme,
+      }))
     );
     const transportCharges = Math.max(0, parseFloat(newTransportCharges) || 0);
-    const totalValue = itemsValue + transportCharges;
-    return { totalItems, totalQuantity, itemsValue, transportCharges, totalValue };
+    const totalValue = Math.round((pricing.netAmount + transportCharges) * 100) / 100;
+    return {
+      totalItems,
+      totalQuantity,
+      itemsValue: pricing.afterDiscount,
+      gstAmount: pricing.gstAmount,
+      transportCharges,
+      totalValue,
+    };
   }, [newProducts, newTransportCharges]);
 
   const filteredData = useMemo(() => {
@@ -1286,18 +1300,24 @@ export default function DispatchManagement() {
                 <DrawerField label="Total Items" value={selectedDispatch.totalItems} />
                 <DrawerField label="Total Quantity" value={<span className="font-semibold text-slate-900">{selectedDispatch.totalQuantity}</span>} />
                 {(() => {
-                  const itemsSubtotal = (selectedDispatch.products || []).reduce((sum: number, p: any) => {
-                    const qty = Number(p.dispatchQty ?? p.quantity ?? p.qty ?? 0);
-                    const rate = resolveProductRate(p.productCode, p.productName, p.rate ?? p.ptr);
-                    return sum + qty * rate;
-                  }, 0);
+                  const pricing = calculateOrderPricing(
+                    (selectedDispatch.products || []).map((p: any) => ({
+                      quantity: Number(p.dispatchQty ?? p.quantity ?? p.qty ?? 0),
+                      rate: resolveProductRate(p.productCode, p.productName, p.rate ?? p.ptr),
+                      scheme: p.scheme,
+                    }))
+                  );
                   const transportAmt = Number(selectedDispatch.transportCharges) || 0;
-                  const computedTotal = itemsSubtotal + transportAmt;
+                  const computedTotal = Math.round((pricing.netAmount + transportAmt) * 100) / 100;
                   return (
                     <>
                       <DrawerField
                         label="Items Subtotal"
-                        value={`₹${itemsSubtotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                        value={`₹${pricing.afterDiscount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                      />
+                      <DrawerField
+                        label="GST (12%)"
+                        value={`₹${pricing.gstAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                       />
                       <DrawerField
                         label="Transport Charges"
@@ -1712,6 +1732,7 @@ export default function DispatchManagement() {
                         <tr className="bg-slate-50/80 text-xs text-slate-600 border-t border-slate-100">
                           <td colSpan={4} className="py-2 px-3 text-right">
                             Items: <span className="font-medium text-slate-800">₹{autoCalculatedSummary.itemsValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                            {' '}+ GST (12%): <span className="font-medium text-slate-800">₹{autoCalculatedSummary.gstAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                             {autoCalculatedSummary.transportCharges > 0 && (
                               <> + Transport: <span className="font-medium text-slate-800">₹{autoCalculatedSummary.transportCharges.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span></>
                             )}
@@ -1979,11 +2000,10 @@ export default function DispatchManagement() {
                     <span className="text-lg font-bold text-violet-700">
                       ₹{autoCalculatedSummary.totalValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
-                    {autoCalculatedSummary.transportCharges > 0 && (
-                      <span className="text-xs text-slate-500 font-medium">
-                        (Items: ₹{autoCalculatedSummary.itemsValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} + Transport: ₹{autoCalculatedSummary.transportCharges.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
-                      </span>
-                    )}
+                    <span className="text-xs text-slate-500 font-medium">
+                      (Items: ₹{autoCalculatedSummary.itemsValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} + GST: ₹{autoCalculatedSummary.gstAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      {autoCalculatedSummary.transportCharges > 0 ? ` + Transport: ₹${autoCalculatedSummary.transportCharges.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : ''})
+                    </span>
                   </div>
                 </div>
               </div>
