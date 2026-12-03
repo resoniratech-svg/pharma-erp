@@ -16,7 +16,6 @@ import { type Column } from './components/shared';
 import { validateCheckIn } from '../../utils/attendanceValidation';
 
 import { productService, type Product } from '../../services/productService';
-import { retailerService, type RetailerRecord } from '../../services/retailerService';
 import { chemistService, type ChemistRecord } from '../../services/chemistService';
 import { distributorMasterService, type DistributorMasterRecord } from '../../services/distributorMasterService';
 import { retailerOrderService } from '../../services/retailerOrderService';
@@ -41,7 +40,6 @@ export interface OrderData {
 export default function OrderBooking() {
   const [orders, setOrders] = useState<OrderData[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
-  const [retailers, setRetailers] = useState<RetailerRecord[]>([]);
   const [chemists, setChemists] = useState<ChemistRecord[]>([]);
   const [distributors, setDistributors] = useState<DistributorMasterRecord[]>([]);
   const [loading, setLoading] = useState(false);
@@ -118,16 +116,14 @@ export default function OrderBooking() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [loadedProducts, loadedRetailers, loadedChemists, loadedDistributors, loadedOrders] = await Promise.all([
+      const [loadedProducts, loadedChemists, loadedDistributors, loadedOrders] = await Promise.all([
         productService.loadProducts(),
-        retailerService.getRetailers(),
         chemistService.getChemists(),
         distributorMasterService.load(),
         retailerOrderService.getRetailerOrders(),
       ]);
 
       setProducts(loadedProducts);
-      setRetailers(loadedRetailers);
       setChemists(loadedChemists);
       setDistributors(loadedDistributors);
 
@@ -167,21 +163,16 @@ export default function OrderBooking() {
     }
   }, [customerType, editingOrderId]);
 
-  // Handle customer selection from master lists
+  // Handle chemist selection from master list
   const handleSelectCustomer = (customerIdStr: string) => {
     setSelectedCustomerId(customerIdStr);
-    if (customerType === 'Chemist') {
-      const chem = chemists.find(c => String(c.id) === customerIdStr);
-      if (chem) {
-        setCustomerName(chem.name);
-        setCustomerMobile(chem.mobile || '');
-      }
+    const chem = chemists.find(c => String(c.id) === customerIdStr);
+    if (chem) {
+      setCustomerName(chem.name);
+      setCustomerMobile(chem.mobile || '');
     } else {
-      const ret = retailers.find(r => String(r.id) === customerIdStr);
-      if (ret) {
-        setCustomerName(ret.name);
-        setCustomerMobile(ret.mobile || '');
-      }
+      setCustomerName('');
+      setCustomerMobile('');
     }
   };
 
@@ -202,6 +193,7 @@ export default function OrderBooking() {
 
   const resetForm = () => {
     setEditingOrderId(null);
+    setCustomerType('Chemist');
     setSelectedCustomerId('');
     setCustomerName('');
     setCustomerMobile('');
@@ -246,6 +238,7 @@ export default function OrderBooking() {
       } else {
         const orderPayload: any = {
           totalAmount: Number(totalAmount),
+          chemistId: Number(selectedCustomerId),
           orderItems: [
             {
               productId: Number(selectedProductId),
@@ -255,16 +248,6 @@ export default function OrderBooking() {
             },
           ],
         };
-
-        if (customerType === 'Chemist') {
-          orderPayload.chemistId = Number(selectedCustomerId);
-        } else if (customerType === 'Retailer') {
-          orderPayload.retailerId = Number(selectedCustomerId);
-        } else if (customerType === 'Hospital') {
-          orderPayload.hospitalId = Number(selectedCustomerId);
-        } else if (customerType === 'Stockist') {
-          orderPayload.stockistId = Number(selectedCustomerId);
-        }
 
         await retailerOrderService.addRetailerOrder(orderPayload);
         alert('✅ Order booked successfully in database!');
@@ -486,7 +469,7 @@ export default function OrderBooking() {
     <div className="animate-in fade-in duration-500">
       <PageHeader
         title="Order Booking"
-        subtitle="Manage and book orders for Chemists, Retailers, and Distributors."
+        subtitle="Manage and book orders for Chemists and forward to Distributors."
         actions={
           <div className="flex items-center gap-3">
             {/* EXPORT DROPDOWN */}
@@ -570,46 +553,27 @@ export default function OrderBooking() {
         <form onSubmit={(e) => e.preventDefault()} className="space-y-4 pb-8">
           <div>
             <label className="block text-sm font-semibold text-slate-700 mb-1">Customer Type *</label>
-            <div className="flex gap-2">
-              {['Chemist', 'Retailer'].map((type) => (
-                <button
-                  key={type}
-                  type="button"
-                  onClick={() => setCustomerType(type)}
-                  className={`flex-1 py-2 text-sm font-medium rounded-lg border transition-colors ${
-                    customerType === type
-                      ? 'bg-[#163c78] text-white border-[#163c78]'
-                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                  }`}
-                >
-                  {type}
-                </button>
-              ))}
+            <div className="flex">
+              <div className="w-full py-2 px-3 text-sm font-medium rounded-lg border bg-[#163c78] text-white border-[#163c78] text-center">
+                Chemist
+              </div>
             </div>
           </div>
 
           <div>
-            <label className="block text-sm font-semibold text-slate-700 mb-1">Select Customer *</label>
+            <label className="block text-sm font-semibold text-slate-700 mb-1">Select Chemist *</label>
             <select
               value={selectedCustomerId}
               onChange={(e) => handleSelectCustomer(e.target.value)}
               disabled={!!editingOrderId}
               className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white focus:outline-none focus:border-violet-500 cursor-pointer disabled:bg-slate-100"
             >
-              <option value="">-- Choose Customer --</option>
-              {customerType === 'Chemist' ? (
-                chemists.map((c) => (
-                  <option key={c.id} value={String(c.id)}>
-                    {c.name} {c.territory ? `(${c.territory})` : ''}
-                  </option>
-                ))
-              ) : (
-                retailers.map((r) => (
-                  <option key={r.id} value={String(r.id)}>
-                    {r.name}
-                  </option>
-                ))
-              )}
+              <option value="">-- Choose Chemist --</option>
+              {chemists.map((c) => (
+                <option key={c.id} value={String(c.id)}>
+                  {c.name} {c.territory ? `(${c.territory})` : ''}
+                </option>
+              ))}
             </select>
           </div>
 
