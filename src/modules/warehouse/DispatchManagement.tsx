@@ -475,15 +475,82 @@ export default function DispatchManagement() {
     setNewProducts(aggregateProductsByName(mapped));
   }, []);
 
+  const applyDistributorOrderPrefill = useCallback((record: any, warehouseList?: any[]) => {
+    if (!record) return;
+    const pool =
+      warehouseList && warehouseList.length > 0
+        ? warehouseList
+        : warehouses.length > 0
+          ? warehouses
+          : warehouseService.getAll().filter((w: any) => w.status === 'Active');
+
+    const matchedDist = distributorMasterService.getAll().find(
+      (d: any) =>
+        (record.distributorCode && d.code === record.distributorCode) ||
+        (record.distributorName && d.name?.toLowerCase() === record.distributorName.toLowerCase())
+    );
+    setSelectedReference(record);
+    setShowReferenceDropdown(false);
+    setReferenceSearch(record.orderNo || '');
+    setNewOrder(record.orderNo || '');
+    setNewWarehouse('');
+    setNewCustomer(record.distributorName || '');
+    setDispatchAddress(record.deliveryLocation || matchedDist?.address || '');
+    setNewProducts([]);
+
+    if (record.expectedDeliveryDate) {
+      let formatted = record.expectedDeliveryDate;
+      if (record.expectedDeliveryDate.includes('-')) {
+        const parts = record.expectedDeliveryDate.split('-');
+        if (parts.length === 3 && parts[2].length === 4) {
+          formatted = `${parts[2]}-${parts[1]}-${parts[0]}`;
+        }
+      }
+      setNewExpectedDeliveryDate(formatted);
+    } else {
+      setNewExpectedDeliveryDate('');
+    }
+
+    const orderProducts = record.items || [];
+    const validWarehouses = pool.filter((wh: any) =>
+      orderProducts.every((p: any) => {
+        const productStock = inventoryService
+          .getByProduct(p.productCode)
+          .filter((i) => i.warehouseId === wh.id && i.availableQty > 0);
+        const totalAvailable = productStock.reduce((sum, item) => sum + item.availableQty, 0);
+        return totalAvailable > 0;
+      })
+    );
+    setEligibleWarehouses(validWarehouses.length > 0 ? validWarehouses : pool);
+  }, [warehouses]);
+
   useEffect(() => {
-    const state = location.state as { fromOutward?: boolean; outwardRecord?: any } | null;
+    const state = location.state as {
+      fromOutward?: boolean;
+      outwardRecord?: any;
+      fromDistributorOrder?: boolean;
+      distributorOrder?: any;
+    } | null;
     if (state?.fromOutward && state?.outwardRecord) {
       setDispatchType('Outward Stock');
       applyOutwardPrefill(state.outwardRecord);
       setShowCreateModal(true);
       navigate(location.pathname, { replace: true, state: null });
+    } else if (state?.fromDistributorOrder && state?.distributorOrder) {
+      setActiveQueueTab('ready');
+      resetCreateForm();
+      setDispatchType('Distributor Order');
+      applyDistributorOrderPrefill(state.distributorOrder);
+      setShowCreateModal(true);
+      navigate(location.pathname, { replace: true, state: null });
     }
-  }, [location.state, location.pathname, navigate, applyOutwardPrefill]);
+  }, [location.state, location.pathname, navigate, applyOutwardPrefill, applyDistributorOrderPrefill, resetCreateForm]);
+
+  useEffect(() => {
+    if (dispatchType === 'Distributor Order' && selectedReference && warehouses.length > 0 && eligibleWarehouses.length === 0) {
+      setEligibleWarehouses(warehouses);
+    }
+  }, [dispatchType, selectedReference, warehouses, eligibleWarehouses.length]);
 
   const handleDispatchTypeChange = (val: string) => {
     setDispatchType(val);
@@ -568,42 +635,7 @@ export default function DispatchManagement() {
         }
       }
     } else if (dispatchType === 'Distributor Order') {
-      const matchedDist = distributorMasterService.getAll().find(
-        (d: any) =>
-          (record.distributorCode && d.code === record.distributorCode) ||
-          (record.distributorName && d.name?.toLowerCase() === record.distributorName.toLowerCase())
-      );
-      setReferenceSearch(record.orderNo);
-      setNewOrder(record.orderNo);
-      setNewWarehouse('');
-      setNewCustomer(record.distributorName);
-      setDispatchAddress(record.deliveryLocation || matchedDist?.address || '');
-      setNewProducts([]);
-
-      if (record.expectedDeliveryDate) {
-        let formatted = record.expectedDeliveryDate;
-        if (record.expectedDeliveryDate.includes('-')) {
-          const parts = record.expectedDeliveryDate.split('-');
-          if (parts.length === 3 && parts[2].length === 4) {
-            formatted = `${parts[2]}-${parts[1]}-${parts[0]}`;
-          }
-        }
-        setNewExpectedDeliveryDate(formatted);
-      } else {
-        setNewExpectedDeliveryDate('');
-      }
-      
-      const orderProducts = record.items || [];
-      const validWarehouses = warehouses.filter(wh => {
-        return orderProducts.every((p: any) => {
-          const productStock = inventoryService.getByProduct(p.productCode)
-            .filter(i => i.warehouseId === wh.id && i.availableQty > 0);
-          const totalAvailable = productStock.reduce((sum, item) => sum + item.availableQty, 0);
-          return totalAvailable > 0;
-        });
-      });
-
-      setEligibleWarehouses(validWarehouses.length > 0 ? validWarehouses : warehouses);
+      applyDistributorOrderPrefill(record);
     } else {
       applyOutwardPrefill(record);
     }
@@ -1034,29 +1066,24 @@ export default function DispatchManagement() {
         title="Dispatch Management"
         subtitle="Manage pick, pack, and ship operations."
         actions={
-          <>
-            <div className="relative inline-block text-left" ref={exportMenuRef}>
-              <ActionButton 
-                variant="secondary" 
-                icon={<Download className="w-4 h-4" />}
-                onClick={() => setShowExportMenu(!showExportMenu)}
-              >
-                Export List
-                <ChevronDown className="w-3 h-3 ml-1" />
-              </ActionButton>
-              {showExportMenu && (
-                <div className="absolute right-0 mt-2 w-48 rounded-md shadow-lg bg-white ring-1 ring-black ring-opacity-5 z-50">
-                  <div className="py-1" role="menu" aria-orientation="vertical">
-                    <button onClick={handleExportExcel} className="block w-full text-left px-4 py-2 text-sm text-slate-700 hover:bg-slate-100">Export as Excel (.xlsx)</button>
-                    <button onClick={handleExportCSV} className="block w-full text-left px-4 py-2 text-sm text-slate-700 hover:bg-slate-100">Export as CSV (.csv)</button>
-                  </div>
-                </div>
-              )}
-            </div>
-            <ActionButton icon={<Plus className="w-4 h-4" />} onClick={() => { resetCreateForm(); setShowCreateModal(true); }}>
-              New Dispatch
+          <div className="relative inline-block text-left" ref={exportMenuRef}>
+            <ActionButton 
+              variant="secondary" 
+              icon={<Download className="w-4 h-4" />}
+              onClick={() => setShowExportMenu(!showExportMenu)}
+            >
+              Export List
+              <ChevronDown className="w-3 h-3 ml-1" />
             </ActionButton>
-          </>
+            {showExportMenu && (
+              <div className="absolute right-0 mt-2 w-48 rounded-md shadow-lg bg-white ring-1 ring-black ring-opacity-5 z-50">
+                <div className="py-1" role="menu" aria-orientation="vertical">
+                  <button onClick={handleExportExcel} className="block w-full text-left px-4 py-2 text-sm text-slate-700 hover:bg-slate-100">Export as Excel (.xlsx)</button>
+                  <button onClick={handleExportCSV} className="block w-full text-left px-4 py-2 text-sm text-slate-700 hover:bg-slate-100">Export as CSV (.csv)</button>
+                </div>
+              </div>
+            )}
+          </div>
         }
       />
 
@@ -1105,15 +1132,8 @@ export default function DispatchManagement() {
                       onClick={() => {
                         resetCreateForm();
                         setDispatchType('Distributor Order');
+                        applyDistributorOrderPrefill(row);
                         setShowCreateModal(true);
-                        setTimeout(() => {
-                          setSelectedReference(row);
-                          setReferenceSearch(row.orderNo);
-                          setNewOrder(row.orderNo);
-                          setNewCustomer(row.distributorName);
-                          setDispatchAddress(row.deliveryLocation || '');
-                          setEligibleWarehouses(warehouses);
-                        }, 0);
                       }}
                     >
                       Create Dispatch

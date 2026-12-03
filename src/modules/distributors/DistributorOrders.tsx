@@ -1,11 +1,9 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Eye, CheckCircle, XCircle, PauseCircle, Clock, CheckCircle2, IndianRupee, Download, Truck, X } from 'lucide-react';
+import { useNavigate } from 'react-router';
+import { Eye, CheckCircle, XCircle, PauseCircle, Clock, CheckCircle2, IndianRupee, Download, Truck } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import { applyInvoiceTemplate } from '../../documents/templates/InvoiceTemplate';
 import { billingService, type GSTInvoice } from '../../services/billingService';
-import { distributorDispatchService } from '../../services/distributorDispatchService';
-import { warehouseService } from '../../services/warehouseService';
-import authService from '../../services/authService';
 import { calculateOrderPricing } from '../../utils/orderPricing';
 import {
   PageHeader,
@@ -93,39 +91,23 @@ const parseOrderDate = (dStr: string) => {
 };
 
 export default function DistributorOrders() {
+  const navigate = useNavigate();
   const [orders, setOrders] = useState<OrderData[]>([]);
   const [billingInvoices, setBillingInvoices] = useState<GSTInvoice[]>(() => billingService.getInvoices());
   const [outstandingRecords, setOutstandingRecords] = useState<OutstandingRecord[]>([]);
   const [actionError, setActionError] = useState<string | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
 
-  const [dispatchOrder, setDispatchOrder] = useState<OrderData | null>(null);
-  const [warehouses, setWarehouses] = useState<any[]>(() => warehouseService.getAll().filter((w: any) => w.status === 'Active'));
-  const [dispatchForm, setDispatchForm] = useState({
-    dispatchId: '',
-    dispatchDate: new Date().toISOString().split('T')[0],
-    sourceWarehouse: 'Main Warehouse',
-    warehouseId: undefined as number | undefined,
-    transporter: 'Express Logistics',
-    vehicleNumber: '',
-    lrNumber: '',
-    expectedDeliveryDate: '',
-    remarks: '',
-  });
-  const [dispatchError, setDispatchError] = useState('');
-
   const reloadAll = async () => {
-    const [, loadedOrders, loadedInvs, loadedWhs] = await Promise.all([
+    const [, loadedOrders, loadedInvs] = await Promise.all([
       inventoryService.loadInventory().catch(() => []),
       orderService.loadOrders(),
       billingService.loadInvoices().catch(() => billingService.getInvoices()),
-      warehouseService.loadWarehouses?.().catch(() => warehouseService.getAll()) ?? Promise.resolve(warehouseService.getAll()),
     ]);
     const nonDraft = loadedOrders.filter((o: any) => o.status !== 'Draft' && o.isDistributorOrder !== false);
     nonDraft.sort((a: any, b: any) => parseOrderDate(b.date) - parseOrderDate(a.date));
     setOrders(nonDraft);
     if (Array.isArray(loadedInvs)) setBillingInvoices(loadedInvs);
-    if (Array.isArray(loadedWhs)) setWarehouses(loadedWhs.filter((w: any) => w.status === 'Active'));
   };
 
   useEffect(() => {
@@ -210,101 +192,14 @@ export default function DistributorOrders() {
         (inv.invoiceType === 'DISTRIBUTOR' && String(inv.id) === String(row.id))
     );
 
-  const openCreateDispatchModal = (order: OrderData) => {
+  const handleRedirectToDispatch = (order: OrderData) => {
     if (order.paymentStatus !== 'Paid') {
       setActionError('Distributor must complete payment before dispatching this order.');
       return;
     }
-    const ts = Date.now().toString().slice(-6);
-    const defaultWh = warehouses[0];
-    let expDate = '';
-    if (order.expectedDeliveryDate && /^\d{2}-\d{2}-\d{4}$/.test(order.expectedDeliveryDate)) {
-      const [d, m, y] = order.expectedDeliveryDate.split('-');
-      expDate = `${y}-${m}-${d}`;
-    } else if (order.expectedDeliveryDate && /^\d{4}-\d{2}-\d{2}$/.test(order.expectedDeliveryDate)) {
-      expDate = order.expectedDeliveryDate;
-    }
-    setDispatchForm({
-      dispatchId: `DSP-DIST-${ts}`,
-      dispatchDate: new Date().toISOString().split('T')[0],
-      sourceWarehouse: defaultWh?.name || 'Central Warehouse',
-      warehouseId: defaultWh?.id ? Number(defaultWh.id) : undefined,
-      transporter: 'Express Logistics',
-      vehicleNumber: '',
-      lrNumber: `LR-${ts}`,
-      expectedDeliveryDate: expDate || new Date(Date.now() + 3 * 86400000).toISOString().split('T')[0],
-      remarks: `Dispatch for ${order.orderNo}`,
+    navigate('/workspace/warehouse/dispatch', {
+      state: { fromDistributorOrder: true, distributorOrder: order },
     });
-    setDispatchError('');
-    setDispatchOrder(order);
-  };
-
-  const handleConfirmDistributorDispatch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!dispatchOrder || isUpdating) return;
-    if (!dispatchForm.transporter.trim()) {
-      setDispatchError('Transporter name is required.');
-      return;
-    }
-    if (!dispatchForm.lrNumber.trim()) {
-      setDispatchError('LR Number is required.');
-      return;
-    }
-    setDispatchError('');
-    setIsUpdating(true);
-    try {
-      const user = authService.getCurrentUser() || { fullName: 'Super Admin' };
-      const fin = getFinancialSummary(dispatchOrder.items);
-      const products = (dispatchOrder.items || []).map((it) => ({
-        productCode: it.productCode,
-        productName: it.productName,
-        batchNo: 'BATCH-WH',
-        availableQty: it.quantity,
-        dispatchQty: it.quantity,
-        orderedQty: it.quantity,
-        rate: it.ptr,
-      }));
-      const totalQty = products.reduce((s, p) => s + Number(p.dispatchQty || 0), 0);
-
-      await distributorDispatchService.processDispatch(
-        {
-          dispatchId: dispatchForm.dispatchId,
-          date: dispatchForm.dispatchDate,
-          dispatchType: 'Distributor Order',
-          orderId: dispatchOrder.orderNo,
-          client: dispatchOrder.distributorName,
-          distributorId: dispatchOrder.stockistId || dispatchOrder.distributorCode,
-          distributorCode: dispatchOrder.distributorCode,
-          distributorName: dispatchOrder.distributorName,
-          sourceWarehouse: dispatchForm.sourceWarehouse,
-          warehouseId: dispatchForm.warehouseId,
-          products,
-          transporter: dispatchForm.transporter.trim(),
-          lrNumber: dispatchForm.lrNumber.trim(),
-          vehicleNumber: dispatchForm.vehicleNumber.trim() || '-',
-          driverName: '',
-          driverMobile: '',
-          remarks: dispatchForm.remarks.trim(),
-          totalItems: products.length,
-          totalQuantity: totalQty,
-          transportCharges: 0,
-          totalValue: Math.round(fin.grandTotal * 100) / 100,
-          deliveryAddress: dispatchOrder.deliveryLocation,
-          status: 'Dispatched',
-          orderData: dispatchOrder,
-          expectedDeliveryDate: dispatchForm.expectedDeliveryDate,
-        },
-        user
-      );
-
-      await reloadAll();
-      setDispatchOrder(null);
-      setViewOrder(null);
-    } catch (err) {
-      setDispatchError(err instanceof Error ? err.message : 'Failed to dispatch order.');
-    } finally {
-      setIsUpdating(false);
-    }
   };
 
   const handleDownloadDistributorInvoice = (row: OrderData) => {
@@ -377,9 +272,9 @@ export default function DistributorOrders() {
             {row.status === 'Approved' && row.paymentStatus === 'Paid' && (
               <button
                 type="button"
-                onClick={() => openCreateDispatchModal(row)}
+                onClick={() => handleRedirectToDispatch(row)}
                 className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-[#163c78] hover:bg-[#0c1f3d] rounded-md transition-colors shadow-sm"
-                title="Create Dispatch & Generate Invoice"
+                title="Go to Dispatch Management to create dispatch"
               >
                 <Truck className="w-3.5 h-3.5" />
                 Create Dispatch
@@ -710,7 +605,7 @@ export default function DistributorOrders() {
                 {viewOrder.paymentStatus === 'Paid' && (
                   <ActionButton
                     disabled={isUpdating}
-                    onClick={() => openCreateDispatchModal(viewOrder)}
+                    onClick={() => handleRedirectToDispatch(viewOrder)}
                     icon={<Truck className="w-4 h-4" />}
                   >
                     Create Dispatch
@@ -762,141 +657,6 @@ export default function DistributorOrders() {
           </div>
         )}
       </Drawer>
-
-      {/* --- Create Dispatch Modal --- */}
-      {dispatchOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-100">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-[#163c78]/10 text-[#163c78] flex items-center justify-center">
-                  <Truck className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-lg font-bold text-slate-900">Create Distributor Dispatch</h3>
-                  <p className="text-xs text-slate-500">Order {dispatchOrder.orderNo} · {dispatchOrder.distributorName}</p>
-                </div>
-              </div>
-              <button type="button" onClick={() => setDispatchOrder(null)} className="text-slate-400 hover:text-slate-600 p-1">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {dispatchError && (
-              <div className="mb-3 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs font-medium text-rose-700">
-                {dispatchError}
-              </div>
-            )}
-
-            <form onSubmit={handleConfirmDistributorDispatch} className="space-y-3 text-sm">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Dispatch No</label>
-                  <input value={dispatchForm.dispatchId} disabled className="w-full border border-slate-200 bg-slate-50 rounded-lg px-3 py-2 text-xs text-slate-600" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Dispatch Date *</label>
-                  <input
-                    type="date"
-                    required
-                    value={dispatchForm.dispatchDate}
-                    onChange={(e) => setDispatchForm({ ...dispatchForm, dispatchDate: e.target.value })}
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Source Warehouse</label>
-                {warehouses.length > 0 ? (
-                  <select
-                    value={dispatchForm.sourceWarehouse}
-                    onChange={(e) => {
-                      const wh = warehouses.find((w) => w.name === e.target.value);
-                      setDispatchForm({
-                        ...dispatchForm,
-                        sourceWarehouse: e.target.value,
-                        warehouseId: wh?.id ? Number(wh.id) : undefined,
-                      });
-                    }}
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs bg-white"
-                  >
-                    {warehouses.map((wh) => (
-                      <option key={wh.id} value={wh.name}>{wh.name}</option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    value={dispatchForm.sourceWarehouse}
-                    onChange={(e) => setDispatchForm({ ...dispatchForm, sourceWarehouse: e.target.value })}
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs"
-                  />
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Transporter *</label>
-                  <input
-                    required
-                    value={dispatchForm.transporter}
-                    onChange={(e) => setDispatchForm({ ...dispatchForm, transporter: e.target.value })}
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">LR Number *</label>
-                  <input
-                    required
-                    value={dispatchForm.lrNumber}
-                    onChange={(e) => setDispatchForm({ ...dispatchForm, lrNumber: e.target.value })}
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Vehicle Number</label>
-                  <input
-                    placeholder="e.g. KA-01-AB-1234"
-                    value={dispatchForm.vehicleNumber}
-                    onChange={(e) => setDispatchForm({ ...dispatchForm, vehicleNumber: e.target.value })}
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Expected Delivery</label>
-                  <input
-                    type="date"
-                    value={dispatchForm.expectedDeliveryDate}
-                    onChange={(e) => setDispatchForm({ ...dispatchForm, expectedDeliveryDate: e.target.value })}
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Remarks</label>
-                <input
-                  value={dispatchForm.remarks}
-                  onChange={(e) => setDispatchForm({ ...dispatchForm, remarks: e.target.value })}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-xs"
-                />
-              </div>
-
-              <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
-                <ActionButton type="button" variant="secondary" onClick={() => setDispatchOrder(null)} disabled={isUpdating}>
-                  Cancel
-                </ActionButton>
-                <ActionButton type="submit" disabled={isUpdating} icon={<Truck className="w-4 h-4" />}>
-                  {isUpdating ? 'Dispatching...' : 'Confirm & Dispatch'}
-                </ActionButton>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
