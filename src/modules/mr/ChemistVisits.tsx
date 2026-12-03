@@ -61,6 +61,7 @@ export default function ChemistVisits() {
   const [newPobAmount, setNewPobAmount] = useState<string>('');
   const [newMedicine, setNewMedicine] = useState('');
   const [newQuantity, setNewQuantity] = useState('');
+  const [totalSampleQty, setTotalSampleQty] = useState(0);
   const [newNextFollowUp, setNewNextFollowUp] = useState('');
   const [newRemarks, setNewRemarks] = useState('');
   const [newStatus, setNewStatus] = useState<ChemistVisit['status']>('Scheduled');
@@ -209,6 +210,7 @@ export default function ChemistVisits() {
         visitType: 'Routine Visit',
         stockCheck: newStockCheck,
         quantity: newQuantity,
+        samplesGiven: String(totalSampleQty),
         status: newStatus,
         remarks: newRemarks,
         productsDiscussed: newMedicine,
@@ -233,6 +235,7 @@ export default function ChemistVisits() {
       setNewPobAmount('');
       setNewMedicine('');
       setNewQuantity('');
+      setTotalSampleQty(0);
       setNewNextFollowUp('');
       setNewRemarks('');
       setNewStatus('Scheduled');
@@ -610,6 +613,9 @@ export default function ChemistVisits() {
             <ProductMultiSelect
               value={newMedicine}
               onChange={setNewMedicine}
+              withQuantity
+              onTotalQuantityChange={setTotalSampleQty}
+              onQuantitySummaryChange={setNewQuantity}
               placeholder="Select one or more products..."
             />
           </div>

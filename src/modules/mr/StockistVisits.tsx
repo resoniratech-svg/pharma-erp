@@ -39,6 +39,7 @@ export default function StockistVisits() {
   const [stockistClass, setStockistClass] = useState<'A' | 'B' | 'C'>('B');
   const [productsDiscussed, setProductsDiscussed] = useState('');
   const [samplesGiven, setSamplesGiven] = useState('0');
+  const [quantitySummary, setQuantitySummary] = useState('');
   const [businessPotential, setBusinessPotential] = useState<'High' | 'Medium' | 'Low'>('Medium');
   const [nextFollowUp, setNextFollowUp] = useState('');
   const [remarks, setRemarks] = useState('');
@@ -106,6 +107,7 @@ export default function StockistVisits() {
     setStockistClass('B');
     setProductsDiscussed('');
     setSamplesGiven('0');
+    setQuantitySummary('');
     setBusinessPotential('Medium');
     setNextFollowUp('');
     setRemarks('');
@@ -168,6 +170,7 @@ export default function StockistVisits() {
         stockistClass,
         productsDiscussed: productsDiscussed.trim(),
         samplesGiven: String(Math.max(0, Number(samplesGiven) || 0)),
+        quantity: quantitySummary,
         businessPotential,
         nextFollowUp,
         remarks: remarks.trim(),
@@ -572,6 +575,9 @@ export default function StockistVisits() {
             <ProductMultiSelect
               value={productsDiscussed}
               onChange={setProductsDiscussed}
+              withQuantity
+              onTotalQuantityChange={(total) => setSamplesGiven(String(total))}
+              onQuantitySummaryChange={setQuantitySummary}
               placeholder="Select one or more products..."
             />
           </div>

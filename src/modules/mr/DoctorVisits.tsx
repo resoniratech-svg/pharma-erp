@@ -502,15 +502,17 @@ export default function DoctorVisits() {
             <ProductMultiSelect
               value={newProductsDiscussed}
               onChange={setNewProductsDiscussed}
+              withQuantity
+              onTotalQuantityChange={(total) => setNewSamplesGiven(String(total))}
               placeholder="Select one or more products..."
             />
           </div>
 
           <div>
             <label className="block text-sm font-semibold text-slate-700 mb-1">Samples Given</label>
-            <input type="text" value={newSamplesGiven} onChange={(e) => setNewSamplesGiven(e.target.value)}
+            <input type="number" min="0" value={newSamplesGiven} onChange={(e) => setNewSamplesGiven(e.target.value)}
               className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:border-violet-500"
-              placeholder="e.g. 10 strips Atorvastatin" />
+              placeholder="0" />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
