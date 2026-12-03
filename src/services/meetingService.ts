@@ -36,6 +36,79 @@ function saveLocalMeetings(meetings: MRMeeting[]) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(meetings));
 }
 
+function mapBackendToMRMeeting(m: any): MRMeeting {
+  const rawDateTime = m.meetingDate || m.date || m.createdAt || '';
+  const d = rawDateTime ? new Date(rawDateTime) : null;
+  const isValidDate = Boolean(d && !isNaN(d.getTime()));
+
+  const dateStr = isValidDate && d
+    ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    : (m.date || '');
+
+  const rawDesc = m.description || m.agenda || '';
+  const leadMatch = rawDesc.match(/Lead:\s*([^\]|]+)/i);
+  const timeMatch = rawDesc.match(/Time:\s*([0-9]{1,2}:[0-9]{2}\s*(?:AM|PM|am|pm)?)/i);
+  const rawTimeMatch = rawDesc.match(/RawTime:\s*([0-9]{1,2}:[0-9]{2})/i);
+  const cleanAgenda = rawDesc.replace(/\[[^\]]*(?:Lead|Time|ID)[^\]]*\]\s*/gi, '').trim();
+
+  const timeStr =
+    (timeMatch ? timeMatch[1].trim() : null) ||
+    (isValidDate && d
+      ? d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true })
+      : m.time || '10:00 AM');
+
+  const rawTimeStr =
+    (rawTimeMatch ? rawTimeMatch[1].trim() : null) ||
+    (isValidDate && d
+      ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+      : m.rawTime || '10:00');
+
+  const sUpper = String(m.status || 'SCHEDULED').toUpperCase();
+  const status: MRMeeting['status'] =
+    sUpper === 'COMPLETED' ? 'Completed' : sUpper === 'CANCELLED' ? 'Cancelled' : 'Scheduled';
+
+  const organizerName =
+    m.organizer ||
+    m.mr?.name ||
+    (leadMatch ? leadMatch[1].trim() : '') ||
+    m.meetingDoctors?.[0]?.doctor?.name ||
+    m.meetingChemists?.[0]?.chemist?.name ||
+    'Manager / CRM';
+
+  const participantsList =
+    m.participants ||
+    [
+      ...(m.meetingDoctors || []).map((md: any) => md.doctor?.name),
+      ...(m.meetingChemists || []).map((mc: any) => mc.chemist?.name),
+      ...(m.meetingHospitals || []).map((mh: any) => mh.hospital?.name),
+      ...(m.meetingStockists || []).map((ms: any) => ms.stockist?.name),
+    ]
+      .filter(Boolean)
+      .join(', ');
+
+  return {
+    id: String(m.id),
+    title: m.title || 'Scheduled Meeting',
+    type: m.type || m.meetingType || 'Scheduled Meeting',
+    organizer: organizerName,
+    location: m.location || m.venue || '—',
+    meetingMode: (m.meetingMode || 'Offline') as MRMeeting['meetingMode'],
+    date: dateStr,
+    time: timeStr,
+    rawTime: rawTimeStr,
+    priority: (m.priority || 'Medium') as MRMeeting['priority'],
+    reminder: (m.reminder || '15 Minutes') as MRMeeting['reminder'],
+    status,
+    agenda: cleanAgenda,
+    participants: participantsList,
+    attendeesCount: participantsList
+      ? participantsList.split(',').map((s: string) => s.trim()).filter(Boolean).length
+      : Number(m.attendeesCount) || 0,
+    followUpDate: m.followUpDate || '',
+    outcome: m.outcome || '',
+  };
+}
+
 export const meetingService = {
   getAll(): MRMeeting[] {
     return getLocalMeetings();
@@ -54,17 +127,19 @@ export const meetingService = {
     return getLocalMeetings();
   },
 
-  async loadMeetings(mrId: number): Promise<MRMeeting[]> {
+  async loadMeetings(mrId?: number): Promise<MRMeeting[]> {
     try {
-      const res = await apiRequest<{ success: boolean; data: MRMeeting[] }>(`/meetings?mrId=${mrId}`);
-      if (res.success && res.data) {
-        saveLocalMeetings(res.data);
-        return res.data;
+      const endpoint = mrId && mrId > 0 ? `/meetings/mr/${mrId}` : '/meetings';
+      const res = await apiRequest<{ success: boolean; data: any[] }>(endpoint);
+      if (res.success && Array.isArray(res.data)) {
+        const mapped = res.data.map(mapBackendToMRMeeting);
+        saveLocalMeetings(mapped);
+        return mapped;
       }
     } catch (e) {
       console.error(e);
     }
-    return getLocalMeetings();
+    return getLocalMeetings().map(mapBackendToMRMeeting);
   },
 
   async addMeeting(mrId: number, meeting: Partial<MRMeeting> & { doctorId?: number; chemistId?: number; meetingDate?: string; description?: string }): Promise<MRMeeting> {

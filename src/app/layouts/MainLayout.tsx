@@ -177,7 +177,7 @@ const NavModules = {
       { label: 'Daily Reporting', path: '/workspace/mr/dcr' },
       { label: 'Target Tracking', path: '/workspace/mr/targets' },
       { label: 'Tour Planning', path: '/workspace/mr/mtp' },
-      { label: 'Meeting Scheduling', path: '/workspace/mr/meetings' },
+      { label: 'Meeting Tracking', path: '/workspace/mr/meetings' },
       { label: 'Activity Tracking', path: '/workspace/mr/activity-tracking' },
     ],
   },
