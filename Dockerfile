@@ -9,6 +9,8 @@ RUN npm ci
 
 # Copy the rest of the application files and build (Cache busted)
 COPY . .
+ARG VITE_API_URL
+ENV VITE_API_URL=$VITE_API_URL
 RUN npm run build
 
 # Production stage using Nginx

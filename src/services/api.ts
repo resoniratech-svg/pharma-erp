@@ -1,8 +1,6 @@
-export const getApiUrl = () => {
-  const isLocal = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-  const deployedApiUrl = 'https://pharma-erp-pharma-backend.rrh5yv.easypanel.host/api';
-  return isLocal ? 'http://localhost:5000/api' : deployedApiUrl;
-};
+import { getApiBaseUrl } from './apiClient';
+
+export const getApiUrl = () => getApiBaseUrl();
 
 export const apiRequest = async (endpoint: string, options: RequestInit = {}) => {
   const baseUrl = getApiUrl();
