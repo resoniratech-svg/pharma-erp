@@ -1,24 +1,35 @@
-const { PrismaClient } = require('@prisma/client');
-const prisma = new PrismaClient();
+const prisma = require('../../config/db');
 
 exports.createBrand = async (req, res) => {
   try {
-    const companyId = req.user.companyId;
+    const companyId = Number(req.user?.companyId) || 1;
     const { brandName, shortName, description, isActive } = req.body;
 
-    if (!brandName) {
+    if (!brandName || !String(brandName).trim()) {
       return res.status(400).json({ success: false, message: 'Brand name is required.' });
     }
 
-    const newBrand = await prisma.brand.create({
-      data: {
-        brandName,
-        shortName,
-        description,
-        isActive: isActive !== undefined ? isActive : true,
-        companyId
+    const createPayload = {
+      brandName: String(brandName).trim(),
+      shortName,
+      description,
+      isActive: isActive !== undefined ? isActive : true,
+      companyId
+    };
+
+    let newBrand;
+    try {
+      newBrand = await prisma.brand.create({ data: createPayload });
+    } catch (createErr) {
+      if (createErr.code === 'P2002' && Array.isArray(createErr.meta?.target) && createErr.meta.target.includes('id')) {
+        await prisma.$executeRawUnsafe(
+          `SELECT setval(pg_get_serial_sequence('"Brand"', 'id'), COALESCE((SELECT MAX(id) FROM "Brand"), 0) + 1, false)`
+        );
+        newBrand = await prisma.brand.create({ data: createPayload });
+      } else {
+        throw createErr;
       }
-    });
+    }
 
     res.status(201).json({ success: true, data: newBrand });
   } catch (error) {
@@ -32,7 +43,7 @@ exports.createBrand = async (req, res) => {
 
 exports.getBrands = async (req, res) => {
   try {
-    const companyId = req.user.companyId;
+    const companyId = Number(req.user?.companyId) || 1;
     const brands = await prisma.brand.findMany({
       where: { companyId },
       orderBy: { createdAt: 'desc' }
@@ -47,7 +58,7 @@ exports.getBrands = async (req, res) => {
 exports.updateBrand = async (req, res) => {
   try {
     const { id } = req.params;
-    const companyId = req.user.companyId;
+    const companyId = Number(req.user?.companyId) || 1;
     const { brandName, shortName, description, isActive } = req.body;
 
     const existing = await prisma.brand.findFirst({
@@ -81,7 +92,7 @@ exports.updateBrand = async (req, res) => {
 exports.deleteBrand = async (req, res) => {
   try {
     const { id } = req.params;
-    const companyId = req.user.companyId;
+    const companyId = Number(req.user?.companyId) || 1;
 
     const existing = await prisma.brand.findFirst({
       where: { id: parseInt(id), companyId }

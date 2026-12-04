@@ -1,9 +1,8 @@
-const { PrismaClient } = require('@prisma/client');
-const prisma = new PrismaClient();
+const prisma = require('../../config/db');
 
 exports.createManufacturer = async (req, res) => {
   try {
-    const companyId = req.user.companyId;
+    const companyId = Number(req.user?.companyId) || 1;
     const { name, contactPerson, contactPhone, contactEmail, address, isActive } = req.body;
 
     if (!name) {
@@ -34,7 +33,7 @@ exports.createManufacturer = async (req, res) => {
 
 exports.getManufacturers = async (req, res) => {
   try {
-    const companyId = req.user.companyId;
+    const companyId = Number(req.user?.companyId) || 1;
     const manufacturers = await prisma.manufacturer.findMany({
       where: { companyId },
       orderBy: { createdAt: 'desc' }
@@ -49,7 +48,7 @@ exports.getManufacturers = async (req, res) => {
 exports.updateManufacturer = async (req, res) => {
   try {
     const { id } = req.params;
-    const companyId = req.user.companyId;
+    const companyId = Number(req.user?.companyId) || 1;
     const { name, contactPerson, contactPhone, contactEmail, address, isActive } = req.body;
 
     const existing = await prisma.manufacturer.findFirst({
@@ -85,7 +84,7 @@ exports.updateManufacturer = async (req, res) => {
 exports.deleteManufacturer = async (req, res) => {
   try {
     const { id } = req.params;
-    const companyId = req.user.companyId;
+    const companyId = Number(req.user?.companyId) || 1;
 
     const existing = await prisma.manufacturer.findFirst({
       where: { id: parseInt(id), companyId }
