@@ -8,6 +8,7 @@ export default function BrandManagement() {
   const [brands, setBrands] = useState<Brand[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [showViewModal, setShowViewModal] = useState(false);
   const [editingBrand, setEditingBrand] = useState<Brand | null>(null);
@@ -23,10 +24,11 @@ export default function BrandManagement() {
   const fetchBrands = async () => {
     try {
       setLoading(true);
+      setLoadError('');
       const data = await brandService.getBrands();
       setBrands(data);
     } catch (error: any) {
-      alert(error.message || 'Failed to load brands');
+      setLoadError(error.message || 'Failed to load brands');
     } finally {
       setLoading(false);
     }
@@ -95,6 +97,12 @@ export default function BrandManagement() {
           </div>
         </div>
 
+        {loadError && (
+          <div className="mx-4 mt-4 p-3 rounded-lg bg-rose-50 border border-rose-200 text-sm text-rose-700">
+            {loadError}
+          </div>
+        )}
+
         <TableCard>
           <DataTable
             columns={[
@@ -102,7 +110,7 @@ export default function BrandManagement() {
               { key: 'shortName', label: 'Short Name' },
               { key: 'description', label: 'Description', render: (row: Brand) => row.description || '-' },
               { key: 'status', label: 'Status', render: (row: Brand) => (
-                <span className={+"inline-flex px-2.5 py-1 rounded-full text-xs font-medium "+ + (row.isActive ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700')}>
+                <span className={`inline-flex px-2.5 py-1 rounded-full text-xs font-medium ${row.isActive ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`}>
                   {row.isActive ? 'Active' : 'Inactive'}
                 </span>
               ) },
