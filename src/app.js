@@ -229,14 +229,27 @@ const locationRoutes = require("./modules/location/location.routes");
 const app = express();
 
 
-app.use(cors({
-  origin: [
-    "http://localhost:5173", 
+const extraCorsOrigins = [
+  process.env.FRONTEND_URL,
+  ...(process.env.CORS_ORIGINS || "").split(","),
+]
+  .map((o) => (o || "").trim().replace(/\/+$/, ""))
+  .filter(Boolean);
+
+const allowedOrigins = Array.from(
+  new Set([
+    "http://localhost:5173",
     "http://localhost:3000",
     "http://localhost:8081",
     "http://localhost:8082",
-    "https://pharma-erp-pharma-frontend.rrh5yv.easypanel.host"
-  ],
+    "https://pharma-erp-pharma-frontend.rrh5yv.easypanel.host",
+    "https://pharma-erp-test-pharma-erp-frontend.ocfbtd.easypanel.host",
+    ...extraCorsOrigins,
+  ])
+);
+
+app.use(cors({
+  origin: allowedOrigins,
   methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
   credentials: true
 }));
