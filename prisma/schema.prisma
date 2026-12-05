@@ -1487,6 +1487,7 @@ model CompanySubscription {
   autoRenewal        Boolean   @default(true)
   maxUsers           Int       @default(10)
   storageLimit       String    @default("10GB")
+  purchasedModules   String[]  @default([])
   
   company            Company   @relation(fields: [companyId], references: [id])
 }

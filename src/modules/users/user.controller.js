@@ -8,7 +8,7 @@ const {
 
 const getUsers = async (req, res) => {
   try {
-    const users = await getAllUsers();
+    const users = await getAllUsers(req.user);
 
     res.status(200).json({
       success: true,
@@ -25,7 +25,7 @@ const getUsers = async (req, res) => {
 
 const getUserById = async (req, res) => {
   try {
-    const user = await getSingleUser(req.params.id);
+    const user = await getSingleUser(req.params.id, req.user);
 
     res.status(200).json({
       success: true,
@@ -49,7 +49,8 @@ const updateUser = async (req, res) => {
     
     const user = await updateSingleUser(
       req.params.id,
-      updateData
+      updateData,
+      req.user
     );
 
     res.status(200).json({
@@ -67,7 +68,7 @@ const updateUser = async (req, res) => {
 
 const deleteUser = async (req, res) => {
   try {
-    await deleteSingleUser(req.params.id);
+    await deleteSingleUser(req.params.id, req.user);
 
     res.status(200).json({
       success: true,

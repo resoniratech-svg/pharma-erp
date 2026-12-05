@@ -4,7 +4,31 @@ const nodemailer = require("nodemailer");
 
 const prisma = require("../../config/db");
 
-const registerUser = async (data) => {
+const ROLE_REQUIRED_MODULES = {
+  WAREHOUSE_MANAGER: ["Inventory & Warehouse Management", "C&F Management"],
+  ACCOUNTANT: ["Accounting & Finance", "Billing"],
+  DISTRIBUTOR: ["Distributor Portal"],
+  RETAILER: ["Retailer Ordering System"],
+  MEDICAL_REPRESENTATIVE: ["Medical Representative", "CRM", "GPS & Attendance"],
+  NATIONAL_SALES_HEAD: ["NSM (National Sales Manager)"],
+  REGIONAL_SALES_MANAGER: ["RSM (Regional Sales Manager)"],
+  AREA_SALES_MANAGER: ["ASM (Area Sales Manager)"],
+};
+
+const resolveCompanyPurchasedModules = (company) => {
+  if (!company) return ["Dashboard", "Settings"];
+  const subModules = Array.isArray(company.subscription?.purchasedModules)
+    ? company.subscription.purchasedModules
+    : [];
+  const featureModules = Array.isArray(company.permissions)
+    ? company.permissions.map((p) => p.feature?.name).filter(Boolean)
+    : [];
+  const combined = subModules.length > 0 ? subModules : featureModules;
+  const cleaned = combined.filter((m) => typeof m === "string" && m.trim() && m !== "Super Admin");
+  return Array.from(new Set(["Dashboard", "Settings", ...cleaned]));
+};
+
+const registerUser = async (data, creatorUser = null) => {
   const existingUser = await prisma.user.findUnique({
     where: {
       email: data.email,
@@ -15,13 +39,43 @@ const registerUser = async (data) => {
     throw new Error("User already exists");
   }
 
+  let assignedRole = data.role || "ADMIN";
+  if (assignedRole === "COMPANY_ADMIN") assignedRole = "ADMIN";
+
+  let targetCompanyId = data.companyId ? Number(data.companyId) : null;
+  if (creatorUser) {
+    if (creatorUser.role !== "SUPER_ADMIN") {
+      if (assignedRole === "SUPER_ADMIN") {
+        throw new Error("Only Super Admin can create Super Admin accounts.");
+      }
+      targetCompanyId = creatorUser.companyId || null;
+
+      // Enforce module-based login creation for Company Admins
+      if (creatorUser.role === "ADMIN" && targetCompanyId) {
+        const company = await prisma.company.findUnique({
+          where: { id: targetCompanyId },
+          include: {
+            subscription: true,
+            permissions: { where: { enabled: true }, include: { feature: true } },
+          },
+        });
+        const allowedModules = resolveCompanyPurchasedModules(company);
+        const required = ROLE_REQUIRED_MODULES[assignedRole];
+        if (required && !required.some((mod) => allowedModules.includes(mod))) {
+          throw new Error(
+            `Cannot create ${assignedRole} login because your company has not been assigned the required module.`
+          );
+        }
+      }
+    } else if (!targetCompanyId) {
+      targetCompanyId = creatorUser.companyId || 1;
+    }
+  }
+
   const hashedPassword = await bcrypt.hash(
     data.password,
     10
   );
-
-  let assignedRole = data.role || "ADMIN";
-  if (assignedRole === "COMPANY_ADMIN") assignedRole = "ADMIN";
 
   const user = await prisma.user.create({
     data: {
@@ -29,6 +83,7 @@ const registerUser = async (data) => {
       email: data.email,
       password: hashedPassword,
       role: assignedRole,
+      companyId: targetCompanyId,
       mobile: data.mobile || null,
       linkedDistributorCode: assignedRole === "DISTRIBUTOR" ? (data.employeeCode || null) : null,
       linkedRetailerCode: assignedRole === "RETAILER" ? (data.employeeCode || null) : null,
@@ -116,6 +171,15 @@ const loginUser = async (
     include: {
       mr: true,
       employee: true,
+      company: {
+        include: {
+          subscription: true,
+          permissions: {
+            where: { enabled: true },
+            include: { feature: true },
+          },
+        },
+      },
     },
   });
 
@@ -174,6 +238,8 @@ const loginUser = async (
   );
 
   const distributor = await findDistributorForUser(user);
+  const purchasedModules =
+    user.role === "SUPER_ADMIN" ? null : resolveCompanyPurchasedModules(user.company);
 
   return {
     token,
@@ -182,6 +248,7 @@ const loginUser = async (
       name: user.name,
       email: user.email,
       role: user.role,
+      companyId: user.companyId || null,
       mobile: user.mobile || "",
       linkedDistributorCode: user.linkedDistributorCode,
       linkedRetailerCode: user.linkedRetailerCode,
@@ -189,6 +256,14 @@ const loginUser = async (
       employeeCode: user.employee ? user.employee.employeeCode : null,
       mrId: user.mr ? user.mr.id : null,
     },
+    company: user.company
+      ? {
+          id: user.company.id,
+          name: user.company.name,
+          email: user.company.email,
+        }
+      : null,
+    purchasedModules,
     distributor: distributor
       ? {
           id: distributor.id,
@@ -237,12 +312,22 @@ const getCurrentUser = async (userId) => {
       name: true,
       email: true,
       role: true,
+      companyId: true,
       mobile: true,
       linkedDistributorCode: true,
       linkedRetailerCode: true,
       isActive: true,
       createdAt: true,
       employee: true, // INCLUDE EMPLOYEE META DATA
+      company: {
+        include: {
+          subscription: true,
+          permissions: {
+            where: { enabled: true },
+            include: { feature: true },
+          },
+        },
+      },
     },
   });
 
@@ -251,8 +336,10 @@ const getCurrentUser = async (userId) => {
   }
 
   const distributor = await findDistributorForUser(user);
+  const purchasedModules =
+    user.role === "SUPER_ADMIN" ? null : resolveCompanyPurchasedModules(user.company);
 
-  return { ...user, distributor };
+  return { ...user, distributor, purchasedModules };
 };
 
 const forgotPassword = async (email) => {

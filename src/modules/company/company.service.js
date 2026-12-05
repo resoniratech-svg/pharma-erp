@@ -26,11 +26,17 @@ const updateCompanySubscription = async (companyId, data) => {
   return repo.updateCompanySubscription(companyId, data);
 };
 
+const updateCompanyModules = async (companyId, modules) => {
+  const repo = require('./company.repository');
+  return repo.updateCompanyModules(companyId, modules);
+};
+
 
 module.exports = {
   createCompany,
   getAllCompanies,
   deleteCompany,
   getCompanyFeatures,
+  updateCompanyModules,
   updateCompanySubscription,
 };

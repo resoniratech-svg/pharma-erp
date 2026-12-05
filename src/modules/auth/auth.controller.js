@@ -9,7 +9,15 @@ const {
 
 const register = async (req, res) => {
   try {
-    const user = await registerUser(req.body);
+    let creatorUser = null;
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith("Bearer ")) {
+      try {
+        const jwt = require("jsonwebtoken");
+        creatorUser = jwt.verify(authHeader.split(" ")[1], process.env.JWT_SECRET);
+      } catch (_) {}
+    }
+    const user = await registerUser(req.body, creatorUser);
 
     res.status(201).json({
       success: true,

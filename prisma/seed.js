@@ -50,6 +50,11 @@ async function main() {
     }
   });
 
+  // Sync PostgreSQL auto-increment sequence after explicit id: 1 upsert
+  await prisma.$executeRawUnsafe(
+    `SELECT setval(pg_get_serial_sequence('"Company"', 'id'), COALESCE((SELECT MAX(id) FROM "Company"), 1), true);`
+  );
+
   console.log("Starting seeding default users...");
   
   for (const userData of users) {
