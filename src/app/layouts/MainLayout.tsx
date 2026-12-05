@@ -176,21 +176,6 @@ const NavModules = {
     label: 'MR (Medical Representative)',
     icon: Users,
     subItems: [
-      {
-        label: 'GPS & Location Tracking',
-        icon: Navigation,
-        subItems: [
-          { label: 'GPS Attendance', path: '/workspace/gps/attendance' },
-          { label: 'Check In', path: '/workspace/gps/check-in' },
-          { label: 'Check Out', path: '/workspace/gps/check-out' },
-          { label: 'Geo Tagged Doctor Visits', path: '/workspace/gps/geo-tagged-doctor-visits' },
-          { label: 'Geo Tagged Chemist Visits', path: '/workspace/gps/geo-tagged-chemist-visits' },
-          { label: 'Route History', path: '/workspace/gps/history' },
-          { label: 'Territory Tracking', path: '/workspace/gps/territory' },
-          { label: 'Daily Movement Tracking', path: '/workspace/gps/live' },
-          { label: 'Meeting/Event Location Tracking', path: '/workspace/gps/meeting-location-tracking' },
-        ],
-      },
       { label: 'My Targets', path: '/workspace/mr/my-targets', icon: Target },
       { label: 'Doctor Visit Entry', path: '/workspace/mr/doctors' },
       { label: 'Chemist Visit Entry', path: '/workspace/mr/chemists' },
@@ -201,6 +186,21 @@ const NavModules = {
       { label: 'Tour Planning', path: '/workspace/mr/mtp' },
       { label: 'Meeting Tracking', path: '/workspace/mr/meetings' },
       { label: 'Activity Tracking', path: '/workspace/mr/activity-tracking' },
+    ],
+  },
+  GPS: {
+    label: 'GPS & Location Tracking',
+    icon: Navigation,
+    subItems: [
+      { label: 'GPS Attendance', path: '/workspace/gps/attendance' },
+      { label: 'Check In', path: '/workspace/gps/check-in' },
+      { label: 'Check Out', path: '/workspace/gps/check-out' },
+      { label: 'Geo Tagged Doctor Visits', path: '/workspace/gps/geo-tagged-doctor-visits' },
+      { label: 'Geo Tagged Chemist Visits', path: '/workspace/gps/geo-tagged-chemist-visits' },
+      { label: 'Route History', path: '/workspace/gps/history' },
+      { label: 'Territory Tracking', path: '/workspace/gps/territory' },
+      { label: 'Daily Movement Tracking', path: '/workspace/gps/live' },
+      { label: 'Meeting/Event Location Tracking', path: '/workspace/gps/meeting-location-tracking' },
     ],
   },
   CRM: {
@@ -273,6 +273,7 @@ const ROLE_NAV_MAP: Record<string, NavItem[]> = {
     NavModules.DistributorPortal,
     NavModules.RetailerSystem,
     NavModules.MR,
+    NavModules.GPS,
     NavModules.CRM,
     NavModules.Accounting,
     NavModules.Billing,
@@ -432,6 +433,7 @@ const ROLE_NAV_MAP: Record<string, NavItem[]> = {
   ],
   MEDICAL_REPRESENTATIVE: [
     NavModules.MR,
+    NavModules.GPS,
     NavModules.CRM,
     NavModules.Alerts,
     NavModules.Settings
@@ -809,7 +811,7 @@ export function MainLayout() {
               return order.indexOf(a.label) - order.indexOf(b.label);
             }
             if (activeRole === ROLE_MEDICAL_REPRESENTATIVE) {
-              const order = ['Dashboard', 'MR (Medical Representative)', 'Pre-Sales CRM', 'Alerts & Notifications', 'Settings'];
+              const order = ['Dashboard', 'MR (Medical Representative)', 'GPS & Location Tracking', 'Pre-Sales CRM', 'Alerts & Notifications', 'Settings'];
               return order.indexOf(a.label) - order.indexOf(b.label);
             }
             if (
