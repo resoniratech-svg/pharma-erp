@@ -53,7 +53,15 @@ const getAttendancesRepo =
 
     return prisma.attendance.findMany({
       include: {
-        mr: true,
+        mr: {
+          include: {
+            user: {
+              include: {
+                employee: true,
+              },
+            },
+          },
+        },
       },
       orderBy: {
         id: "desc",
@@ -98,7 +106,7 @@ const getASMTeamAttendanceRepo = async (asmEmployeeId) => {
         user: {
           employee: {
             reportsToId: asmEmployeeId,
-            designation: 'Medical Representative'
+            designation: { in: ['Medical Representative', 'MEDICAL_REPRESENTATIVE'] }
           }
         }
       }

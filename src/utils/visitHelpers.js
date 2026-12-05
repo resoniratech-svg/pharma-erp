@@ -61,17 +61,73 @@ async function ensureMrRecordForEmployee(tx, emp) {
         where: { mrCode: { equals: emp.employeeCode, mode: "insensitive" } },
       })
     : null;
-  if (existingByCode) return existingByCode;
+  if (existingByCode) {
+    if (!existingByCode.userId && emp.userId) {
+      return tx.mR.update({
+        where: { id: existingByCode.id },
+        data: { userId: emp.userId },
+      });
+    }
+    return existingByCode;
+  }
 
   const uniqueCode = emp.employeeCode || `MR-${emp.id}-${Date.now().toString().slice(-4)}`;
   return tx.mR.create({
     data: {
+      companyId: emp.companyId || 1,
       mrCode: uniqueCode,
       name: emp.name || "Medical Representative",
       mobile: emp.mobile || "0000000000",
       email: emp.email || null,
       territory: emp.territory || emp.area || emp.headquarters || null,
       userId: emp.userId || null,
+      status: "ACTIVE",
+    },
+  });
+}
+
+async function ensureMrRecordForUser(tx, user, employee = null) {
+  if (!user || !user.id) return null;
+  const existingByUser = await tx.mR.findUnique({ where: { userId: Number(user.id) } });
+  if (existingByUser) return existingByUser;
+
+  const emp = employee || user.employee || null;
+  const preferredCode = emp?.employeeCode || (user.role === "MEDICAL_REPRESENTATIVE" ? `MR-${user.id}` : `MGR-${user.id}`);
+
+  const unlinkedOrClauses = [];
+  if (emp?.employeeCode) {
+    unlinkedOrClauses.push({ mrCode: { equals: emp.employeeCode, mode: "insensitive" }, userId: null });
+  }
+  if (user.email) {
+    unlinkedOrClauses.push({ email: { equals: user.email, mode: "insensitive" }, userId: null });
+  }
+  if (unlinkedOrClauses.length > 0) {
+    const unlinked = await tx.mR.findFirst({ where: { OR: unlinkedOrClauses } });
+    if (unlinked) {
+      return tx.mR.update({
+        where: { id: unlinked.id },
+        data: { userId: Number(user.id) },
+      });
+    }
+  }
+
+  let uniqueCode = preferredCode;
+  const codeConflict = await tx.mR.findFirst({
+    where: { mrCode: { equals: uniqueCode, mode: "insensitive" } },
+  });
+  if (codeConflict) {
+    uniqueCode = `${preferredCode}-${user.id}-${Date.now().toString().slice(-4)}`;
+  }
+
+  return tx.mR.create({
+    data: {
+      companyId: user.companyId || emp?.companyId || 1,
+      mrCode: uniqueCode,
+      name: emp?.name || user.name || user.role || "Medical Representative",
+      mobile: user.mobile || emp?.mobile || "0000000000",
+      email: user.email || emp?.email || null,
+      territory: emp?.territory || emp?.area || emp?.headquarters || null,
+      userId: Number(user.id),
       status: "ACTIVE",
     },
   });
@@ -322,6 +378,8 @@ module.exports = {
   MR_INCLUDE,
   parseOptionalDate,
   parseVisitDateTime,
+  ensureMrRecordForEmployee,
+  ensureMrRecordForUser,
   resolveMrForVisit,
   resolveOrCreateDoctor,
   resolveOrCreateChemist,

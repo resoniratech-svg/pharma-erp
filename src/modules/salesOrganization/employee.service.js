@@ -1,6 +1,7 @@
 const repo = require("./employee.repository");
 const prisma = require("../../config/db");
 const bcrypt = require("bcrypt");
+const { ensureMrRecordForEmployee } = require("../../utils/visitHelpers");
 
 const generateEmployeeCode = async (designation, preferredCode = null) => {
   let prefix = "EMP-";
@@ -130,7 +131,20 @@ const createEmployeeService = async (data) => {
     userId,
   };
 
-  return repo.createEmployeeRepo(payload);
+  const createdEmployee = await repo.createEmployeeRepo(payload);
+
+  if (
+    createdEmployee &&
+    ["Medical Representative", "MEDICAL_REPRESENTATIVE"].includes(createdEmployee.designation)
+  ) {
+    try {
+      await ensureMrRecordForEmployee(prisma, createdEmployee);
+    } catch (mrErr) {
+      console.warn("Could not auto-create MR record for employee:", mrErr.message);
+    }
+  }
+
+  return createdEmployee;
 };
 
 const getEmployeesService = async (filters = {}) => {

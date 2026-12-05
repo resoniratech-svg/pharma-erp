@@ -1,11 +1,41 @@
 const prisma = require("../../config/db");
 const service = require("./attendance.service");
 const { resolveUserScope } = require("../../utils/accessScope");
+const { ensureMrRecordForUser } = require("../../utils/visitHelpers");
+
+const FIELD_ATTENDANCE_ROLES = new Set([
+  "MEDICAL_REPRESENTATIVE",
+  "NATIONAL_SALES_HEAD",
+  "REGIONAL_SALES_MANAGER",
+  "AREA_SALES_MANAGER",
+]);
+
+const resolveAttendanceMr = async (reqUser, requestedMrId = null) => {
+  if (reqUser && reqUser.id) {
+    const dbUser = await prisma.user.findUnique({
+      where: { id: Number(reqUser.id) },
+      include: { mr: true, employee: true },
+    });
+    if (dbUser) {
+      if (dbUser.mr) return dbUser.mr;
+      if (FIELD_ATTENDANCE_ROLES.has(dbUser.role)) {
+        return ensureMrRecordForUser(prisma, dbUser, dbUser.employee);
+      }
+    }
+  }
+
+  const numericMrId = Number(requestedMrId);
+  if (numericMrId && !isNaN(numericMrId) && numericMrId > 0) {
+    return prisma.mR.findUnique({ where: { id: numericMrId } });
+  }
+
+  return null;
+};
 
 const checkIn =
   async (req, res) => {
     try {
-      if (req.user && ['SUPER_ADMIN', 'ADMIN'].includes(req.user.role)) {
+      if (req.user && ['SUPER_ADMIN', 'ADMIN', 'COMPANY_ADMIN'].includes(req.user.role)) {
         const dummyRecord = {
           id: 999900 + Math.floor(Math.random() * 100),
           mrId: 2,
@@ -24,33 +54,25 @@ const checkIn =
         });
       }
 
-      let mrId = Number(req.body.mrId);
-      if (req.user && req.user.id) {
-        let mr = await prisma.mR.findUnique({
-          where: { userId: req.user.id },
+      const resolvedMr = await resolveAttendanceMr(req.user, req.body.mrId);
+      if (!resolvedMr) {
+        return res.status(400).json({
+          success: false,
+          message: "MR profile not found for this user. Please contact administrator.",
         });
-        if (!mr && ['NATIONAL_SALES_HEAD', 'REGIONAL_SALES_MANAGER', 'AREA_SALES_MANAGER'].includes(req.user.role)) {
-          mr = await prisma.mR.create({
-            data: {
-              mrCode: `MGR-${req.user.id}`,
-              name: req.user.name || req.user.role,
-              mobile: req.user.mobile || '0000000000',
-              userId: req.user.id,
-              status: 'ACTIVE'
-            }
-          });
-        }
-        if (mr) {
-          mrId = mr.id;
-        }
       }
 
-      const result =
-        await service.checkInService({
-          ...req.body,
-          mrId,
-          checkInTime: new Date(),
-        });
+      const attendancePayload = {
+        mrId: resolvedMr.id,
+        companyId: req.user?.companyId || resolvedMr.companyId || 1,
+        attendanceDate: req.body.attendanceDate ? new Date(req.body.attendanceDate) : new Date(),
+        checkInTime: new Date(),
+        checkInLatitude: req.body.checkInLatitude !== undefined && req.body.checkInLatitude !== null ? Number(req.body.checkInLatitude) : null,
+        checkInLongitude: req.body.checkInLongitude !== undefined && req.body.checkInLongitude !== null ? Number(req.body.checkInLongitude) : null,
+        status: req.body.status || "PRESENT",
+      };
+
+      const result = await service.checkInService(attendancePayload);
 
       res.status(201).json({
         success: true,
@@ -68,7 +90,7 @@ const checkIn =
 const checkOut =
   async (req, res) => {
     try {
-      if (req.user && ['SUPER_ADMIN', 'ADMIN'].includes(req.user.role)) {
+      if (req.user && ['SUPER_ADMIN', 'ADMIN', 'COMPANY_ADMIN'].includes(req.user.role)) {
         const dummyRecord = {
           id: Number(req.params.id) || 999900,
           mrId: 2,
@@ -83,48 +105,48 @@ const checkOut =
         });
       }
 
+      const resolvedMr = await resolveAttendanceMr(req.user, req.body.mrId);
       let attendanceId = Number(req.params.id);
-      
+
       if (isNaN(attendanceId) || attendanceId <= 0 || req.params.id === 'active') {
-        let mrId = 1;
-        if (req.user && req.user.id) {
-          let mr = await prisma.mR.findUnique({
-            where: { userId: req.user.id },
-          });
-          if (!mr && ['NATIONAL_SALES_HEAD', 'REGIONAL_SALES_MANAGER', 'AREA_SALES_MANAGER'].includes(req.user.role)) {
-            mr = await prisma.mR.create({
-              data: {
-                mrCode: `MGR-${req.user.id}`,
-                name: req.user.name || req.user.role,
-                mobile: req.user.mobile || '0000000000',
-                userId: req.user.id,
-                status: 'ACTIVE'
-              }
-            });
-          }
-          if (mr) mrId = mr.id;
+        if (!resolvedMr) {
+          throw new Error("MR profile not found for current user.");
         }
-        
+
         const latestRecord = await prisma.attendance.findFirst({
-          where: { mrId, checkOutTime: null },
+          where: { mrId: resolvedMr.id, checkOutTime: null },
           orderBy: { id: 'desc' }
         });
-        
+
         if (latestRecord) {
           attendanceId = latestRecord.id;
         } else {
           throw new Error("No active check-in record found to check out");
         }
+      } else if (resolvedMr) {
+        const existingRecord = await service.getAttendanceByIdService(attendanceId);
+        if (!existingRecord) {
+          throw new Error("Attendance record not found");
+        }
+        if (existingRecord.mrId !== resolvedMr.id) {
+          return res.status(403).json({
+            success: false,
+            message: "Access denied for this attendance record",
+          });
+        }
       }
 
-      const result =
-        await service.checkOutService(
-          attendanceId,
-          {
-            ...req.body,
-            checkOutTime: new Date(),
-          }
-        );
+      const checkOutPayload = {
+        checkOutTime: new Date(),
+        ...(req.body.checkOutLatitude !== undefined && req.body.checkOutLatitude !== null
+          ? { checkOutLatitude: Number(req.body.checkOutLatitude) }
+          : {}),
+        ...(req.body.checkOutLongitude !== undefined && req.body.checkOutLongitude !== null
+          ? { checkOutLongitude: Number(req.body.checkOutLongitude) }
+          : {}),
+      };
+
+      const result = await service.checkOutService(attendanceId, checkOutPayload);
 
       res.status(200).json({
         success: true,
@@ -320,6 +342,9 @@ const getAttendanceStatus = async (req, res) => {
           gte: startOfDay,
           lte: endOfDay
         }
+      },
+      include: {
+        mr: true
       },
       orderBy: { id: 'desc' }
     });

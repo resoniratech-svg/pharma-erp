@@ -3,6 +3,7 @@ const jwt = require("jsonwebtoken");
 const nodemailer = require("nodemailer");
 
 const prisma = require("../../config/db");
+const { ensureMrRecordForUser } = require("../../utils/visitHelpers");
 
 const registerUser = async (data) => {
   const existingUser = await prisma.user.findUnique({
@@ -130,6 +131,14 @@ const loginUser = async (
 
   if (!isMatch) {
     throw new Error("Invalid credentials");
+  }
+
+  if (user.role === "MEDICAL_REPRESENTATIVE" && !user.mr) {
+    try {
+      user.mr = await ensureMrRecordForUser(prisma, user, user.employee);
+    } catch (mrErr) {
+      console.warn("Could not auto-resolve MR profile on login:", mrErr.message);
+    }
   }
 
   // Single-device login restriction for MRs
