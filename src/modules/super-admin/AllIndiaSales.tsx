@@ -39,14 +39,7 @@ interface StateSales {
 
 const mockStateSales: any[] = [];
 
-const mockTrendData = [
-  { month: 'Apr', target: 20, revenue: 22 },
-  { month: 'May', target: 22, revenue: 25 },
-  { month: 'Jun', target: 24, revenue: 23 },
-  { month: 'Jul', target: 25, revenue: 28 },
-  { month: 'Aug', target: 26, revenue: 29 },
-  { month: 'Sep', target: 28, revenue: 32 },
-];
+const mockTrendData: any[] = [];
 
 export default function AllIndiaSales() {
   const [search, setSearch] = useState('');
@@ -302,10 +295,10 @@ export default function AllIndiaSales() {
 
       {/* KPI Cards Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 mb-6">
-        <SummaryCard title="Total Sales Revenue" value={metrics?.totalRevenueStr || "₹ 158.2 Cr"} subtitle="Source: Sales Invoices / Billing" icon={<IndianRupee className="w-6 h-6" />} colorClass="text-emerald-600" bgClass="bg-emerald-100" />
-        <SummaryCard title="Total Orders" value={metrics?.totalOrders ? metrics.totalOrders.toLocaleString() : "46,000"} subtitle="Source: Orders Module" icon={<ShoppingCart className="w-6 h-6" />} colorClass="text-blue-600" bgClass="bg-blue-100" />
-        <SummaryCard title="Sales Growth %" value={metrics?.salesGrowthStr || "+8.5%"} subtitle="Current vs Previous Period" icon={<TrendingUp className="w-6 h-6" />} colorClass="text-[#163c78]" bgClass="bg-violet-100" />
-        <SummaryCard title="Active Customers" value={metrics?.activeCustomers ? metrics.activeCustomers.toLocaleString() : "4,175"} subtitle="Purchased in selected period" icon={<Users className="w-6 h-6" />} colorClass="text-amber-600" bgClass="bg-amber-100" />
+        <SummaryCard title="Total Sales Revenue" value={metrics?.totalRevenueStr || "₹ 0.0 Cr"} subtitle="Source: Sales Invoices / Billing" icon={<IndianRupee className="w-6 h-6" />} colorClass="text-emerald-600" bgClass="bg-emerald-100" />
+        <SummaryCard title="Total Orders" value={metrics?.totalOrders != null ? metrics.totalOrders.toLocaleString() : "0"} subtitle="Source: Orders Module" icon={<ShoppingCart className="w-6 h-6" />} colorClass="text-blue-600" bgClass="bg-blue-100" />
+        <SummaryCard title="Sales Growth %" value={metrics?.salesGrowthStr || "0%"} subtitle="Current vs Previous Period" icon={<TrendingUp className="w-6 h-6" />} colorClass="text-[#163c78]" bgClass="bg-violet-100" />
+        <SummaryCard title="Active Customers" value={metrics?.activeCustomers != null ? metrics.activeCustomers.toLocaleString() : "0"} subtitle="Purchased in selected period" icon={<Users className="w-6 h-6" />} colorClass="text-amber-600" bgClass="bg-amber-100" />
         <SummaryCard title="Outstanding Receivables" value={metrics?.outstandingReceivablesStr || "₹ 0.0 Cr"} subtitle="Source: Outstanding Tracking" icon={<AlertCircle className="w-6 h-6" />} colorClass="text-rose-600" bgClass="bg-rose-100" />
         <SummaryCard title="Top Performing Distributor" value={metrics?.topState || "No Data"} subtitle="Highest revenue generating distributor" icon={<MapPin className="w-6 h-6" />} colorClass="text-indigo-600" bgClass="bg-indigo-100" />
       </div>

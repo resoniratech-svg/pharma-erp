@@ -14,11 +14,8 @@ export interface LedgerEntry {
   balanceType: 'Dr' | 'Cr';
 }
 
-const fallbackMockData: LedgerEntry[] = [
-  { id: '1', date: '15-Oct-2026', distributor: 'Metro Pharma Distributors', distributorCode: 'DIST-001', contactPerson: 'Rahul Sharma', refNo: 'INV-2026-991', type: 'Invoice', debitAmount: 150000, creditAmount: 0, balanceAmount: 360000, balanceType: 'Dr' },
-  { id: '2', date: '14-Oct-2026', distributor: 'Metro Pharma Distributors', distributorCode: 'DIST-001', contactPerson: 'Rahul Sharma', refNo: 'RCPT-1002', type: 'Payment', debitAmount: 0, creditAmount: 50000, balanceAmount: 210000, balanceType: 'Dr' },
-  { id: '3', date: '10-Oct-2026', distributor: 'Global Health Supply', distributorCode: 'DIST-002', contactPerson: 'Amit Patel', refNo: 'CN-2026-04', type: 'Credit Note', debitAmount: 0, creditAmount: 12000, balanceAmount: 43000, balanceType: 'Dr' },
-];
+const MOCK_LEDGER_REFS = ['INV-2026-991', 'RCPT-1002', 'CN-2026-04'];
+const fallbackMockData: LedgerEntry[] = [];
 
 function formatDate(dateObj: string | Date): string {
   const d = new Date(dateObj);
@@ -29,8 +26,8 @@ export const ledgerService = {
   getAll: async (): Promise<LedgerEntry[]> => {
     try {
       const response = await apiRequest<{ success: boolean; data: any[] }>('/ledgers');
-      
-      if (response && response.success && Array.isArray(response.data) && response.data.length > 0) {
+
+      if (response && response.success && Array.isArray(response.data)) {
         return response.data.map(item => ({
           id: String(item.id),
           date: formatDate(item.createdAt || item.date || new Date()),
@@ -49,13 +46,10 @@ export const ledgerService = {
       console.warn("Failed to fetch ledger entries from backend", error);
     }
 
-    // Fallback to local storage if API fails or is empty
     const data = localStorage.getItem('erp_ledger_entries');
-    if (!data) {
-      localStorage.setItem('erp_ledger_entries', JSON.stringify(fallbackMockData));
-      return fallbackMockData;
-    }
-    return JSON.parse(data);
+    if (!data) return [];
+    const parsed: LedgerEntry[] = JSON.parse(data);
+    return parsed.filter(item => !MOCK_LEDGER_REFS.includes(item.refNo));
   },
 
   addTransaction: async (entry: Omit<LedgerEntry, 'id' | 'balanceAmount' | 'balanceType'>): Promise<LedgerEntry> => {
@@ -100,7 +94,7 @@ export const ledgerService = {
 
     // Local fallback
     const currentEntriesRaw = localStorage.getItem('erp_ledger_entries');
-    let currentEntries: LedgerEntry[] = currentEntriesRaw ? JSON.parse(currentEntriesRaw) : fallbackMockData;
+    const currentEntries: LedgerEntry[] = currentEntriesRaw ? JSON.parse(currentEntriesRaw) : fallbackMockData;
     
     // Clean out mock data items if they exist to prevent mixing dummy values with real data
     const filteredEntries = currentEntries.filter(

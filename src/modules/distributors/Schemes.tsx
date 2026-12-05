@@ -213,56 +213,7 @@ export default function Schemes() {
   const [prodSearchInput, setProdSearchInput] = useState('');
   const [retSearchInput, setRetSearchInput] = useState('');
 
-  const initialOffers: Offer[] = useMemo(() => [
-    {
-      id: 'o_1',
-      offerCode: 'OFF001',
-      offerName: 'Monsoon Volume Boost',
-      offerType: 'Volume Offer',
-      applicableLevel: 'All Assigned Retailers',
-      applicableSelection: 'All Visible Products',
-      applicableProductType: 'All Visible Products',
-      minOrderValue: 25000,
-      maxBenefit: 5000,
-      offerValue: 10,
-      priority: 'High',
-      validFrom: '2026-07-01',
-      validTo: '2026-07-31',
-      status: 'Active',
-      remarks: 'Applicable on orders above 25k.',
-      distributorCode: distributorContext.code,
-      distributorName: distributorContext.name,
-      createdBy: 'System',
-      createdDate: new Date().toISOString(),
-      updatedBy: 'System',
-      updatedDate: new Date().toISOString()
-    },
-    {
-      id: 'o_2',
-      offerCode: 'OFF002',
-      offerName: 'Festival Splendid Discount',
-      offerType: 'Festival Offer',
-      applicableLevel: 'Selected Retailers',
-      applicableSelection: 'Apollo Pharmacy, MedPlus Store',
-      selectedRetailers: ['Apollo Pharmacy', 'MedPlus Store'],
-      applicableProductType: 'Entire Category',
-      selectedCategory: 'General',
-      minOrderValue: 10000,
-      maxBenefit: 2000,
-      offerValue: 500,
-      priority: 'Medium',
-      validFrom: '2026-08-10',
-      validTo: '2026-08-20',
-      status: 'Draft',
-      remarks: 'Upcoming festival season offer.',
-      distributorCode: distributorContext.code,
-      distributorName: distributorContext.name,
-      createdBy: 'System',
-      createdDate: new Date().toISOString(),
-      updatedBy: 'System',
-      updatedDate: new Date().toISOString()
-    }
-  ], [distributorContext]);
+  const initialOffers: Offer[] = useMemo(() => [], []);
 
   // Load visible and active products from inventory & retailer lists
   useEffect(() => {
@@ -333,10 +284,14 @@ export default function Schemes() {
     // Load offers
     const savedOffers = localStorage.getItem('pharma_erp_trade_offers');
     if (savedOffers) {
-      setOffersList(JSON.parse(savedOffers));
+      try {
+        const parsed = JSON.parse(savedOffers);
+        setOffersList(Array.isArray(parsed) ? parsed.filter((o: any) => !['o_1', 'o_2'].includes(o?.id)) : []);
+      } catch {
+        setOffersList([]);
+      }
     } else {
       setOffersList(initialOffers);
-      localStorage.setItem('pharma_erp_trade_offers', JSON.stringify(initialOffers));
     }
   }, [initialOffers]);
 

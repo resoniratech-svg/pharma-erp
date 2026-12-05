@@ -17,11 +17,6 @@ import activityLogService from "../../services/activityLogService";
 
 import { hsnService, type HSNCode } from "../../services/hsnService";
 
-const initialMockData: HSNCode[] = [
-  { id: '1', code: '30049011', description: 'Medicaments consisting of mixed or unmixed products for therapeutic or prophylactic uses', status: 'Active', createdAt: '2023-01-10', updatedAt: '2023-01-10' },
-  { id: '2', code: '30041000', description: 'Containing penicillins or derivatives thereof, with a penicillanic acid structure', status: 'Active', createdAt: '2023-02-15', updatedAt: '2023-02-15' },
-];
-
 const formatDate = (dateString: string | undefined) => {
   if (!dateString) return "-";
   if (dateString.match(/^\d{4}-\d{2}-\d{2}$/)) {

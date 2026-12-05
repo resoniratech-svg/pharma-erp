@@ -23,42 +23,10 @@ export default function TargetAllocation() {
   const [allocationInputs, setAllocationInputs] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    // Realistic production mock data for MRs
-    const mockMRs = [
-      { id: '1', employeeCode: 'EMP-001', employeeName: 'Deepak Tyagi', headquarters: 'Mumbai', territory: 'South Mumbai', allocatedTarget: 2500000, assignedTarget: 3000000, status: 'Allocated' },
-      { id: '2', employeeCode: 'EMP-002', employeeName: 'Rohit Saxena', headquarters: 'Mumbai', territory: 'Navi Mumbai', allocatedTarget: 2000000, assignedTarget: 2500000, status: 'Allocated' },
-      { id: '3', employeeCode: 'EMP-003', employeeName: 'Vikram Singh', headquarters: 'Thane', territory: 'Thane', allocatedTarget: 2800000, assignedTarget: 3000000, status: 'Allocated' },
-      { id: '4', employeeCode: 'EMP-004', employeeName: 'Sneha Patel', headquarters: 'Mumbai', territory: 'Andheri', allocatedTarget: 2200000, assignedTarget: 2500000, status: 'Allocated' },
-      { id: '5', employeeCode: 'EMP-005', employeeName: 'Amit Kumar', headquarters: 'Pune', territory: 'Pune East', allocatedTarget: 0, assignedTarget: 0, status: 'Pending' },
-      { id: '6', employeeCode: 'EMP-006', employeeName: 'Rahul Verma', headquarters: 'Pune', territory: 'Pune West', allocatedTarget: 2500000, assignedTarget: 2500000, status: 'Allocated' },
-      { id: '7', employeeCode: 'EMP-007', employeeName: 'Neha Sharma', headquarters: 'Nashik', territory: 'Nashik Central', allocatedTarget: 0, assignedTarget: 0, status: 'Pending' },
-      { id: '8', employeeCode: 'EMP-008', employeeName: 'Priya Desai', headquarters: 'Nagpur', territory: 'Nagpur North', allocatedTarget: 0, assignedTarget: 0, status: 'Pending' }
-    ];
+    const mockMRs: any[] = [];
     setMrs(mockMRs);
-
-    const initialAllocations: Record<string, string> = {};
-    mockMRs.forEach(mr => {
-      if (mr.allocatedTarget > 0) {
-        initialAllocations[mr.id] = mr.allocatedTarget.toString();
-      }
-    });
-    setAllocationInputs(initialAllocations);
-
-    const mockSummaries = [
-      {
-        parentAllocation: {
-          financialYear: 'FY 2026-27',
-          allocationPeriod: 'Q2 (Jul - Sep)',
-          startDate: '2026-07-01',
-          endDate: '2026-09-30',
-          targetAmount: 15000000,
-        },
-        allocatedAmount: 12000000,
-        remainingAmount: 3000000,
-        allocations: mockMRs.filter(m => m.status === 'Allocated')
-      }
-    ];
-    setSummaries(mockSummaries);
+    setAllocationInputs({});
+    setSummaries([]);
   }, []);
 
   const formatCurrency = (amount: number) => {

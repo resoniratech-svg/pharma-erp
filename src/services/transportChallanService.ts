@@ -97,162 +97,11 @@ export interface DeliveryRecord {
 
 const STORAGE_KEY = 'pharma_erp_challans';
 const DISPATCH_STORAGE_KEY = 'pharma_erp_dispatches';
+const MOCK_CHALLAN_IDS = ['CHL-1001', 'CHL-1002', 'CHL-1003'];
+const MOCK_DISPATCH_IDS = ['DSP-2026-0881', 'DSP-2026-0875', 'DSP-2026-0890'];
 
-const mockChallans: Challan[] = [
-  {
-    id: 'CHL-1001',
-    challanNo: 'CHL-2026-1001',
-    challanDate: '2026-07-20',
-    dispatchNo: 'DSP-2026-0881',
-    dispatchDate: '2026-07-20',
-    dispatchType: 'Outward Stock',
-    orderNo: 'ORD-9921',
-    customer: 'Apollo Pharmacy Ltd - Mumbai Central Branch',
-    sourceWarehouse: 'Bhiwandi Central Warehouse',
-    transporter: 'VRL Logistics',
-    vehicleNo: 'MH-04-JK-9912',
-    driverName: 'Ramesh Kumar',
-    driverMobile: '+91 98230 11223',
-    totalItems: 3,
-    totalQty: 1200,
-    status: 'In Transit',
-    products: [
-      { productName: 'Paracetamol 500mg Tablets', batchNo: 'PCM-2026-01', dispatchQty: 500 },
-      { productName: 'Amoxicillin 250mg Capsules', batchNo: 'AMX-2026-04', dispatchQty: 300 },
-      { productName: 'Azithromycin 500mg Tablets', batchNo: 'AZT-2026-02', dispatchQty: 400 }
-    ],
-    createdBy: 'System Administrator',
-    createdDate: '2026-07-20',
-    podStatus: 'Pending Upload'
-  },
-  {
-    id: 'CHL-1002',
-    challanNo: 'CHL-2026-1002',
-    challanDate: '2026-07-18',
-    dispatchNo: 'DSP-2026-0875',
-    dispatchDate: '2026-07-18',
-    dispatchType: 'Warehouse Transfer',
-    orderNo: 'TRF-4412',
-    customer: 'MedPlus Pharma - Hyderabad Hub',
-    sourceWarehouse: 'Hyderabad Regional Depot',
-    transporter: 'SafeXpress Logistics',
-    vehicleNo: 'TS-09-UB-4421',
-    driverName: 'Srinivas Rao',
-    driverMobile: '+91 98490 88712',
-    totalItems: 2,
-    totalQty: 850,
-    status: 'Delivered',
-    products: [
-      { productName: 'Cetirizine 10mg Syrup', batchNo: 'CTR-2026-09', dispatchQty: 450 },
-      { productName: 'Pantoprazole 40mg Injection', batchNo: 'PNT-2026-03', dispatchQty: 400 }
-    ],
-    createdBy: 'Warehouse Manager',
-    createdDate: '2026-07-18',
-    podStatus: 'Verified',
-    actualDeliveryDate: '2026-07-19'
-  },
-  {
-    id: 'CHL-1003',
-    challanNo: 'CHL-2026-1003',
-    challanDate: '2026-07-21',
-    dispatchNo: 'DSP-2026-0890',
-    dispatchDate: '2026-07-21',
-    dispatchType: 'Outward Stock',
-    orderNo: 'ORD-9945',
-    customer: 'SunLife Pharmaceuticals Distributor',
-    sourceWarehouse: 'Ahmedabad Warehouse',
-    transporter: 'TCI Freight',
-    vehicleNo: 'GJ-01-XX-7812',
-    driverName: 'Patel Jignesh',
-    driverMobile: '+91 99099 22341',
-    totalItems: 2,
-    totalQty: 600,
-    status: 'Generated',
-    products: [
-      { productName: 'Metformin 500mg SR Tablets', batchNo: 'MTF-2026-01', dispatchQty: 300 },
-      { productName: 'Atorvastatin 10mg Tablets', batchNo: 'ATV-2026-11', dispatchQty: 300 }
-    ],
-    createdBy: 'System Administrator',
-    createdDate: '2026-07-21',
-    podStatus: 'Pending Upload'
-  }
-];
-
-const mockDispatches: any[] = [
-  {
-    id: 'DSP-2026-0881',
-    dispatchId: 'DSP-2026-0881',
-    date: '2026-07-20',
-    dispatchType: 'Outward Stock',
-    orderId: 'ORD-9921',
-    client: 'Apollo Pharmacy Ltd - Mumbai Central Branch',
-    sourceWarehouse: 'Bhiwandi Central Warehouse',
-    totalItems: 3,
-    totalQuantity: 1200,
-    status: 'In Transit',
-    transporter: 'VRL Logistics',
-    lrNumber: 'LR-2026-1001',
-    vehicleNumber: 'MH-04-JK-9912',
-    driverName: 'Ramesh Kumar',
-    driverMobile: '+91 98230 11223',
-    remarks: 'Express Cold-Chain Dispatch',
-    createdBy: 'System Administrator',
-    createdDate: '2026-07-20',
-    products: [
-      { productName: 'Paracetamol 500mg Tablets', batchNo: 'PCM-2026-01', dispatchQty: 500 },
-      { productName: 'Amoxicillin 250mg Capsules', batchNo: 'AMX-2026-04', dispatchQty: 300 },
-      { productName: 'Azithromycin 500mg Tablets', batchNo: 'AZT-2026-02', dispatchQty: 400 }
-    ]
-  },
-  {
-    id: 'DSP-2026-0875',
-    dispatchId: 'DSP-2026-0875',
-    date: '2026-07-18',
-    dispatchType: 'Warehouse Transfer',
-    orderId: 'TRF-4412',
-    client: 'MedPlus Pharma - Hyderabad Hub',
-    sourceWarehouse: 'Hyderabad Regional Depot',
-    totalItems: 2,
-    totalQuantity: 850,
-    status: 'Delivered',
-    transporter: 'SafeXpress Logistics',
-    lrNumber: 'LR-2026-1002',
-    vehicleNumber: 'TS-09-UB-4421',
-    driverName: 'Srinivas Rao',
-    driverMobile: '+91 98490 88712',
-    remarks: 'Inter-depot transfer',
-    createdBy: 'Warehouse Manager',
-    createdDate: '2026-07-18',
-    products: [
-      { productName: 'Cetirizine 10mg Syrup', batchNo: 'CTR-2026-09', dispatchQty: 450 },
-      { productName: 'Pantoprazole 40mg Injection', batchNo: 'PNT-2026-03', dispatchQty: 400 }
-    ]
-  },
-  {
-    id: 'DSP-2026-0890',
-    dispatchId: 'DSP-2026-0890',
-    date: '2026-07-21',
-    dispatchType: 'Outward Stock',
-    orderId: 'ORD-9945',
-    client: 'SunLife Pharmaceuticals Distributor',
-    sourceWarehouse: 'Ahmedabad Warehouse',
-    totalItems: 2,
-    totalQuantity: 600,
-    status: 'Ready to Ship',
-    transporter: 'TCI Freight',
-    lrNumber: 'LR-2026-1003',
-    vehicleNumber: 'GJ-01-XX-7812',
-    driverName: 'Patel Jignesh',
-    driverMobile: '+91 99099 22341',
-    remarks: 'Packed and ready for pickup',
-    createdBy: 'System Administrator',
-    createdDate: '2026-07-21',
-    products: [
-      { productName: 'Metformin 500mg SR Tablets', batchNo: 'MTF-2026-01', dispatchQty: 300 },
-      { productName: 'Atorvastatin 10mg Tablets', batchNo: 'ATV-2026-11', dispatchQty: 300 }
-    ]
-  }
-];
+const mockChallans: Challan[] = [];
+const mockDispatches: any[] = [];
 
 interface DbDispatch {
   id: number;
@@ -393,7 +242,7 @@ export const transportChallanService = {
   async loadDispatches(): Promise<any[]> {
     try {
       const response = await apiRequest<{ success: boolean; data: any[] }>('/dispatches');
-      if (response && response.success && Array.isArray(response.data) && response.data.length > 0) {
+      if (response && response.success && Array.isArray(response.data)) {
         dispatchCache = response.data.map(mapDispatchToUi);
         localStorage.setItem(DISPATCH_STORAGE_KEY, JSON.stringify(dispatchCache));
         return dispatchCache;
@@ -404,14 +253,13 @@ export const transportChallanService = {
     try {
       const stored = localStorage.getItem(DISPATCH_STORAGE_KEY);
       if (stored) {
-        dispatchCache = JSON.parse(stored);
+        const parsed = JSON.parse(stored);
+        dispatchCache = Array.isArray(parsed)
+          ? parsed.filter((d: any) => !MOCK_DISPATCH_IDS.includes(d?.id))
+          : [];
       }
     } catch (e) {}
 
-    if (dispatchCache.length === 0) {
-      dispatchCache = mockDispatches;
-      localStorage.setItem(DISPATCH_STORAGE_KEY, JSON.stringify(mockDispatches));
-    }
     return dispatchCache;
   },
 
@@ -483,7 +331,7 @@ export const transportChallanService = {
   async loadChallans(): Promise<Challan[]> {
     try {
       const response = await apiRequest<{ success: boolean; data: any[] }>('/transport-challans');
-      if (response && response.success && Array.isArray(response.data) && response.data.length > 0) {
+      if (response && response.success && Array.isArray(response.data)) {
         challanCache = response.data.map(mapChallanToUi);
         localStorage.setItem(STORAGE_KEY, JSON.stringify(challanCache));
         return challanCache;
@@ -494,14 +342,13 @@ export const transportChallanService = {
     try {
       const stored = localStorage.getItem(STORAGE_KEY);
       if (stored) {
-        challanCache = JSON.parse(stored);
+        const parsed = JSON.parse(stored);
+        challanCache = Array.isArray(parsed)
+          ? parsed.filter((c: any) => !MOCK_CHALLAN_IDS.includes(c?.id))
+          : [];
       }
     } catch (e) {}
 
-    if (challanCache.length === 0) {
-      challanCache = mockChallans;
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(mockChallans));
-    }
     return challanCache;
   },
 
@@ -572,7 +419,10 @@ export const transportChallanService = {
     if (challanCache.length === 0) {
       try {
         const stored = localStorage.getItem(STORAGE_KEY);
-        challanCache = stored ? JSON.parse(stored) : mockChallans;
+        const parsed = stored ? JSON.parse(stored) : [];
+        challanCache = Array.isArray(parsed)
+          ? parsed.filter((c: any) => !MOCK_CHALLAN_IDS.includes(c?.id))
+          : mockChallans;
       } catch (e) {
         challanCache = mockChallans;
       }
@@ -603,7 +453,10 @@ export const transportChallanService = {
     if (dispatchCache.length === 0) {
       try {
         const stored = localStorage.getItem(DISPATCH_STORAGE_KEY);
-        dispatchCache = stored ? JSON.parse(stored) : mockDispatches;
+        const parsed = stored ? JSON.parse(stored) : [];
+        dispatchCache = Array.isArray(parsed)
+          ? parsed.filter((d: any) => !MOCK_DISPATCH_IDS.includes(d?.id))
+          : mockDispatches;
       } catch (e) {
         dispatchCache = mockDispatches;
       }

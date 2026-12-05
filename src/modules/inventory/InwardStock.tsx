@@ -58,8 +58,6 @@ interface Inward {
   remarks?: string;
 }
 
-const MOCK_SUPPLIERS = ['PharmaCorp Ltd.', 'HealthPlus Inc.', 'MediCare Supply'];
-
 const formatDate = (dateString: string | undefined) => {
   if (!dateString) return "-";
   if (dateString.match(/^\d{2}-\d{2}-\d{4}$/)) {

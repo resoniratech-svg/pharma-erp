@@ -72,60 +72,7 @@ const getFormattedDate = () => {
   return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}_${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
 };
 
-// -- MOCK DATA --
-const initialData: ExpiryReturn[] = [
-  { 
-    id: '1', 
-    returnNo: 'EXP-26-101', 
-    returnDate: '2026-06-10',
-    customerName: 'Wellness Medicos', 
-    productName: 'Cough Syrup 100ml', 
-    batchNo: 'B-8991', 
-    expiryDate: '2026-05',
-    qty: '50 Bottles', 
-    vendorName: 'Sun Pharma',
-    settlementType: 'Pending',
-    claimValue: 4500,
-    status: 'Pending Vendor',
-    createdDate: '2026-06-10',
-    notifiedDate: '2026-06-11'
-  },
-  { 
-    id: '2', 
-    returnNo: 'EXP-26-102', 
-    returnDate: '2026-06-12',
-    customerName: 'Apollo Pharmacy', 
-    productName: 'Paracetamol 650mg', 
-    batchNo: 'B-7712', 
-    expiryDate: '2026-04',
-    qty: '100 Strips', 
-    vendorName: 'Cipla',
-    settlementType: 'Credit Note',
-    claimValue: 2200,
-    status: 'Credit Note Received',
-    createdDate: '2026-06-12',
-    notifiedDate: '2026-06-12',
-    settledDate: '2026-06-15'
-  },
-  { 
-    id: '3', 
-    returnNo: 'EXP-26-103', 
-    returnDate: '2026-06-14',
-    customerName: 'City Hospital', 
-    productName: 'Amoxicillin 500mg', 
-    batchNo: 'A-1022', 
-    expiryDate: '2026-03',
-    qty: '200 Caps', 
-    vendorName: 'Alkem',
-    settlementType: 'Replacement',
-    claimValue: 5800,
-    status: 'Settled',
-    createdDate: '2026-06-14',
-    notifiedDate: '2026-06-15',
-    settledDate: '2026-06-16',
-    closedDate: '2026-06-17'
-  },
-];
+const initialData: ExpiryReturn[] = [];
 
 export default function ExpiryReturns() {
   const [data, setData] = useState<ExpiryReturn[]>(initialData);

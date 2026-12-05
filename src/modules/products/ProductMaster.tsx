@@ -53,65 +53,7 @@ interface Product {
   status: "Active" | "Inactive" | "Discontinued";
 }
 
-const initialProducts: Product[] = [
-  {
-    id: "1",
-    code: "PRD-000001",
-    name: "Amoxicillin 500mg",
-    genericName: "Amoxicillin",
-    brandName: "AmoxiCare",
-    category: "Antibiotics",
-    type: "Capsule",
-    manufacturer: "PharmaCorp",
-    composition: "Amoxicillin 500mg",
-    scheme: "Buy 1 get 10",
-    packingType: "Blister Pack",
-    unitsPerPack: "10",
-    packsInBox: "20",
-    totalUnits: "200",
-    mrp: "120",
-    ptr: "105",
-    pts: "95",
-    ptd: "90",
-    purchasePrice: "90",
-    sellingPrice: "120",
-    gst: "12",
-    hsnCode: "30041000",
-    minimumStock: "100",
-    reorderLevel: "50",
-    batchTracking: true,
-    expiryTracking: true,
-    status: "Active",
-  },
-  {
-    id: "2",
-    code: "PRD-000002",
-    name: "Paracetamol 650mg",
-    genericName: "Paracetamol",
-    brandName: "ParaFast",
-    category: "Analgesics",
-    type: "Tablet",
-    manufacturer: "HealthPlus",
-    composition: "Paracetamol 650mg",
-    packingType: "Strip",
-    unitsPerPack: "15",
-    packsInBox: "10",
-    totalUnits: "150",
-    mrp: "45",
-    ptr: "38",
-    pts: "35",
-    ptd: "30",
-    purchasePrice: "30",
-    sellingPrice: "45",
-    gst: "12",
-    hsnCode: "30049011",
-    minimumStock: "200",
-    reorderLevel: "75",
-    batchTracking: true,
-    expiryTracking: true,
-    status: "Active",
-  }
-];
+const initialProducts: Product[] = [];
 
 export default function ProductMaster() {
   const currentUser = JSON.parse(
@@ -255,14 +197,10 @@ export default function ProductMaster() {
     const fetchProducts = async () => {
       try {
         const savedProducts = await productService.loadProducts();
-        if (savedProducts.length > 0) {
-          setProducts(savedProducts);
-        } else {
-          setProducts(initialProducts);
-        }
+        setProducts(savedProducts || []);
       } catch (err) {
         console.error("Failed to load products:", err);
-        setProducts(initialProducts);
+        setProducts([]);
       }
     };
     fetchProducts();

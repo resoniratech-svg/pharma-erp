@@ -32,13 +32,6 @@ interface PackingType {
 
 const baseUoms = ['Strip', 'Bottle', 'Vial', 'Ampoule', 'Tube', 'Sachet', 'Pack', 'Box'];
 
-const initialMockData: PackingType[] = [
-  { id: '1', name: 'Alu-Alu Blister', code: 'BLS-ALU', uom: 'Strip', description: 'Double aluminum foil blister pack', status: 'Active' },
-  { id: '2', name: 'PET Bottle', code: 'BTL-PET', uom: 'Bottle', description: '100ml amber PET bottle with measuring cap', status: 'Active' },
-  { id: '3', name: 'Glass Vial', code: 'VIL-GLS', uom: 'Vial', description: '10ml clear glass vial for injectables', status: 'Active' },
-  { id: '4', name: 'Sachet', code: 'SAC-FOIL', uom: 'Sachet', description: '5g foil sachet for powders', status: 'Inactive' },
-];
-
 const formatDate = (dateString?: string) => {
   if (!dateString) return "N/A";
   const date = new Date(dateString);

@@ -32,13 +32,6 @@ export interface GST {
   remarks?: string;
 }
 
-const initialMockData: GST[] = [
-  { id: '1', hsnCode: '30049099', description: 'Medicaments consisting of mixed or unmixed products', gstPercent: '12%', effectiveDate: '2026-06-01', createdBy: 'Admin User', lastUpdatedBy: 'Admin User', lastUpdatedDate: '2026-06-01', status: 'Active' },
-  { id: '2', hsnCode: '30041010', description: 'Penicillins or derivatives thereof', gstPercent: '12%', effectiveDate: '2026-06-05', createdBy: 'Admin User', lastUpdatedBy: 'System', lastUpdatedDate: '2026-06-05', status: 'Active' },
-  { id: '3', hsnCode: '30022011', description: 'Vaccines for human medicine', gstPercent: '5%', effectiveDate: '2026-06-10', createdBy: 'System', lastUpdatedBy: 'Admin User', lastUpdatedDate: '2026-06-10', status: 'Active' },
-  { id: '4', hsnCode: '30061010', description: 'Sterile surgical catgut', gstPercent: '12%', effectiveDate: '2025-12-01', createdBy: 'Admin User', lastUpdatedBy: 'Admin User', lastUpdatedDate: '2025-12-01', status: 'Inactive' },
-];
-
 const formatDate = (dateString?: string): string => {
   if (!dateString) return 'N/A';
   const date = new Date(dateString);

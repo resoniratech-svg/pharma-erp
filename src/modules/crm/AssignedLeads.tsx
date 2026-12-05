@@ -194,17 +194,7 @@ export default function AssignedLeads() {
         assignedTo: l.assignedMrName || '',
         _dbId: l.id,
       }));
-      if (mapped.length === 0 && (currentRole === 'MEDICAL_REPRESENTATIVE' || currentRole === 'ROLE_MEDICAL_REPRESENTATIVE')) {
-        const mockAssignedLeads = [
-          { id: 'LEAD-1001', leadCode: 'LEAD-1001', name: 'Dr. Ramesh Kumar', type: 'Doctor', contact: '9876543210', territory: 'Hyderabad', status: 'New', followUpDate: '12-08-2026', source: 'Direct Visit', createdAt: '10/08/2026', createdBy: 'Admin', _dbId: 'm1' },
-          { id: 'LEAD-1002', leadCode: 'LEAD-1002', name: 'Sri Medicals', type: 'Retailer', contact: '9876543211', territory: 'Karimnagar', status: 'Contacted', followUpDate: '14-08-2026', source: 'Direct Visit', createdAt: '10/08/2026', createdBy: 'Admin', _dbId: 'm2' },
-          { id: 'LEAD-1003', leadCode: 'LEAD-1003', name: 'ABC Distributors', type: 'Distributor', contact: '9876543212', territory: 'Warangal', status: 'Qualified', followUpDate: '16-08-2026', source: 'Direct Visit', createdAt: '10/08/2026', createdBy: 'Admin', _dbId: 'm3' },
-          { id: 'LEAD-1004', leadCode: 'LEAD-1004', name: 'City Care Hospital', type: 'Hospital', contact: '9876543213', territory: 'Hyderabad', status: 'New', followUpDate: '-', source: 'Direct Visit', createdAt: '10/08/2026', createdBy: 'Admin', _dbId: 'm4' },
-        ];
-        setLeads(mockAssignedLeads as any);
-      } else {
-        setLeads(mapped as any);
-      }
+      setLeads(mapped as any);
     }).catch((err) => console.error('Failed to load leads:', err));
   }, []);
 

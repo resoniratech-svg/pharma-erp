@@ -63,14 +63,15 @@ import { inwardStockService } from './services/inwardStockService';
 import { outwardStockService } from './services/outwardStockService';
 import { warehouseTransferService } from './services/warehouseTransferService';
 import { dashboardService } from './services/dashboardService';
+import { retailerOrderService } from './services/retailerOrderService';
 
-/* ── Mock Data ───────────────────────────────────────────────────── */
+/* ── Base KPI Definitions (hydrated from live API data) ────────────── */
 
 const primaryKpiData = [
   {
     title: 'Total Revenue',
-    value: '₹12.4M',
-    trend: '+14.5%',
+    value: '₹0.0M',
+    trend: 'Live',
     isPositive: true,
     icon: TrendingUp,
     iconColor: 'text-emerald-600',
@@ -81,8 +82,8 @@ const primaryKpiData = [
   },
   {
     title: 'Outstanding Receivables',
-    value: '₹3.2M',
-    trend: '-2.4%',
+    value: '₹0.0M',
+    trend: 'Pending',
     isPositive: false,
     icon: TrendingDown,
     iconColor: 'text-brand-primary',
@@ -93,8 +94,8 @@ const primaryKpiData = [
   },
   {
     title: 'Active Orders',
-    value: '1,284',
-    trend: '+5.2%',
+    value: '0',
+    trend: 'Live',
     isPositive: true,
     icon: ShoppingCart,
     iconColor: 'text-cyan-600',
@@ -105,9 +106,9 @@ const primaryKpiData = [
   },
   {
     title: 'Critical Alerts',
-    value: '12',
-    trend: 'Needs action',
-    isPositive: false,
+    value: '0',
+    trend: 'All clear',
+    isPositive: true,
     icon: AlertTriangle,
     iconColor: 'text-rose-600',
     iconBg: 'bg-rose-50',
@@ -120,8 +121,8 @@ const primaryKpiData = [
 const secondaryKpiData = [
   {
     title: 'Inventory Value',
-    value: '₹45.6M',
-    trend: '+1.2%',
+    value: '₹0.0M',
+    trend: 'Live',
     isPositive: true,
     icon: Package,
     iconColor: 'text-blue-600',
@@ -132,8 +133,8 @@ const secondaryKpiData = [
   },
   {
     title: 'Expiring Products',
-    value: '84',
-    trend: '-12%',
+    value: '0',
+    trend: '<= 90 Days',
     isPositive: true,
     icon: Clock,
     iconColor: 'text-amber-600',
@@ -144,9 +145,9 @@ const secondaryKpiData = [
   },
   {
     title: 'Pending Dispatches',
-    value: '156',
-    trend: '+8%',
-    isPositive: false,
+    value: '0',
+    trend: 'Live',
+    isPositive: true,
     icon: ArrowRight,
     iconColor: 'text-brand-primary',
     iconBg: 'bg-brand-light',
@@ -156,9 +157,9 @@ const secondaryKpiData = [
   },
   {
     title: 'GST Payable',
-    value: '₹1.8M',
-    trend: 'Due in 5 days',
-    isPositive: false,
+    value: '₹0.0M',
+    trend: 'Current period',
+    isPositive: true,
     icon: FileText,
     iconColor: 'text-pink-600',
     iconBg: 'bg-pink-50',
@@ -166,69 +167,6 @@ const secondaryKpiData = [
     glowColorIdle: 'rgba(236, 72, 153, 0.22)',
     borderGradient: 'linear-gradient(135deg, #ec4899 0%, #f472b6 50%, #fbcfe8 100%)',
   },
-];
-
-const salesData = [
-  { name: 'Week 1', sales: 4000 },
-  { name: 'Week 2', sales: 3000 },
-  { name: 'Week 3', sales: 5000 },
-  { name: 'Week 4', sales: 4500 },
-  { name: 'Week 5', sales: 6000 },
-  { name: 'Week 6', sales: 5500 },
-];
-
-const inventoryData = [
-  { name: 'Stable', value: 75, color: '#10b981' },
-  { name: 'Low', value: 15, color: '#f59e0b' },
-  { name: 'Critical', value: 10, color: '#ef4444' },
-];
-
-const recentOrders = [
-  { id: 'ORD-8901', client: 'Apollo Hospitals', status: 'Shipped', amount: '₹1,24,000', date: 'Oct 12, 2026' },
-  { id: 'ORD-8902', client: 'Care Pharmacy', status: 'Pending', amount: '₹45,500', date: 'Oct 12, 2026' },
-  { id: 'ORD-8903', client: 'MediPlus Network', status: 'Failed', amount: '₹89,200', date: 'Oct 11, 2026' },
-  { id: 'ORD-8904', client: 'City Clinic', status: 'Shipped', amount: '₹12,400', date: 'Oct 10, 2026' },
-];
-
-
-
-const criticalAlertsData = [
-  { id: 'ALT-001', type: 'Payment Overdue', reference: 'INV-2026-089', priority: 'Critical', date: 'Oct 12, 2026', status: 'Pending' },
-  { id: 'ALT-002', type: 'Stock Depletion', reference: 'SKU-PARA-500', priority: 'High', date: 'Oct 12, 2026', status: 'Pending' },
-  { id: 'ALT-003', type: 'License Expiry', reference: 'DL-MH-2024', priority: 'Critical', date: 'Oct 11, 2026', status: 'In Progress' },
-  { id: 'ALT-004', type: 'Bank Sync Failed', reference: 'HDFC-ACC-109', priority: 'High', date: 'Oct 10, 2026', status: 'Resolved' },
-];
-
-/* ── Distributor Dashboard Data (DIST-001 Metro Pharma Distributors) ── */
-const distributorOrders = [
-  { id: 'ORD-2026-1001', client: 'Retail Pharmacy Hub', status: 'Submitted', amount: '₹9,100', date: '15 Oct 2026' },
-  { id: 'ORD-2026-1002', client: 'City Medical Store', status: 'Draft', amount: '₹4,500', date: '16 Oct 2026' },
-  { id: 'ORD-2026-1005', client: 'Sunrise Health Care', status: 'Fulfilled', amount: '₹12,350', date: '14 Oct 2026' },
-  { id: 'ORD-2026-1006', client: 'Apollo Sub-Depot', status: 'Submitted', amount: '₹7,200', date: '13 Oct 2026' },
-];
-
-const distributorNotifications = [
-  { id: 'N1', icon: CheckCircle2, iconColor: 'text-emerald-600', iconBg: 'bg-emerald-50', message: 'Your order ORD-2026-1001 has been dispatched.', time: '2 hours ago' },
-  { id: 'N2', icon: IndianRupee, iconColor: 'text-brand-primary', iconBg: 'bg-brand-light', message: 'Payment of ₹9,100 received for INV-2026-089.', time: '5 hours ago' },
-  { id: 'N3', icon: FileText, iconColor: 'text-blue-600', iconBg: 'bg-blue-50', message: 'Invoice INV-2026-095 has been generated for your account.', time: '1 day ago' },
-  { id: 'N4', icon: Bell, iconColor: 'text-amber-600', iconBg: 'bg-amber-50', message: 'New scheme available for your account: Monsoon Offer 2026.', time: '2 days ago' },
-  { id: 'N5', icon: AlertTriangle, iconColor: 'text-rose-600', iconBg: 'bg-rose-50', message: 'Low stock alert: Amoxicillin 500mg (PRD-001) is running low.', time: '3 days ago' },
-];
-
-/* ── Retailer Dashboard Data (RET-001 City Medical Store) ── */
-const retailerOrders = [
-  { id: 'ORD-2026-9081', status: 'Shipped', amount: '₹14,200', date: '15 Oct 2026' },
-  { id: 'ORD-2026-9082', status: 'Pending', amount: '₹8,500', date: '16 Oct 2026' },
-  { id: 'ORD-2026-9085', status: 'Delivered', amount: '₹22,150', date: '14 Oct 2026' },
-  { id: 'ORD-2026-9086', status: 'Shipped', amount: '₹11,400', date: '13 Oct 2026' },
-];
-
-const retailerNotifications = [
-  { id: 'R1', icon: Truck, iconColor: 'text-emerald-600', iconBg: 'bg-emerald-50', message: 'Your order ORD-2026-9081 has been dispatched.', time: '1 hour ago' },
-  { id: 'R2', icon: FileText, iconColor: 'text-blue-600', iconBg: 'bg-blue-50', message: 'Invoice INV-2026-550 has been generated.', time: '4 hours ago' },
-  { id: 'R3', icon: IndianRupee, iconColor: 'text-brand-primary', iconBg: 'bg-brand-light', message: 'Payment of ₹14,200 received successfully.', time: '1 day ago' },
-  { id: 'R4', icon: Bell, iconColor: 'text-amber-600', iconBg: 'bg-amber-50', message: 'New promotional scheme available: Winter Wellness.', time: '2 days ago' },
-  { id: 'R5', icon: CheckCircle2, iconColor: 'text-emerald-600', iconBg: 'bg-emerald-50', message: 'Order ORD-2026-9085 delivered successfully.', time: '3 days ago' },
 ];
 
 /* ── Animation Helpers ───────────────────────────────────────────── */
@@ -538,6 +476,21 @@ export default function Dashboard() {
   const [allInward, setAllInward] = useState<any[]>([]);
   const [allOutward, setAllOutward] = useState<any[]>([]);
   const [allTransfer, setAllTransfer] = useState<any[]>([]);
+  const [liveRecentOrders, setLiveRecentOrders] = useState<Array<{
+    id: string;
+    client: string;
+    status: string;
+    amount: string;
+    date: string;
+  }>>([]);
+  const [liveCriticalAlerts, setLiveCriticalAlerts] = useState<Array<{
+    id: string;
+    type: string;
+    reference: string;
+    priority: string;
+    date: string;
+    status: string;
+  }>>([]);
   // Super Admin KPIs State
   const [superAdminData, setSuperAdminData] = useState({
     totalSales: 0,
@@ -581,6 +534,37 @@ export default function Dashboard() {
         });
       }
     });
+
+    // Hydrate recent orders and critical alerts from live backend records
+    retailerOrderService.getRetailerOrders()
+      .then((orders) => {
+        const mapped = (orders || []).slice(0, 6).map((o: any) => ({
+          id: o.orderNumber || `ORD-${o.id}`,
+          client: o.retailerName || o.distributorName || 'N/A',
+          status: o.status || 'Pending',
+          amount: `₹${Number(o.totalAmount || 0).toLocaleString()}`,
+          date: o.createdAt ? new Date(o.createdAt).toLocaleDateString() : '-',
+        }));
+        setLiveRecentOrders(mapped);
+      })
+      .catch(() => setLiveRecentOrders([]));
+
+    billingService.loadInvoices()
+      .then((invs) => {
+        const overdueAlerts = (invs || [])
+          .filter((inv: any) => ['UNPAID', 'PENDING', 'Unpaid', 'Overdue'].includes(inv.status))
+          .slice(0, 5)
+          .map((inv: any, idx: number) => ({
+            id: `INV-ALT-${idx}`,
+            type: 'Payment Pending',
+            reference: inv.invoiceNumber || inv.id,
+            priority: inv.status === 'Overdue' ? 'Critical' : 'High',
+            date: inv.date ? new Date(inv.date).toLocaleDateString() : '-',
+            status: 'Pending',
+          }));
+        setLiveCriticalAlerts(overdueAlerts);
+      })
+      .catch(() => setLiveCriticalAlerts([]));
 
     const expiringItems: any[] = [];
     const now = new Date();
@@ -1251,7 +1235,7 @@ export default function Dashboard() {
   if (activeRole === ROLE_WAREHOUSE_MANAGER) {
     displayPrimaryKpis = wmKpis;
   } else if (activeRole === ROLE_ACCOUNTANT) {
-    displayPrimaryKpis = primaryKpiData.filter(k => ['Total Revenue', 'Outstanding Receivables'].includes(k.title));
+    displayPrimaryKpis = globalKpis.filter(k => ['Total Revenue', 'Outstanding Receivables'].includes(k.title));
   } else if (activeRole === ROLE_DISTRIBUTOR) {
     displayPrimaryKpis = distributorKpis;
   } else if (activeRole === ROLE_RETAILER) {
@@ -1261,6 +1245,31 @@ export default function Dashboard() {
   } else if (activeRole === ROLE_TRANSPORT_STAFF) {
     displayPrimaryKpis = primaryKpiData.filter(k => ['Active Orders', 'Critical Alerts'].includes(k.title));
   }
+
+  const liveInventoryHealth = useMemo(() => {
+    const total = allInventory.length;
+    if (total === 0) {
+      return [
+        { name: 'Stable', value: 0, color: '#10b981' },
+        { name: 'Low', value: 0, color: '#f59e0b' },
+        { name: 'Critical', value: 0, color: '#ef4444' },
+      ];
+    }
+    let critical = 0;
+    let low = 0;
+    let stable = 0;
+    allInventory.forEach((item: InventoryItem) => {
+      const qty = Number(item.availableStock || 0);
+      if (qty <= 0) critical++;
+      else if (qty < 50) low++;
+      else stable++;
+    });
+    return [
+      { name: 'Stable', value: Math.round((stable / total) * 100), color: '#10b981' },
+      { name: 'Low', value: Math.round((low / total) * 100), color: '#f59e0b' },
+      { name: 'Critical', value: Math.round((critical / total) * 100), color: '#ef4444' },
+    ];
+  }, [allInventory]);
 
   const showSalesChart = [ROLE_SUPER_ADMIN, ROLE_ACCOUNTANT].includes(activeRole);
   const showInventoryHealth = [ROLE_SUPER_ADMIN, ROLE_WAREHOUSE_MANAGER].includes(activeRole);
@@ -1476,21 +1485,23 @@ export default function Dashboard() {
                 <div className="h-[180px] w-full relative">
                   <ResponsiveContainer width="100%" height="100%">
                     <PieChart>
-                      <Pie data={isWarehouseManager ? wmChartData : inventoryData} cx="50%" cy="50%" innerRadius={55} outerRadius={75} paddingAngle={3} dataKey="value" stroke="none">
-                        {(isWarehouseManager ? wmChartData : inventoryData).map((entry, index) => <Cell key={`cell-${index}`} fill={entry.color} />)}
+                      <Pie data={isWarehouseManager ? wmChartData : liveInventoryHealth} cx="50%" cy="50%" innerRadius={55} outerRadius={75} paddingAngle={3} dataKey="value" stroke="none">
+                        {(isWarehouseManager ? wmChartData : liveInventoryHealth).map((entry, index) => <Cell key={`cell-${index}`} fill={entry.color} />)}
                       </Pie>
                       <RechartsTooltip contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 2px 4px rgb(0 0 0 / 0.1)' }} />
                     </PieChart>
                   </ResponsiveContainer>
                   <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
                     <span className="text-2xl font-bold text-slate-800">
-                      {isWarehouseManager ? (wmChartData.find(d => d.name === 'Healthy')?.value || 0).toLocaleString() : '75%'}
+                      {isWarehouseManager
+                        ? (wmChartData.find(d => d.name === 'Healthy')?.value || 0).toLocaleString()
+                        : `${liveInventoryHealth.find(d => d.name === 'Stable')?.value ?? 0}%`}
                     </span>
                     <span className="text-xs text-slate-500 font-medium">Healthy</span>
                   </div>
                 </div>
                 <div className="mt-auto pt-4 space-y-3">
-                  {(isWarehouseManager ? wmChartData : inventoryData).map((item) => (
+                  {(isWarehouseManager ? wmChartData : liveInventoryHealth).map((item) => (
                     <div key={item.name} className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <div className="w-3 h-3 rounded-full" style={{ backgroundColor: item.color }} />
@@ -1739,15 +1750,16 @@ export default function Dashboard() {
                       </tr>
                     )
                   ) : (
-                    recentOrders.map((order) => {
+                    liveRecentOrders.length > 0 ? liveRecentOrders.map((order) => {
                       let StatusIcon = Clock;
                       let statusColor = 'text-amber-600';
                       let statusBg = 'bg-amber-50';
-                      if (order.status === 'Shipped') {
+                      const normStatus = String(order.status || '').toUpperCase();
+                      if (['SHIPPED', 'APPROVED', 'DELIVERED', 'PROCESSING'].includes(normStatus)) {
                         StatusIcon = CheckCircle2;
                         statusColor = 'text-emerald-600';
                         statusBg = 'bg-emerald-50';
-                      } else if (order.status === 'Failed') {
+                      } else if (['FAILED', 'CANCELLED', 'REJECTED'].includes(normStatus)) {
                         StatusIcon = XCircle;
                         statusColor = 'text-rose-600';
                         statusBg = 'bg-rose-50';
@@ -1765,13 +1777,23 @@ export default function Dashboard() {
                           <td className="py-4 px-6 text-sm font-bold text-slate-700">{order.amount}</td>
                           <td className="py-4 px-6 text-sm font-medium text-slate-500">{order.date}</td>
                           <td className="py-4 px-6 text-right">
-                            <button className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-full transition-colors outline-none">
+                            <button
+                              onClick={() => navigate('/workspace/orders/retailer')}
+                              className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-full transition-colors outline-none"
+                              title="View Orders"
+                            >
                               <MoreVertical className="w-5 h-5" />
                             </button>
                           </td>
                         </tr>
                       );
-                    })
+                    }) : (
+                      <tr>
+                        <td colSpan={6} className="py-8 text-center text-slate-500 text-sm bg-slate-50/50">
+                          No recent orders found.
+                        </td>
+                      </tr>
+                    )
                   )}
                 </tbody>
               </table>
@@ -1789,17 +1811,23 @@ export default function Dashboard() {
               </h2>
             </div>
             <ul className="divide-y divide-slate-100">
-              {(activeRole === ROLE_DISTRIBUTOR ? distributorData.notifications : activeRole === ROLE_RETAILER ? retailerData.notifications : retailerNotifications).map((n) => (
-                <li key={n.id} className="flex items-start gap-4 px-6 py-4 hover:bg-slate-50/60 transition-colors">
-                  <div className={`w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 ${n.iconBg}`}>
-                    <n.icon className={`w-4 h-4 ${n.iconColor}`} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-slate-700 leading-snug">{n.message}</p>
-                    <p className="text-xs text-slate-400 mt-1">{n.time}</p>
-                  </div>
+              {(activeRole === ROLE_DISTRIBUTOR ? distributorData.notifications : retailerData.notifications).length > 0 ? (
+                (activeRole === ROLE_DISTRIBUTOR ? distributorData.notifications : retailerData.notifications).map((n) => (
+                  <li key={n.id} className="flex items-start gap-4 px-6 py-4 hover:bg-slate-50/60 transition-colors">
+                    <div className={`w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 ${n.iconBg}`}>
+                      <n.icon className={`w-4 h-4 ${n.iconColor}`} />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-700 leading-snug">{n.message}</p>
+                      <p className="text-xs text-slate-400 mt-1">{n.time}</p>
+                    </div>
+                  </li>
+                ))
+              ) : (
+                <li className="px-6 py-8 text-center text-sm text-slate-500">
+                  No recent notifications.
                 </li>
-              ))}
+              )}
             </ul>
           </motion.div>
         )}
@@ -1811,7 +1839,10 @@ export default function Dashboard() {
               <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
                 <AlertTriangle className="w-5 h-5 text-rose-500" /> Critical Alerts
               </h2>
-              <button className="flex items-center gap-1 text-sm font-medium text-brand-primary hover:text-brand-primary transition-colors">
+              <button
+                onClick={() => navigate('/workspace/inventory/alerts')}
+                className="flex items-center gap-1 text-sm font-medium text-brand-primary hover:text-brand-primary transition-colors"
+              >
                 View Action Center <ArrowRight className="w-4 h-4" />
               </button>
             </div>
@@ -1828,7 +1859,7 @@ export default function Dashboard() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {criticalAlertsData.map((alert) => {
+                  {liveCriticalAlerts.length > 0 ? liveCriticalAlerts.map((alert) => {
                     let priorityColor = 'bg-amber-100 text-amber-700';
                     if (alert.priority === 'Critical') priorityColor = 'bg-rose-100 text-rose-700';
                     if (alert.priority === 'High') priorityColor = 'bg-orange-100 text-orange-700';
@@ -1845,13 +1876,22 @@ export default function Dashboard() {
                         <td className="py-4 px-6 text-sm font-medium text-slate-500">{alert.date}</td>
                         <td className="py-4 px-6 text-sm font-medium text-slate-600">{alert.status}</td>
                         <td className="py-4 px-6 text-right">
-                          <button className="p-2 text-slate-400 hover:text-brand-primary hover:bg-brand-light rounded-full transition-colors outline-none">
+                          <button
+                            onClick={() => navigate('/workspace/super-admin/pending-payment-tracking')}
+                            className="p-2 text-slate-400 hover:text-brand-primary hover:bg-brand-light rounded-full transition-colors outline-none"
+                          >
                             <Eye className="w-5 h-5" />
                           </button>
                         </td>
                       </tr>
                     );
-                  })}
+                  }) : (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-slate-500 text-sm bg-slate-50/50">
+                        No critical alerts found.
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>

@@ -59,162 +59,8 @@ const DEFAULT_REASONS = [
   'Discount Adjustment'
 ];
 
-const INITIAL_MOCK_NOTES: DistributorCreditNote[] = [
-  {
-    id: 'cn-dist-001',
-    cnNo: 'CN-DIST-2026-0001',
-    cnDate: '26-Nov-2026',
-    direction: 'ISSUED_TO_RETAILER',
-    customerName: 'Apollo Pharmacy - Banjara Hills',
-    customerType: 'Retailer',
-    retailerCode: 'RET-0012',
-    againstInvoiceNo: 'INV-20261120-0018',
-    invoiceDate: '20-Nov-2026',
-    reason: 'Sales Return',
-    taxableAmount: 4500.0,
-    gstAmount: 540.0,
-    totalAmount: 5040.0,
-    status: 'SETTLED',
-    remarks: 'Slow moving inventory returned in salable condition',
-    disposition: 'SALABLE',
-    items: [
-      {
-        id: 1,
-        productName: 'Paracetamol 650mg Tabs',
-        productCode: 'PRD-001',
-        batchNumber: 'BAT-2026-09A',
-        expiryDate: '12/2027',
-        quantity: 20,
-        rate: 225.0,
-        gstPercent: 12,
-        totalAmount: 5040.0
-      }
-    ]
-  },
-  {
-    id: 'cn-dist-002',
-    cnNo: 'CN-DIST-2026-0002',
-    cnDate: '25-Nov-2026',
-    direction: 'ISSUED_TO_RETAILER',
-    customerName: 'MedPlus Health Services - Secunderabad',
-    customerType: 'Retailer',
-    retailerCode: 'RET-0045',
-    againstInvoiceNo: 'INV-20261115-0089',
-    invoiceDate: '15-Nov-2026',
-    reason: 'Expiry Return',
-    taxableAmount: 7200.0,
-    gstAmount: 864.0,
-    totalAmount: 8064.0,
-    status: 'APPROVED',
-    remarks: 'Short expiry batches recalled from retailer shelf',
-    disposition: 'QUARANTINE_DUMP',
-    items: [
-      {
-        id: 2,
-        productName: 'Amoxicillin 500mg Capsules',
-        productCode: 'PRD-004',
-        batchNumber: 'BAT-2024-EXP01',
-        expiryDate: '11/2026',
-        quantity: 15,
-        rate: 480.0,
-        gstPercent: 12,
-        totalAmount: 8064.0
-      }
-    ]
-  },
-  {
-    id: 'cn-dist-003',
-    cnNo: 'CN-DIST-2026-0003',
-    cnDate: '24-Nov-2026',
-    direction: 'ISSUED_TO_RETAILER',
-    customerName: 'Sri Balaji Medicals',
-    customerType: 'Retailer',
-    retailerCode: 'RET-0088',
-    againstInvoiceNo: 'INV-20261118-0034',
-    invoiceDate: '18-Nov-2026',
-    reason: 'Damaged Goods/Breakage',
-    taxableAmount: 1850.0,
-    gstAmount: 222.0,
-    totalAmount: 2072.0,
-    status: 'SETTLED',
-    remarks: 'Transit breakage confirmed during unboxing',
-    disposition: 'QUARANTINE_DUMP',
-    items: [
-      {
-        id: 3,
-        productName: 'Cough Syrup 100ml Glass Bottle',
-        productCode: 'PRD-019',
-        batchNumber: 'BAT-2026-BRK02',
-        expiryDate: '08/2027',
-        quantity: 10,
-        rate: 185.0,
-        gstPercent: 12,
-        totalAmount: 2072.0
-      }
-    ]
-  },
-  {
-    id: 'cn-dist-004',
-    cnNo: 'CN-DIST-2026-0004',
-    cnDate: '23-Nov-2026',
-    direction: 'ISSUED_TO_RETAILER',
-    customerName: 'Care Pharmacy & Surgicals',
-    customerType: 'Retailer',
-    retailerCode: 'RET-0102',
-    againstInvoiceNo: 'INV-20261110-0012',
-    invoiceDate: '10-Nov-2026',
-    reason: 'Rate Difference',
-    taxableAmount: 3200.0,
-    gstAmount: 384.0,
-    totalAmount: 3584.0,
-    status: 'APPROVED',
-    remarks: 'Special festival discount rate adjusted post billing',
-    disposition: 'FINANCIAL_ONLY',
-    items: [
-      {
-        id: 4,
-        productName: 'Azithromycin 500mg Tabs',
-        productCode: 'PRD-008',
-        batchNumber: 'BAT-2026-AZ09',
-        expiryDate: '04/2028',
-        quantity: 40,
-        rate: 80.0,
-        gstPercent: 12,
-        totalAmount: 3584.0
-      }
-    ]
-  },
-  {
-    id: 'cn-comp-001',
-    cnNo: 'CN-CORP-2026-0114',
-    cnDate: '22-Nov-2026',
-    direction: 'RECEIVED_FROM_COMPANY',
-    customerName: 'MJ Healthcare Corporate / Super Admin',
-    customerType: 'Manufacturer',
-    againstInvoiceNo: 'SUP-INV-2026-0921',
-    invoiceDate: '05-Nov-2026',
-    reason: 'Expiry Return',
-    taxableAmount: 34500.0,
-    gstAmount: 4140.0,
-    totalAmount: 38640.0,
-    status: 'SETTLED',
-    remarks: 'Consolidated expired return credit note settled by company',
-    disposition: 'QUARANTINE_DUMP',
-    items: [
-      {
-        id: 5,
-        productName: 'Consolidated Recalled Antibiotics',
-        productCode: 'PRD-MULTI',
-        batchNumber: 'VARIOUS',
-        expiryDate: '10/2026',
-        quantity: 80,
-        rate: 431.25,
-        gstPercent: 12,
-        totalAmount: 38640.0
-      }
-    ]
-  }
-];
+const MOCK_CN_IDS = ['cn-dist-001', 'cn-dist-002', 'cn-dist-003', 'cn-dist-004', 'cn-comp-001'];
+const INITIAL_MOCK_NOTES: DistributorCreditNote[] = [];
 
 function getDistributorSettledIds(): Set<string> {
   try {
@@ -412,14 +258,15 @@ export default function DistributorCreditNotes() {
         const mapped = dbNotes.map(mapServiceNoteToDistributorNote);
         setData(mapped);
       } else {
-        // Fallback to local storage or initial notes
         const saved = localStorage.getItem('distributor_credit_notes');
-        setData(saved ? JSON.parse(saved) : INITIAL_MOCK_NOTES);
+        const parsed = saved ? JSON.parse(saved) : [];
+        setData(Array.isArray(parsed) ? parsed.filter((n: any) => !MOCK_CN_IDS.includes(n?.id)) : []);
       }
     } catch (err) {
       console.warn('Failed to load credit notes from DB, using fallback:', err);
       const saved = localStorage.getItem('distributor_credit_notes');
-      setData(saved ? JSON.parse(saved) : INITIAL_MOCK_NOTES);
+      const parsed = saved ? JSON.parse(saved) : [];
+      setData(Array.isArray(parsed) ? parsed.filter((n: any) => !MOCK_CN_IDS.includes(n?.id)) : []);
     } finally {
       setLoading(false);
     }

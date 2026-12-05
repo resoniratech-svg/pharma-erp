@@ -72,8 +72,6 @@ interface Outward {
   expectedDeliveryDate?: string;
 }
 
-const MOCK_CLIENTS = ['Apollo Hospitals', 'Care Pharmacy', 'City Clinic'];
-
 const formatDate = (dateString: string | undefined) => {
   if (!dateString) return "-";
   if (dateString.match(/^\d{2}-\d{2}-\d{4}$/)) {

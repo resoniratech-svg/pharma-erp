@@ -23,13 +23,7 @@ interface AppNotification {
   status: 'Unread' | 'Read' | 'Archived';
 }
 
-const initialMockData: AppNotification[] = [
-  { id: '1', dateTime: '2026-11-02T10:15:00', module: 'Inventory Module', notificationType: 'Stock Alert', message: 'Paracetamol 500mg batch expiring in 30 days', severity: 'Warning', status: 'Unread' },
-  { id: '2', dateTime: '2026-11-02T09:30:00', module: 'Finance Module', notificationType: 'Payment Failed', message: 'Auto-debit for License renewal failed', severity: 'Critical', status: 'Unread' },
-  { id: '3', dateTime: '2026-11-01T16:45:00', module: 'Dispatch Module', notificationType: 'Shipment Delayed', message: 'Order ORD-5501 delayed due to transport strike', severity: 'Warning', status: 'Read' },
-  { id: '4', dateTime: '2026-11-01T11:20:00', module: 'System Module', notificationType: 'System Update', message: 'ERP version 2.4.1 deployed successfully', severity: 'Info', status: 'Read' },
-  { id: '5', dateTime: '2026-10-28T14:00:00', module: 'Sales Module', notificationType: 'Order Approved', message: 'Bulk order ORD-5490 approved by Regional Head', severity: 'Info', status: 'Archived' },
-];
+const initialMockData: AppNotification[] = [];
 
 export default function NotificationCenter() {
   const [data, setData] = useState<AppNotification[]>(initialMockData);

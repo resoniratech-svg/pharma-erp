@@ -3,49 +3,21 @@ import { calculateOrderPricing, resolveGstInclusiveOrderTotal } from '../utils/o
 
 const STORAGE_KEY = 'pharma_erp_orders';
 
-const initialOrdersSeed: any[] = [
-  {
-    id: '1', orderNo: 'ORD-2026-1001', distributorName: 'Metro Pharma Distributors', distributorCode: 'DIST-001',
-    date: '15-10-2026', expectedDeliveryDate: '18-10-2026', status: 'Pending',
-    deliveryLocation: 'Mumbai Central', warehouse: 'West Zone Hub', remarks: 'Urgent delivery required',
-    items: [
-      { productCode: 'PRD-001', productName: 'Amoxicillin 500mg', packType: '10x10 Tablets', ptr: 110, quantity: 50, scheme: '10+1 Free', amount: 5500 },
-      { productCode: 'PRD-003', productName: 'Vitamin C 1000mg', packType: '20 Tablets Tube', ptr: 180, quantity: 20, scheme: '5% Off', amount: 3600 }
-    ]
-  },
-  {
-    id: '2', orderNo: 'ORD-2026-1002', distributorName: 'Metro Pharma Distributors', distributorCode: 'DIST-001',
-    date: '16-10-2026', expectedDeliveryDate: '19-10-2026', status: 'Draft',
-    deliveryLocation: 'Mumbai Central', warehouse: 'West Zone Hub', remarks: '',
-    items: [
-      { productCode: 'PRD-002', productName: 'Paracetamol 650mg', packType: '15x10 Tablets', ptr: 45, quantity: 100, scheme: 'No Scheme', amount: 4500 }
-    ]
-  },
-  {
-    id: '3', orderNo: 'ORD-2026-1003', distributorName: 'Global Health Supply', distributorCode: 'DIST-002',
-    date: '10-10-2026', expectedDeliveryDate: '14-10-2026', status: 'Approved',
-    deliveryLocation: 'Delhi North', warehouse: 'North Zone Hub', remarks: '',
-    items: [
-      { productCode: 'PRD-005', productName: 'Ibuprofen 400mg', packType: '10x10 Tablets', ptr: 75, quantity: 200, scheme: 'No Scheme', amount: 15000 }
-    ]
-  },
-  {
-    id: '4', orderNo: 'ORD-2026-1004', distributorName: 'Carewell Agencies', distributorCode: 'DIST-003',
-    date: '05-10-2026', expectedDeliveryDate: '08-10-2026', status: 'Fulfilled',
-    deliveryLocation: 'Bangalore South', warehouse: 'South Zone Hub', remarks: '',
-    items: [
-      { productCode: 'PRD-001', productName: 'Amoxicillin 500mg', packType: '10x10 Tablets', ptr: 110, quantity: 100, scheme: '10+1 Free', amount: 11000 }
-    ]
-  }
-];
+const MOCK_ORDER_NUMS = ['ORD-2026-1001', 'ORD-2026-1002', 'ORD-2026-1003', 'ORD-2026-1004'];
+const initialOrdersSeed: any[] = [];
 
 export const orderService = {
   getAll: () => {
     const data = localStorage.getItem(STORAGE_KEY);
-    if (data) return JSON.parse(data);
-    const token = localStorage.getItem('authToken');
-    if (token && !token.startsWith('local_token_')) return [];
-    return initialOrdersSeed;
+    if (data) {
+      try {
+        const parsed = JSON.parse(data);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((o: any) => !MOCK_ORDER_NUMS.includes(o?.orderNo));
+        }
+      } catch (e) {}
+    }
+    return [];
   },
 
   async loadOrders(): Promise<any[]> {
@@ -141,7 +113,10 @@ export const orderService = {
 
     const localStored = localStorage.getItem(STORAGE_KEY);
     const localOrders: any[] = localStored ? JSON.parse(localStored) : [];
-    const finalOrders = localOrders.length > 0 ? localOrders : (isBackendAuth ? [] : initialOrdersSeed);
+    const finalOrders = localOrders.filter((o: any) => !MOCK_ORDER_NUMS.includes(o?.orderNo));
+    if (finalOrders.length === 0 && initialOrdersSeed.length === 0) {
+      return [];
+    }
     finalOrders.sort((a: any, b: any) => {
       const idA = parseInt(String(a.id).replace(/\D/g, '') || '0', 10);
       const idB = parseInt(String(b.id).replace(/\D/g, '') || '0', 10);
