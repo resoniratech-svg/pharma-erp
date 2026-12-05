@@ -259,7 +259,6 @@ const NavModules = {
 
 const ROLE_NAV_MAP: Record<string, NavItem[]> = {
   SUPER_ADMIN: [
-    NavModules.GPS,
     NavModules.SuperAdmin,
     NavModules.ProductManagement,
     NavModules.Inventory,
@@ -267,6 +266,7 @@ const ROLE_NAV_MAP: Record<string, NavItem[]> = {
     NavModules.DistributorPortal,
     NavModules.RetailerSystem,
     NavModules.MR,
+    NavModules.GPS,
     NavModules.CRM,
     NavModules.Accounting,
     NavModules.Billing,
@@ -425,8 +425,8 @@ const ROLE_NAV_MAP: Record<string, NavItem[]> = {
     NavModules.Settings
   ],
   MEDICAL_REPRESENTATIVE: [
-    NavModules.GPS,
     NavModules.MR,
+    NavModules.GPS,
     NavModules.CRM,
     NavModules.Alerts,
     NavModules.Settings
@@ -781,7 +781,7 @@ export function MainLayout() {
               return order.indexOf(a.label) - order.indexOf(b.label);
             }
             if (activeRole === ROLE_MEDICAL_REPRESENTATIVE) {
-              const order = ['Dashboard', 'GPS & Location Tracking', 'MR (Medical Representative)', 'Pre-Sales CRM', 'Alerts & Notifications', 'Settings'];
+              const order = ['Dashboard', 'MR (Medical Representative)', 'GPS & Location Tracking', 'Pre-Sales CRM', 'Alerts & Notifications', 'Settings'];
               return order.indexOf(a.label) - order.indexOf(b.label);
             }
             if (
