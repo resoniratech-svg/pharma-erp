@@ -17,6 +17,7 @@ import { type Column } from './components/shared';
 import { motion, AnimatePresence } from 'framer-motion';
 
 import { seedUsers, type UserRole } from '../../data/seedUsers';
+import { getAllowedRolesForCompany, normalizePurchasedModules } from '../../config/tenantConfig';
 import { salesOrganizationService } from '../../services/salesOrganizationService';
 import { distributorMasterService } from '../../services/distributorMasterService';
 import { retailerMasterService } from '../../services/retailerMasterService';
@@ -217,7 +218,7 @@ export default function UserManagement() {
           role: bu.role,
           status: (bu.isActive ? 'Active' : 'Inactive') as any,
           lastLogin: '-',
-          tenantId: null,
+          tenantId: (bu as any).companyId ?? null,
           gstNumber: meta.gstNumber || '',
           address: meta.address || '',
           licenseNumber: meta.licenseNumber || '',
@@ -260,21 +261,31 @@ export default function UserManagement() {
       // Tenant Scoping
       const sessionStr = localStorage.getItem('centralAuthSession');
       const session = sessionStr ? JSON.parse(sessionStr) : null;
-      if (session?.role === 'COMPANY_ADMIN' && session.tenantId) {
-        parsedUsers = parsedUsers.filter((u: any) => u.tenantId === session.tenantId);
+      const isCompanyAdminSession = session?.role === 'COMPANY_ADMIN' || session?.role === 'ADMIN';
+      if (isCompanyAdminSession && session?.tenantId) {
+        parsedUsers = parsedUsers.filter((u: any) =>
+          (u.tenantId === null || Number(u.tenantId) === Number(session.tenantId)) &&
+          u.role !== 'SUPER_ADMIN'
+        );
       }
-      
+
       setUsers(parsedUsers);
-      
+
       // Calculate roles summary
       const customRolesRaw = localStorage.getItem("custom_roles");
       const customRoles = customRolesRaw ? JSON.parse(customRolesRaw) : [];
-      
-      const systemRoleNames = [
+
+      const baseSystemRoles = [
         'SUPER_ADMIN', 'ADMIN', 'NATIONAL_SALES_HEAD',
         'REGIONAL_SALES_MANAGER', 'AREA_SALES_MANAGER', 'WAREHOUSE_MANAGER',
         'ACCOUNTANT', 'DISTRIBUTOR', 'RETAILER', 'MEDICAL_REPRESENTATIVE'
       ];
+      const allowedCompanyRoles = isCompanyAdminSession
+        ? getAllowedRolesForCompany(normalizePurchasedModules(session?.purchasedModules || []))
+        : null;
+      const systemRoleNames = allowedCompanyRoles
+        ? baseSystemRoles.filter(r => r !== 'SUPER_ADMIN' && allowedCompanyRoles.includes(r))
+        : baseSystemRoles;
       
       const allRolesData = [
         ...systemRoleNames.map(name => ({ title: name, status: 'Active' })),
@@ -450,8 +461,8 @@ export default function UserManagement() {
           });
           createdUserId = String(res.id);
         } catch (e: any) {
-          console.warn("Backend user create fallback to local:", e);
-          createdUserId = 'USR-' + Date.now();
+          alert(e?.message || "Failed to create user in database.");
+          return;
         }
       }
 
@@ -669,7 +680,7 @@ export default function UserManagement() {
               onClick={() => {
                 setEditMode(false);
                 setFormErrors({});
-                const defaultRole = 'NATIONAL_SALES_HEAD';
+                const defaultRole = activeRolesOptions[0]?.value || 'ADMIN';
                 setFormData({
                   empId: generateUserCode(defaultRole),
                   fullName: '',

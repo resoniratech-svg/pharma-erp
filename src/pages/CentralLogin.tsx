@@ -35,36 +35,23 @@ export default function CentralLogin() {
           user: userRecord
         };
       } else if (userRecord.roleId === 'COMPANY_ADMIN' || userRecord.roleId === 'ADMIN') {
-        const storedAdmins = localStorage.getItem('companyAdmins');
-        const companyAdmins = storedAdmins ? JSON.parse(storedAdmins) : [];
-        const companyAdmin = companyAdmins.find((ca: any) => ca.email.toLowerCase() === email.trim().toLowerCase());
-
-        const defaultModules = [
-          'Dashboard', 'Product Management', 'Inventory & Warehouse Management',
-          'C&F Management', 'Distributor Portal', 'Retailer Ordering System',
-          'Billing', 'Accounting & Finance', 'CRM', 'Medical Representative',
-          'NSM (National Sales Manager)', 'RSM (Regional Sales Manager)',
-          'ASM (Area Sales Manager)', 'GPS & Attendance', 'Settings'
-        ];
+        const dbModules = Array.isArray(userRecord.purchasedModules)
+          ? userRecord.purchasedModules
+          : ['Dashboard', 'Settings'];
 
         authPayload = {
           role: 'COMPANY_ADMIN',
-          tenantId: companyAdmin ? companyAdmin.companyCode : null,
-          purchasedModules: companyAdmin?.subscription?.purchasedModules || defaultModules,
-          user: userRecord
-        };
-      } else if (userRecord.roleId === 'RETAILER') {
-        authPayload = {
-          role: 'RETAILER',
-          tenantId: null,
-          purchasedModules: ['Retailer Ordering System'],
+          tenantId: userRecord.companyId ?? null,
+          companyName: userRecord.companyName || '',
+          purchasedModules: dbModules,
           user: userRecord
         };
       } else {
         authPayload = {
           role: userRecord.roleId,
-          tenantId: null,
-          purchasedModules: [],
+          tenantId: userRecord.companyId ?? null,
+          companyName: userRecord.companyName || '',
+          purchasedModules: Array.isArray(userRecord.purchasedModules) ? userRecord.purchasedModules : null,
           user: userRecord
         };
       }

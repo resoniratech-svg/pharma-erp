@@ -1,8 +1,9 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { Download, ChevronDown, Eye, EyeOff, Shield, X, Check, Search, Trash2 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 
 import { apiRequest } from '../../services/apiClient';
+import { ASSIGNABLE_MODULE_NAMES, normalizePurchasedModules } from '../../config/tenantConfig';
 
 // Using components from super-admin shared where available
 import {
@@ -44,11 +45,12 @@ interface SubscriptionDetails {
 
 interface CompanyAdmin {
   id: string;
+  companyId?: number;
   adminName: string;
   companyName: string;
   email: string;
-  passwordHash: string; // Plaintext for demo as requested
-  
+  passwordHash: string;
+
   companyCode?: string;
   gstNumber?: string;
   pan?: string;
@@ -60,128 +62,82 @@ interface CompanyAdmin {
   subscription?: SubscriptionDetails;
 }
 
-const erpModules = [
-  'Dashboard',
-  'Product Management',
-  'Inventory & Warehouse Management',
-  'C&F Management',
-  'Distributor Portal',
-  'Retailer Ordering System',
-  'Billing',
-  'Accounting & Finance',
-  'CRM',
-  'Medical Representative',
-  'NSM (National Sales Manager)',
-  'RSM (Regional Sales Manager)',
-  'ASM (Area Sales Manager)',
-  'GPS & Attendance',
-  'Settings'
-];
+const erpModules = ASSIGNABLE_MODULE_NAMES;
 
-const mockAdmins: any[] = [];
+const mapApiCompanyToAdmin = (c: any): CompanyAdmin => {
+  const adminId = `ADM-${String(c.id).padStart(3, '0')}`;
+  const primaryUser = c.users && c.users.length > 0 ? c.users[0] : null;
+  const sub = c.subscription;
+  const rawPermModules = Array.isArray(c.permissions)
+    ? c.permissions.map((p: any) => p.feature?.name).filter(Boolean)
+    : [];
+  const rawSubModules = Array.isArray(sub?.purchasedModules) && sub.purchasedModules.length > 0
+    ? sub.purchasedModules
+    : rawPermModules;
+  const dbModules = normalizePurchasedModules(
+    rawSubModules.length > 0 ? rawSubModules : ['Dashboard', 'Settings']
+  );
 
-const defaultCompanies = [
-  'PharmaCorp Pvt Ltd',
-  'HealthPlus Labs',
-  'MediCare Pharma',
-  'SunLife Pharmaceuticals',
-  'Apollo Life Sciences'
-];
+  return {
+    id: adminId,
+    companyId: Number(c.id),
+    adminName: primaryUser?.name || c.contactPerson || c.name || 'Company Admin',
+    companyName: c.name,
+    email: primaryUser?.email || c.email || '',
+    passwordHash: '********',
+    companyCode: c.code || `COMP-${c.id}`,
+    gstNumber: c.gstNumber,
+    subscription: {
+      plan: sub?.plan || 'Starter',
+      status: sub?.status || (c.isActive ? 'Active' : 'Trial'),
+      billingCycle: sub?.billingCycle || 'Monthly',
+      subscriptionAmount: Number(sub?.subscriptionAmount ?? 0),
+      currency: sub?.currency || 'INR',
+      gstPercentage: Number(sub?.gstPercentage ?? 18),
+      discount: Number(sub?.discount ?? 0),
+      finalAmount: Number(sub?.finalAmount ?? 0),
+      paymentStatus: sub?.paymentStatus || 'Pending',
+      paymentDate: sub?.paymentDate ? String(sub.paymentDate).split('T')[0] : '',
+      startDate: sub?.startDate ? String(sub.startDate).split('T')[0] : (c.createdAt ? String(c.createdAt).split('T')[0] : ''),
+      endDate: sub?.endDate ? String(sub.endDate).split('T')[0] : '',
+      renewalDate: sub?.renewalDate ? String(sub.renewalDate).split('T')[0] : '',
+      autoRenewal: sub?.autoRenewal ?? true,
+      maxUsers: Number(sub?.maxUsers ?? 10),
+      activeUsers: Number(c._count?.users ?? (c.users?.length || 0)),
+      storageLimit: sub?.storageLimit || '10GB',
+      deviceLimit: sub?.deviceLimit || '',
+      apiAccessLimit: sub?.apiAccessLimit || '',
+      purchasedModules: dbModules,
+      remarks: '',
+      lastUpdated: c.updatedAt ? String(c.updatedAt).split('T')[0] : '',
+      updatedBy: 'System',
+    },
+  };
+};
 
 export default function AdminManagement() {
   const [activeMainTab, setActiveMainTab] = useState<'company-admin'|'subscription'>('company-admin');
   const [search, setSearch] = useState('');
-  const [companies, setCompanies] = useState<string[]>(() => {
-    const stored = localStorage.getItem('companyNames');
-    if (stored) return JSON.parse(stored);
-    localStorage.setItem('companyNames', JSON.stringify(defaultCompanies));
-    return defaultCompanies;
-  });
-  const [admins, setAdmins] = useState<CompanyAdmin[]>(() => {
-    const stored = localStorage.getItem('companyAdmins');
-    if (stored) {
-      return JSON.parse(stored);
+  const [companies, setCompanies] = useState<string[]>([]);
+  const [admins, setAdmins] = useState<CompanyAdmin[]>([]);
+
+  const loadCompanyAdmins = useCallback(async () => {
+    try {
+      const response = await apiRequest<{ success: boolean; data: any[] }>('/companies');
+      if (response && response.success && Array.isArray(response.data)) {
+        const apiAdmins = response.data.map(mapApiCompanyToAdmin);
+        setAdmins(apiAdmins);
+        const companyNameList = Array.from(new Set(apiAdmins.map(a => a.companyName).filter(Boolean)));
+        setCompanies(companyNameList);
+      }
+    } catch (e) {
+      console.error("Failed to load companies from backend:", e);
     }
-    localStorage.setItem('companyAdmins', JSON.stringify(mockAdmins));
-    return mockAdmins;
-  });
+  }, []);
 
   useEffect(() => {
-    const loadCompanyAdmins = async () => {
-      try {
-        const response = await apiRequest<{ success: boolean; data: any[] }>('/companies');
-        const localStored = localStorage.getItem('companyAdmins');
-        const localAdmins: CompanyAdmin[] = localStored ? JSON.parse(localStored) : [];
-
-        let apiAdmins: CompanyAdmin[] = [];
-        if (response && response.success && Array.isArray(response.data)) {
-          apiAdmins = response.data.map(c => {
-            const adminId = `ADM-${String(c.id).padStart(3, '0')}`;
-            const adminEmail = (c.email || `admin@${c.code ? c.code.toLowerCase() : 'company'}.com`).toLowerCase();
-            
-            // Check if local storage already has saved custom modules for this company admin
-            const existingLocal = localAdmins.find(la => la.id === adminId || la.email.toLowerCase() === adminEmail || la.companyName.toLowerCase() === c.name.toLowerCase());
-            
-            const savedModules = existingLocal?.subscription?.purchasedModules || erpModules;
-            const primaryUser = c.users && c.users.length > 0 ? c.users[0] : null;
-
-            return {
-              id: adminId,
-              adminName: primaryUser?.name || c.contactPerson || c.name || 'Company Admin',
-              companyName: c.name,
-              email: primaryUser?.email || c.email || `admin@${c.code ? c.code.toLowerCase() : 'company'}.com`,
-              passwordHash: existingLocal?.passwordHash && existingLocal.passwordHash !== '********' ? existingLocal.passwordHash : '********',
-              companyCode: c.code,
-              gstNumber: c.gstNumber,
-              subscription: {
-                plan: existingLocal?.subscription?.plan || 'Enterprise',
-                status: existingLocal?.subscription?.status || (c.status === 'Active' ? 'Active' : 'Trial'),
-                billingCycle: existingLocal?.subscription?.billingCycle || 'Yearly',
-                subscriptionAmount: existingLocal?.subscription?.subscriptionAmount ?? 120000,
-                currency: existingLocal?.subscription?.currency || 'INR',
-                gstPercentage: existingLocal?.subscription?.gstPercentage ?? 18,
-                discount: existingLocal?.subscription?.discount ?? 0,
-                finalAmount: existingLocal?.subscription?.finalAmount ?? 141600,
-                paymentStatus: existingLocal?.subscription?.paymentStatus || 'Paid',
-                paymentDate: existingLocal?.subscription?.paymentDate || (c.createdAt ? c.createdAt.split('T')[0] : '2026-01-01'),
-                startDate: existingLocal?.subscription?.startDate || (c.createdAt ? c.createdAt.split('T')[0] : '2026-01-01'),
-                endDate: existingLocal?.subscription?.endDate || '2027-01-01',
-                renewalDate: existingLocal?.subscription?.renewalDate || '2027-01-01',
-                autoRenewal: existingLocal?.subscription?.autoRenewal ?? true,
-                maxUsers: existingLocal?.subscription?.maxUsers ?? 50,
-                activeUsers: existingLocal?.subscription?.activeUsers ?? 12,
-                storageLimit: existingLocal?.subscription?.storageLimit || '100GB',
-                deviceLimit: existingLocal?.subscription?.deviceLimit || 'Unlimited',
-                apiAccessLimit: existingLocal?.subscription?.apiAccessLimit || '10000/day',
-                purchasedModules: existingLocal?.subscription?.purchasedModules || savedModules,
-                remarks: existingLocal?.subscription?.remarks || 'Backend Database Active Client',
-                lastUpdated: c.updatedAt ? c.updatedAt.split('T')[0] : '2026-01-01',
-                updatedBy: 'System'
-              }
-            };
-          });
-        }
-
-        // Merge API companies with local stored admins so newly added admins persist across reloads
-        const mergedAdmins = [...apiAdmins];
-        localAdmins.forEach(la => {
-          if (!mergedAdmins.some(ma => ma.email.toLowerCase() === la.email.toLowerCase() || ma.id === la.id)) {
-            mergedAdmins.unshift(la);
-          }
-        });
-
-        const finalAdmins = mergedAdmins.length > 0 ? mergedAdmins : (localAdmins.length > 0 ? localAdmins : mockAdmins);
-        setAdmins(finalAdmins);
-        localStorage.setItem('companyAdmins', JSON.stringify(finalAdmins));
-        const companyNameList = Array.from(new Set(finalAdmins.map(a => a.companyName)));
-        setCompanies(companyNameList);
-        localStorage.setItem('companyNames', JSON.stringify(companyNameList));
-      } catch (e) {
-        console.error("Failed to load companies from backend:", e);
-      }
-    };
     loadCompanyAdmins();
-  }, []);
+  }, [loadCompanyAdmins]);
   
   // View states
   const [showExportMenu, setShowExportMenu] = useState(false);
@@ -279,22 +235,15 @@ export default function AdminManagement() {
               e.stopPropagation();
               if (!window.confirm(`Are you sure you want to delete ${row.adminName}?`)) return;
 
-              // Delete from backend API if it's a real company ID
-              if (!row.id.startsWith('ADM-NEW')) {
-                const companyId = parseInt(row.id.replace('ADM-', ''), 10);
-                if (!isNaN(companyId)) {
-                  try {
-                    await apiRequest(`/companies/${companyId}`, { method: 'DELETE' });
-                  } catch (err) {
-                    console.warn("Failed to delete company from backend:", err);
-                  }
+              const companyId = row.companyId || parseInt(row.id.replace('ADM-', ''), 10);
+              if (!isNaN(companyId)) {
+                try {
+                  await apiRequest(`/companies/${companyId}`, { method: 'DELETE' });
+                  await loadCompanyAdmins();
+                } catch (err: any) {
+                  alert(err?.message || "Failed to delete company from database.");
                 }
               }
-
-              // Remove from frontend state
-              const updatedAdmins = admins.filter(a => a.id !== row.id);
-              setAdmins(updatedAdmins);
-              localStorage.setItem('companyAdmins', JSON.stringify(updatedAdmins));
             }}
             className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors flex items-center justify-center border border-transparent hover:border-red-100"
             title="Delete Admin"
@@ -359,62 +308,39 @@ export default function AdminManagement() {
   };
 
   const handleCreateAdmin = async () => {
-    // Determine the actual company to save
     const finalCompany = formCompanySearch.trim() || formCompany;
-    
+
     if (!finalCompany) return alert("Company Name is required.");
     if (!formName.trim()) return alert("Admin Name is required.");
     if (!formEmail.trim()) return alert("Admin Email is required.");
     if (!formPassword) return alert("Password is required.");
     if (formPassword.length < 4) return alert("Password must be at least 4 characters long.");
     if (formPassword !== formConfirmPassword) return alert("Passwords do not match.");
-    
-    const emailExists = admins.some(a => a.email.toLowerCase() === formEmail.toLowerCase());
+
+    const emailExists = admins.some(a => a.email.toLowerCase() === formEmail.trim().toLowerCase());
     if (emailExists) return alert("Admin with this email already exists.");
 
-    // Save company to backend database API endpoint
     try {
       await apiRequest('/companies', {
         method: 'POST',
-        body: JSON.stringify({
+        bodyData: {
           name: finalCompany,
           code: `COMP-${Date.now().toString().slice(-4)}`,
           email: formEmail.trim(),
           contactPerson: formName.trim(),
           adminPassword: formPassword,
+          purchasedModules: ['Dashboard', 'Settings'],
           status: 'Active'
-        })
+        }
       });
-    } catch (e) {
-      console.warn("Backend API POST /companies fallback to local database:", e);
+    } catch (e: any) {
+      alert(e?.message || "Failed to create Company Admin in database.");
+      return;
     }
 
-    const newAdmin: CompanyAdmin = {
-      id: `ADM-NEW-${Date.now()}`,
-      adminName: formName.trim(),
-      companyName: finalCompany,
-      email: formEmail.trim(),
-      passwordHash: formPassword,
-      subscription: { 
-        plan: 'Starter', status: 'Trial', billingCycle: 'Monthly', 
-        subscriptionAmount: 0, currency: 'INR', gstPercentage: 18, discount: 0, finalAmount: 0,
-        paymentStatus: 'Pending', paymentDate: '',
-        startDate: new Date().toISOString().split('T')[0], endDate: '', renewalDate: '', autoRenewal: false, 
-        maxUsers: 10, activeUsers: 0, storageLimit: '10GB', deviceLimit: '', apiAccessLimit: '', 
-        purchasedModules: erpModules, remarks: 'Newly created client.', lastUpdated: new Date().toISOString().split('T')[0], updatedBy: 'System' 
-      }
-    };
-
-    const updatedAdmins = [newAdmin, ...admins];
-    setAdmins(updatedAdmins);
-    localStorage.setItem('companyAdmins', JSON.stringify(updatedAdmins));
-
-    const updatedCompanyNames = Array.from(new Set([finalCompany, ...companies]));
-    setCompanies(updatedCompanyNames);
-    localStorage.setItem('companyNames', JSON.stringify(updatedCompanyNames));
-
+    await loadCompanyAdmins();
     setShowCreateModal(false);
-    
+
     // Reset form
     setFormCompanySearch('');
     setFormCompany('');
@@ -426,41 +352,45 @@ export default function AdminManagement() {
     alert(`Successfully created Company Admin for ${finalCompany}!`);
   };
 
-  const handleSavePermissions = () => {
+  const handleSavePermissions = async () => {
     if (!selectedAdminForPermissions) return;
-    const updatedList = admins.map(admin => {
-      if (admin.id === selectedAdminForPermissions.id) {
-        return { 
-          ...admin, 
-          subscription: { 
-            ...(admin.subscription || { 
-               plan: 'Starter', status: 'Trial', billingCycle: 'Monthly', subscriptionAmount: 0, currency: 'INR', gstPercentage: 18, discount: 0, finalAmount: 0, paymentStatus: 'Pending', paymentDate: '', startDate: '', endDate: '', renewalDate: '', autoRenewal: false, maxUsers: 10, activeUsers: 0, storageLimit: '10GB', deviceLimit: '', apiAccessLimit: '', remarks: '', lastUpdated: new Date().toISOString().split('T')[0], updatedBy: 'System'
-            }), 
-            purchasedModules: Array.from(new Set([...tempPermissions, 'Settings'])),
-            lastUpdated: new Date().toISOString().split('T')[0]
-          } 
-        };
-      }
-      return admin;
-    });
+    const companyId = selectedAdminForPermissions.companyId || parseInt(selectedAdminForPermissions.id.replace('ADM-', ''), 10);
+    if (isNaN(companyId)) {
+      alert("Invalid company ID. Unable to save permissions to database.");
+      return;
+    }
 
-    setAdmins(updatedList);
-    localStorage.setItem('companyAdmins', JSON.stringify(updatedList));
+    const nextModules = normalizePurchasedModules(['Dashboard', 'Settings', ...tempPermissions]);
+
+    try {
+      await apiRequest(`/companies/${companyId}/modules`, {
+        method: 'PUT',
+        bodyData: { purchasedModules: nextModules }
+      });
+    } catch (e: any) {
+      alert(e?.message || "Failed to save module permissions to database.");
+      return;
+    }
+
+    await loadCompanyAdmins();
 
     // Sync centralAuthSession if active user session belongs to this company admin
     try {
       const activeSessionStr = localStorage.getItem('centralAuthSession');
       if (activeSessionStr) {
         const session = JSON.parse(activeSessionStr);
-        if (session.tenantId === selectedAdminForPermissions.id || session.user?.email?.toLowerCase() === selectedAdminForPermissions.email.toLowerCase()) {
-          session.purchasedModules = tempPermissions;
+        if (
+          Number(session.tenantId) === companyId ||
+          session.user?.email?.toLowerCase() === selectedAdminForPermissions.email.toLowerCase()
+        ) {
+          session.purchasedModules = nextModules;
           localStorage.setItem('centralAuthSession', JSON.stringify(session));
         }
       }
     } catch (e) {}
 
     setSelectedAdminForPermissions(null);
-    alert("Purchased modules and permissions saved successfully.");
+    alert("Purchased modules and permissions saved to database successfully.");
   };
 
   const toggleModulePermission = (mod: string) => {
@@ -570,17 +500,17 @@ export default function AdminManagement() {
 
               <div className="space-y-3">
                 {erpModules.map(mod => {
-                  const isSettings = mod === 'Settings';
-                  const isChecked = isSettings || tempPermissions.includes(mod);
+                  const isCoreModule = mod === 'Settings' || mod === 'Dashboard';
+                  const isChecked = isCoreModule || tempPermissions.includes(mod);
                   return (
                     <label 
                       key={mod} 
                       onClick={(e) => {
                         e.preventDefault();
-                        if (isSettings) return;
+                        if (isCoreModule) return;
                         toggleModulePermission(mod);
                       }}
-                      className={`flex items-center p-3 rounded-xl border transition-all ${isSettings ? 'opacity-60 cursor-not-allowed border-violet-200 bg-[#163c78]/10/50' : `cursor-pointer ${isChecked ? 'border-violet-200 bg-[#163c78]/10/50' : 'border-slate-200 bg-white hover:border-slate-300'}`}`}
+                      className={`flex items-center p-3 rounded-xl border transition-all ${isCoreModule ? 'opacity-60 cursor-not-allowed border-violet-200 bg-[#163c78]/10/50' : `cursor-pointer ${isChecked ? 'border-violet-200 bg-[#163c78]/10/50' : 'border-slate-200 bg-white hover:border-slate-300'}`}`}
                     >
                       <div className={`w-5 h-5 rounded flex items-center justify-center mr-3 border ${isChecked ? 'bg-[#163c78] border-[#163c78] text-white' : 'border-slate-300 bg-white'}`}>
                         {isChecked && <Check className="w-3.5 h-3.5" />}
@@ -792,26 +722,34 @@ function SubscriptionTab({ admins, setAdmins, erpModules }: { admins: CompanyAdm
 
   const handleSave = async () => {
     if (!selectedAdminId || !subForm) return;
+    const nextModules = normalizePurchasedModules(['Dashboard', 'Settings', ...(subForm.purchasedModules || [])]);
+    const payload = { ...subForm, purchasedModules: nextModules };
+
+    const realId = selectedAdmin?.companyId || Number(selectedAdminId.replace('ADM-', ''));
+    if (isNaN(realId)) {
+      alert("Invalid company ID.");
+      return;
+    }
+
+    try {
+      await apiRequest(`/companies/${realId}/subscription`, {
+        method: 'PUT',
+        bodyData: payload,
+      });
+    } catch (e: any) {
+      alert(e?.message || "Failed to update subscription in database.");
+      return;
+    }
+
     const updated = admins.map(a => {
       if (a.id === selectedAdminId) {
-        return { ...a, subscription: { ...subForm, purchasedModules: Array.from(new Set([...(subForm.purchasedModules || []), 'Settings'])), lastUpdated: new Date().toISOString().split('T')[0] } };
+        return { ...a, subscription: { ...payload, lastUpdated: new Date().toISOString().split('T')[0] } };
       }
       return a;
     });
     setAdmins(updated);
-    localStorage.setItem('companyAdmins', JSON.stringify(updated));
-    
-    // Fire API call to save to real database (fails gracefully if DB not migrated yet)
-    try {
-      const realId = Number(selectedAdminId.replace('ADM-', ''));
-      if (!isNaN(realId)) {
-        await apiRequest(`/companies/${realId}/subscription`, 'PUT', subForm);
-      }
-    } catch (e) {
-      console.warn("Backend save failed, likely pending database migration:", e);
-    }
-    
-    alert("Subscription updated successfully.");
+
+    alert("Subscription updated in database successfully.");
   };
 
   const filteredDropdownAdmins = admins.filter(a => 
@@ -992,14 +930,14 @@ function SubscriptionTab({ admins, setAdmins, erpModules }: { admins: CompanyAdm
               
               <div className="space-y-2 max-h-64 overflow-y-auto pr-2 mb-4">
                 {erpModules.map(mod => {
-                  const isSettings = mod === 'Settings';
-                  const isChecked = isSettings || (subForm.purchasedModules || []).includes(mod);
+                  const isCoreModule = mod === 'Settings' || mod === 'Dashboard';
+                  const isChecked = isCoreModule || (subForm.purchasedModules || []).includes(mod);
                   return (
-                    <label key={mod} className={`flex items-center space-x-2 ${isSettings ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
+                    <label key={mod} className={`flex items-center space-x-2 ${isCoreModule ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
                       <input 
                         type="checkbox" 
                         checked={isChecked}
-                        disabled={isSettings}
+                        disabled={isCoreModule}
                         onChange={(e) => {
                           const updatedPerms = e.target.checked 
                             ? [...(subForm.purchasedModules || []), mod] 

@@ -199,6 +199,17 @@ export default function LoginPage() {
         // Set workspace role explicitly
         localStorage.setItem('workspaceRole', userRecord.roleId || role.id);
         localStorage.setItem('activeRole', userRecord.roleId);
+
+        // Keep centralAuthSession synced with DB-backed company and purchasedModules
+        localStorage.setItem('centralAuthSession', JSON.stringify({
+          role: userRecord.roleId,
+          tenantId: userRecord.companyId ?? null,
+          companyName: userRecord.companyName || '',
+          purchasedModules: Array.isArray(userRecord.purchasedModules)
+            ? userRecord.purchasedModules
+            : (userRecord.roleId === 'COMPANY_ADMIN' ? ['Dashboard', 'Settings'] : null),
+          user: userRecord,
+        }));
         
         // Initialize permission service
         permissionService.initialize(userRecord.roleId);

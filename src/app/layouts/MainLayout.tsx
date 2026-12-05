@@ -34,7 +34,7 @@ import {
   Globe,
 } from 'lucide-react';
 import { hasPermission } from '../../constants/permissions';
-import { normalizePurchasedModules } from '../../config/tenantConfig';
+import { isSidebarLabelAllowed, normalizePurchasedModules } from '../../config/tenantConfig';
 import NotificationDropdown from '../../components/NotificationDropdown';
 import { ROLE_SUPER_ADMIN, ROLE_WAREHOUSE_MANAGER, ROLE_ACCOUNTANT, ROLE_DISTRIBUTOR, ROLE_RETAILER, ROLE_MEDICAL_REPRESENTATIVE, ROLE_TRANSPORT_STAFF, ROLE_AREA_SALES_MANAGER, ROLES } from '../../constants/roles';
 import mjLogo from '../../assets/logo/pharmaLOGO.png';
@@ -707,16 +707,18 @@ export function MainLayout() {
 
   const filteredNavItems = currentNavItems.filter(item => {
     if (item.label === 'Dashboard') return true;
+    if (activeRole === 'SUPER_ADMIN') return true;
+    if (item.label === 'Super Admin') return false;
 
-    if (activeRole === 'COMPANY_ADMIN') {
-      if (item.label === 'Super Admin') return false; 
+    if (activeRole === 'COMPANY_ADMIN' || activeRole === 'ADMIN') {
       if (item.label === 'Settings' || item.label === 'Company Admin') return true;
-      return purchasedModules.includes(item.label);
+      return isSidebarLabelAllowed(item.label, purchasedModules);
     }
-    
-    // For specific roles like Tenant users we can still check permissions,
-    // but for our built-in internal ERP roles, the mapped configuration dictates visibility
-    // so we return true. This isolates the configuration.
+
+    if (authUserSession?.role && authUserSession.role !== 'SUPER_ADMIN' && Array.isArray(authUserSession.purchasedModules)) {
+      return isSidebarLabelAllowed(item.label, purchasedModules);
+    }
+
     return true;
   });
 

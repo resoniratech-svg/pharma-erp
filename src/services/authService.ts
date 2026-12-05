@@ -25,6 +25,9 @@ export interface UserRecord {
   employeeCode: string;
   department: string;
   roleId: string;
+  companyId?: number | null;
+  companyName?: string;
+  purchasedModules?: string[] | null;
   avatarUrl?: string;
   profileImage?: string;
   linkedDistributorCode?: string;
@@ -272,7 +275,7 @@ export class AuthService {
         throw new Error('Invalid email or password.');
       }
 
-      const { token, user, mr, employee, distributor } = response.data;
+      const { token, user, mr, employee, distributor, company, purchasedModules } = response.data;
 
       // Load extended meta (GST, Address, License, UPI, Scanner QR, User/Employee Code)
       const userMetaMap: Record<string, any> = {};
@@ -290,6 +293,9 @@ export class AuthService {
         fullName: user.name,
         email: user.email,
         roleId: mappedRole,
+        companyId: user.companyId ?? company?.id ?? null,
+        companyName: company?.name || '',
+        purchasedModules: Array.isArray(purchasedModules) ? purchasedModules : null,
         mobile: user.mobile || distributor?.mobile || userMeta.mobile || '',
         employeeCode: userMeta.empId || (employee ? employee.employeeCode : (mr ? mr.mrCode : ((user as any).linkedRetailerCode || (user as any).linkedDistributorCode || ''))),
         linkedDistributorCode: (user as any).linkedDistributorCode || distributor?.code || '',
