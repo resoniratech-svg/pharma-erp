@@ -1,3 +1,4 @@
+import { apiRequest } from './apiClient';
 // dashboardService.ts
 
 const isToday = (dateStr: string) => {
