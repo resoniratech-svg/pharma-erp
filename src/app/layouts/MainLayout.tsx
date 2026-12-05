@@ -49,11 +49,18 @@ import { attendanceService } from '../../services/attendanceService';
 const PRIMARY_HEX = 'var(--color-brand-primary)';
 const BG_HEX = 'var(--color-brand-light)';
 
+export type NavSubItem = {
+  label: string;
+  path?: string;
+  icon?: React.ElementType;
+  subItems?: { label: string; path: string; icon?: React.ElementType }[];
+};
+
 export type NavItem = {
   label: string;
   path?: string;
   icon: React.ElementType;
-  subItems?: { label: string; path: string; icon?: React.ElementType }[];
+  subItems?: NavSubItem[];
 };
 
 const NavModules = {
@@ -169,6 +176,21 @@ const NavModules = {
     label: 'MR (Medical Representative)',
     icon: Users,
     subItems: [
+      {
+        label: 'GPS & Location Tracking',
+        icon: Navigation,
+        subItems: [
+          { label: 'GPS Attendance', path: '/workspace/gps/attendance' },
+          { label: 'Check In', path: '/workspace/gps/check-in' },
+          { label: 'Check Out', path: '/workspace/gps/check-out' },
+          { label: 'Geo Tagged Doctor Visits', path: '/workspace/gps/geo-tagged-doctor-visits' },
+          { label: 'Geo Tagged Chemist Visits', path: '/workspace/gps/geo-tagged-chemist-visits' },
+          { label: 'Route History', path: '/workspace/gps/history' },
+          { label: 'Territory Tracking', path: '/workspace/gps/territory' },
+          { label: 'Daily Movement Tracking', path: '/workspace/gps/live' },
+          { label: 'Meeting/Event Location Tracking', path: '/workspace/gps/meeting-location-tracking' },
+        ],
+      },
       { label: 'My Targets', path: '/workspace/mr/my-targets', icon: Target },
       { label: 'Doctor Visit Entry', path: '/workspace/mr/doctors' },
       { label: 'Chemist Visit Entry', path: '/workspace/mr/chemists' },
@@ -179,21 +201,6 @@ const NavModules = {
       { label: 'Tour Planning', path: '/workspace/mr/mtp' },
       { label: 'Meeting Tracking', path: '/workspace/mr/meetings' },
       { label: 'Activity Tracking', path: '/workspace/mr/activity-tracking' },
-    ],
-  },
-  GPS: {
-    label: 'GPS & Location Tracking',
-    icon: Navigation,
-    subItems: [
-      { label: 'GPS Attendance', path: '/workspace/gps/attendance' },
-      { label: 'Check In', path: '/workspace/gps/check-in' },
-      { label: 'Check Out', path: '/workspace/gps/check-out' },
-      { label: 'Geo Tagged Doctor Visits', path: '/workspace/gps/geo-tagged-doctor-visits' },
-      { label: 'Geo Tagged Chemist Visits', path: '/workspace/gps/geo-tagged-chemist-visits' },
-      { label: 'Route History', path: '/workspace/gps/history' },
-      { label: 'Territory Tracking', path: '/workspace/gps/territory' },
-      { label: 'Daily Movement Tracking', path: '/workspace/gps/live' },
-      { label: 'Meeting/Event Location Tracking', path: '/workspace/gps/meeting-location-tracking' },
     ],
   },
   CRM: {
@@ -259,7 +266,6 @@ const NavModules = {
 
 const ROLE_NAV_MAP: Record<string, NavItem[]> = {
   SUPER_ADMIN: [
-    NavModules.GPS,
     NavModules.SuperAdmin,
     NavModules.ProductManagement,
     NavModules.Inventory,
@@ -425,7 +431,6 @@ const ROLE_NAV_MAP: Record<string, NavItem[]> = {
     NavModules.Settings
   ],
   MEDICAL_REPRESENTATIVE: [
-    NavModules.GPS,
     NavModules.MR,
     NavModules.CRM,
     NavModules.Alerts,
@@ -471,10 +476,22 @@ const Breadcrumbs = () => {
 
   currentNavItems.forEach(item => {
     if (item.subItems) {
-      const match = item.subItems.find(sub => location.pathname === sub.path || location.pathname.startsWith(sub.path + '/'));
-      if (match) {
-        matchedLabel = match.label;
-        matchedParentLabel = item.label;
+      for (const sub of item.subItems) {
+        if (sub.path && (location.pathname === sub.path || location.pathname.startsWith(sub.path + '/'))) {
+          matchedLabel = sub.label;
+          matchedParentLabel = item.label;
+          break;
+        }
+        if (sub.subItems) {
+          const nestedMatch = sub.subItems.find(
+            (n) => location.pathname === n.path || location.pathname.startsWith(n.path + '/')
+          );
+          if (nestedMatch) {
+            matchedLabel = nestedMatch.label;
+            matchedParentLabel = sub.label;
+            break;
+          }
+        }
       }
     } else if (item.path && (location.pathname === item.path || location.pathname.startsWith(item.path + '/'))) {
       matchedLabel = item.label;
@@ -719,12 +736,23 @@ export function MainLayout() {
     const activeParent = currentNavItems.find(
       (item) =>
         item.subItems &&
-        item.subItems.some((sub) => location.pathname.startsWith(sub.path))
+        item.subItems.some(
+          (sub) =>
+            (sub.path && location.pathname.startsWith(sub.path)) ||
+            (sub.subItems && sub.subItems.some((n) => location.pathname.startsWith(n.path)))
+        )
     );
     if (activeParent) {
-      setExpandedMenus((prev) =>
-        prev.includes(activeParent.label) ? prev : [...prev, activeParent.label]
+      const activeNested = activeParent.subItems?.find(
+        (sub) => sub.subItems && sub.subItems.some((n) => location.pathname.startsWith(n.path))
       );
+      setExpandedMenus((prev) => {
+        const next = prev.includes(activeParent.label) ? [...prev] : [...prev, activeParent.label];
+        if (activeNested && !next.includes(activeNested.label)) {
+          next.push(activeNested.label);
+        }
+        return next;
+      });
     }
   }, [location.pathname]);
 
@@ -781,7 +809,7 @@ export function MainLayout() {
               return order.indexOf(a.label) - order.indexOf(b.label);
             }
             if (activeRole === ROLE_MEDICAL_REPRESENTATIVE) {
-              const order = ['Dashboard', 'GPS & Location Tracking', 'MR (Medical Representative)', 'Pre-Sales CRM', 'Alerts & Notifications', 'Settings'];
+              const order = ['Dashboard', 'MR (Medical Representative)', 'Pre-Sales CRM', 'Alerts & Notifications', 'Settings'];
               return order.indexOf(a.label) - order.indexOf(b.label);
             }
             if (
@@ -871,7 +899,10 @@ export function MainLayout() {
 
             const hasSubItems = !!item.subItems && item.subItems.length > 0;
             const isPathActive = (path: string) => location.pathname.startsWith(path);
-            const isAnySubActive = hasSubItems && item.subItems!.some((sub) => isPathActive(sub.path));
+            const isSubItemActive = (sub: NavSubItem) =>
+              (sub.path ? isPathActive(sub.path) : false) ||
+              (sub.subItems ? sub.subItems.some((n) => isPathActive(n.path)) : false);
+            const isAnySubActive = hasSubItems && item.subItems!.some(isSubItemActive);
             const isActive = !hasSubItems && item.path ? isPathActive(item.path) : isAnySubActive;
             
             // Menu is expanded based purely on state, allowing manual collapsing even if active.
@@ -1008,11 +1039,71 @@ const activeStyle =
 
                       return true;
                     }).map((sub) => {
-                      const isSubActive = isPathActive(sub.path);
-                      
-                      if (activeRole === ROLE_MEDICAL_REPRESENTATIVE && sub.path.includes('/workspace/crm/leads')) {
+                      if (sub.subItems && sub.subItems.length > 0) {
+                        const isNestedExpanded = expandedMenus.includes(sub.label);
+                        const isNestedActive = sub.subItems.some((n) => isPathActive(n.path));
+                        const visibleNested = sub.subItems.filter((n) => {
+                          if (sub.label === 'GPS & Location Tracking' && (activeRole === ROLE_SUPER_ADMIN || activeRole === 'admin')) {
+                            return n.label !== 'Check In' && n.label !== 'Check Out';
+                          }
+                          return true;
+                        });
+                        const toggleNested = () => {
+                          setExpandedMenus((prev) =>
+                            prev.includes(sub.label) ? prev.filter((m) => m !== sub.label) : [...prev, sub.label]
+                          );
+                        };
                         return (
-                          <div key={sub.path + '-wrapper'} className="contents">
+                          <div key={sub.label} className="space-y-1">
+                            <button
+                              type="button"
+                              onClick={toggleNested}
+                              className={`w-full flex items-center justify-between gap-2 py-2 text-sm font-medium transition-colors text-left ${
+                                isNestedActive ? 'text-slate-900 font-semibold' : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                {sub.icon && <sub.icon className="w-4 h-4 flex-shrink-0" />}
+                                <span className="truncate">{sub.label}</span>
+                              </span>
+                              {isNestedExpanded ? (
+                                <ChevronDown className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
+                              ) : (
+                                <ChevronRight className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
+                              )}
+                            </button>
+                            {isNestedExpanded && (
+                              <div className="pl-5 space-y-1 border-l border-slate-200 ml-2">
+                                {visibleNested.map((nested) => {
+                                  const isNestItemActive = isPathActive(nested.path);
+                                  return (
+                                    <Link
+                                      key={nested.path}
+                                      to={nested.path}
+                                      style={isNestItemActive ? { color: PRIMARY_HEX } : {}}
+                                      className={`flex items-center gap-2 py-1.5 text-xs font-medium transition-colors ${
+                                        isNestItemActive
+                                          ? 'text-primary font-semibold'
+                                          : 'text-slate-500 hover:text-slate-900'
+                                      }`}
+                                    >
+                                      {nested.icon && <nested.icon className="w-3.5 h-3.5 flex-shrink-0" />}
+                                      {nested.label}
+                                    </Link>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      }
+
+                      const subPath = sub.path || '';
+                      const isSubActive = isPathActive(subPath);
+
+                      if (activeRole === ROLE_MEDICAL_REPRESENTATIVE && subPath.includes('/workspace/crm/leads')) {
+                        return (
+                          <div key={subPath + '-wrapper'} className="contents">
                             <Link
                               to="/workspace/crm/my-leads"
                               style={isPathActive('/workspace/crm/my-leads') ? { color: PRIMARY_HEX } : {}}
@@ -1026,7 +1117,7 @@ const activeStyle =
                               My Leads
                             </Link>
                             <Link
-                              to={sub.path}
+                              to={subPath}
                               style={isSubActive ? { color: PRIMARY_HEX } : {}}
                               className={`flex items-center gap-2 py-2 text-sm font-medium transition-colors ${
                                 isSubActive
@@ -1043,8 +1134,8 @@ const activeStyle =
 
                       return (
                         <Link
-                          key={sub.path}
-                          to={sub.path}
+                          key={subPath}
+                          to={subPath}
                           style={isSubActive ? { color: PRIMARY_HEX } : {}}
                           className={`flex items-center gap-2 py-2 text-sm font-medium transition-colors ${
                             isSubActive
