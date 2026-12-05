@@ -8,101 +8,10 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { attendanceService } from '../../services/attendanceService';
 
-// Mock Data for Team Attendance
-const MOCK_TEAM_ATTENDANCE = [
-  {
-    id: 'ATT002',
-    date: '2026-08-02',
-    empCode: 'ASM012',
-    empName: 'Vikas Sharma',
-    designation: 'ASM',
-    state: 'Maharashtra',
-    reportingRsm: 'Arun Kumar',
-    hq: 'Pune',
-    checkInTime: '09:45 AM',
-    checkOutTime: '-',
-    workingHours: '-',
-    status: 'Present',
-    gpsStatus: 'Verified',
-    checkInCoords: '18.5204° N, 73.8567° E',
-    checkOutCoords: '-',
-    checkInAddress: 'Shivaji Nagar, Pune',
-    checkOutAddress: '-',
-    deviceName: 'OnePlus 11',
-    deviceId: 'DEV-102934',
-    remarks: 'Delayed due to traffic.'
-  },
-  {
-    id: 'ATT003',
-    date: '2026-08-02',
-    empCode: 'MR045',
-    empName: 'Rahul Verma',
-    designation: 'MR',
-    state: 'Maharashtra',
-    reportingRsm: 'Arun Kumar',
-    hq: 'Nagpur',
-    checkInTime: '-',
-    checkOutTime: '-',
-    workingHours: '-',
-    status: 'Absent',
-    gpsStatus: 'N/A',
-    checkInCoords: '-',
-    checkOutCoords: '-',
-    checkInAddress: '-',
-    checkOutAddress: '-',
-    deviceName: '-',
-    deviceId: '-',
-    remarks: 'Sick Leave.'
-  },
-  {
-    id: 'ATT005',
-    date: '2026-08-02',
-    empCode: 'ASM024',
-    empName: 'Amit Desai',
-    designation: 'ASM',
-    state: 'Gujarat',
-    reportingRsm: 'Arun Kumar',
-    hq: 'Rajkot',
-    checkInTime: '09:20 AM',
-    checkOutTime: '06:00 PM',
-    workingHours: '8h 40m',
-    status: 'Present',
-    gpsStatus: 'Verified',
-    checkInCoords: '22.3039° N, 70.8022° E',
-    checkOutCoords: '22.3039° N, 70.8022° E',
-    checkInAddress: 'Rajkot Central, Rajkot',
-    checkOutAddress: 'Rajkot Central, Rajkot',
-    deviceName: 'Redmi Note 12',
-    deviceId: 'DEV-561239',
-    remarks: '-'
-  },
-  {
-    id: 'ATT006',
-    date: '2026-08-02',
-    empCode: 'MR112',
-    empName: 'Sneha Patel',
-    designation: 'MR',
-    state: 'Gujarat',
-    reportingRsm: 'Arun Kumar',
-    hq: 'Surat',
-    checkInTime: '10:15 AM',
-    checkOutTime: '-',
-    workingHours: '-',
-    status: 'Present',
-    gpsStatus: 'Verified',
-    checkInCoords: '21.1702° N, 72.8311° E',
-    checkOutCoords: '-',
-    checkInAddress: 'Ring Road, Surat',
-    checkOutAddress: '-',
-    deviceName: 'Samsung Galaxy A54',
-    deviceId: 'DEV-882310',
-    remarks: '-'
-  }
-];
-
 export default function Attendance() {
   const [activeTab, setActiveTab] = useState<'my-attendance' | 'team-attendance'>('my-attendance');
   const [myRecords, setMyRecords] = useState<any[]>([]);
+  const [teamRecords, setTeamRecords] = useState<any[]>([]);
 
   React.useEffect(() => {
     const fetchMyRecords = async () => {
@@ -113,13 +22,27 @@ export default function Attendance() {
         console.error("Failed to load personal attendance records:", e);
       }
     };
+    const fetchTeamRecords = async () => {
+      try {
+        const data = await attendanceService.loadTeamAttendance();
+        setTeamRecords(data);
+      } catch (e) {
+        console.error("Failed to load team attendance records:", e);
+      }
+    };
     if (activeTab === 'my-attendance') {
       fetchMyRecords();
+    } else {
+      fetchTeamRecords();
     }
 
-    window.addEventListener('attendanceUpdated', fetchMyRecords);
+    const handleRefresh = () => {
+      if (activeTab === 'my-attendance') fetchMyRecords();
+      else fetchTeamRecords();
+    };
+    window.addEventListener('attendanceUpdated', handleRefresh);
     return () => {
-      window.removeEventListener('attendanceUpdated', fetchMyRecords);
+      window.removeEventListener('attendanceUpdated', handleRefresh);
     };
   }, [activeTab]);
 
@@ -159,7 +82,7 @@ export default function Attendance() {
     setFilters({ ...filters, period: 'Today' });
   };
 
-  const filteredData = MOCK_TEAM_ATTENDANCE.filter(row => {
+  const filteredData = teamRecords.filter(row => {
     const s = search.toLowerCase();
     const matchesSearch = search === '' || 
       row.empCode.toLowerCase().includes(s) ||

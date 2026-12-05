@@ -160,7 +160,7 @@ export const attendanceService = {
         const effectiveMrId = mrId || (localStorage.getItem('mrId') ? Number(localStorage.getItem('mrId')) : undefined);
         const myAttendance = response.data.filter(r => {
           if (currentUser && currentUser.id) {
-            return r.mr?.userId === currentUser.id || (effectiveMrId && Number(r.mrId) === Number(effectiveMrId));
+            return Number(r.mr?.userId) === Number(currentUser.id) || (effectiveMrId && Number(r.mrId) === Number(effectiveMrId));
           }
           return effectiveMrId ? Number(r.mrId) === Number(effectiveMrId) : true;
         });
@@ -225,15 +225,67 @@ export const attendanceService = {
     return attendanceRecords;
   },
 
+  async loadTeamAttendance(): Promise<any[]> {
+    try {
+      const response = await apiRequest<{ success: boolean; data: any[] }>(`/attendance`);
+      if (response.success && Array.isArray(response.data)) {
+        const currentUser = authService.getCurrentUser();
+        return response.data
+          .filter((r) => !(currentUser?.id && Number(r.mr?.userId) === Number(currentUser.id)))
+          .map((r) => {
+            const emp = r.mr?.user?.employee;
+            const checkIn = r.checkInTime ? new Date(r.checkInTime) : null;
+            const checkOut = r.checkOutTime ? new Date(r.checkOutTime) : null;
+            let workingHours = '-';
+            if (checkIn && checkOut && checkOut.getTime() >= checkIn.getTime()) {
+              const diffMs = checkOut.getTime() - checkIn.getTime();
+              const hrs = Math.floor(diffMs / 3600000);
+              const mins = Math.floor((diffMs % 3600000) / 60000);
+              workingHours = `${hrs}h ${mins}m`;
+            }
+            const statesArr = Array.isArray(emp?.states) ? emp.states : [];
+            return {
+              id: `ATT${r.id}`,
+              rawId: r.id,
+              date: r.attendanceDate ? r.attendanceDate.split('T')[0] : new Date().toISOString().split('T')[0],
+              empCode: emp?.employeeCode || r.mr?.mrCode || `MR-${r.mrId}`,
+              empName: emp?.name || r.mr?.name || 'Field Representative',
+              designation: emp?.designation || 'MR',
+              state: statesArr.length > 0 ? statesArr.join(', ') : (emp?.region || emp?.zone || r.mr?.territory || '-'),
+              reportingRsm: emp?.reportsTo || '-',
+              hq: emp?.headquarters || emp?.area || r.mr?.territory || '-',
+              checkInTime: checkIn ? checkIn.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }) : '-',
+              checkOutTime: checkOut ? checkOut.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }) : '-',
+              workingHours,
+              status: r.status === 'ABSENT' ? 'Absent' : r.status === 'HALF_DAY' ? 'Half Day' : r.status === 'LEAVE' ? 'On Leave' : 'Present',
+              gpsStatus: (r.checkInLatitude !== null && r.checkInLatitude !== undefined) ? 'Verified' : 'N/A',
+              checkInCoords: (r.checkInLatitude !== null && r.checkInLatitude !== undefined) ? `${r.checkInLatitude}, ${r.checkInLongitude}` : '-',
+              checkOutCoords: (r.checkOutLatitude !== null && r.checkOutLatitude !== undefined) ? `${r.checkOutLatitude}, ${r.checkOutLongitude}` : '-',
+              checkInAddress: (r.checkInLatitude !== null && r.checkInLatitude !== undefined) ? `Lat: ${r.checkInLatitude}, Lng: ${r.checkInLongitude}` : '-',
+              checkOutAddress: (r.checkOutLatitude !== null && r.checkOutLatitude !== undefined) ? `Lat: ${r.checkOutLatitude}, Lng: ${r.checkOutLongitude}` : '-',
+              deviceName: '-',
+              deviceId: '-',
+              remarks: '-',
+            };
+          });
+      }
+    } catch (e) {
+      console.error("Failed to load team attendance from backend:", e);
+    }
+    return [];
+  },
+
   async checkIn(mrId: number, name: string, lat: number, lng: number, location: string): Promise<AttendanceRecord> {
-    const dbPayload = {
-      mrId,
+    const dbPayload: Record<string, any> = {
       attendanceDate: new Date().toISOString(),
       checkInTime: new Date().toISOString(),
       checkInLatitude: lat,
       checkInLongitude: lng,
       status: "PRESENT"
     };
+    if (mrId && mrId > 0) {
+      dbPayload.mrId = mrId;
+    }
 
     const response = await apiRequest<{ success: boolean; data: any }>('/attendance/checkin', {
       method: 'POST',
@@ -245,6 +297,9 @@ export const attendanceService = {
     }
 
     const created = response.data;
+    if (created.mrId) {
+      localStorage.setItem('mrId', String(created.mrId));
+    }
     const mapped: AttendanceRecord = {
       id: String(created.id),
       date: created.attendanceDate ? created.attendanceDate.split('T')[0] : new Date().toISOString().split('T')[0],

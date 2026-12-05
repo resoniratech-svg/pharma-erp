@@ -255,7 +255,7 @@ export default function CheckIn() {
 
     const userName = authUser?.fullName || authUser?.name || 'Employee';
     const rawMrId = localStorage.getItem('mrId');
-    const mrId = rawMrId ? Number(rawMrId) : 1;
+    const mrId = rawMrId && !isNaN(Number(rawMrId)) ? Number(rawMrId) : 0;
 
     try {
       await attendanceService.checkIn(mrId, userName, latLng.lat, latLng.lng, locationText);

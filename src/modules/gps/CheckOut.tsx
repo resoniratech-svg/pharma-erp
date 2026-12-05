@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router';
 import { MapPin, Flag } from 'lucide-react';
 import { PageHeader, ActionButton } from './components/shared';
-import { attendanceService } from '../../services/attendanceService';
+import { attendanceService, type AttendanceRecord } from '../../services/attendanceService';
 
 // ✅ Helper to match dates in any format (ISO: YYYY-MM-DD or Local: DD-MMM-YYYY)
 const isTodayDate = (dateStr: string): boolean => {
@@ -88,6 +88,7 @@ export default function CheckOut() {
   };
 
   const [statusState, setStatusState] = useState<{ isCheckedIn: boolean; isCheckedOut: boolean; activeRecord: any; todayRecord: any } | null>(null);
+  const [records, setRecords] = useState<AttendanceRecord[]>([]);
 
   useEffect(() => {
     const fetchStatus = async () => {

@@ -5,145 +5,10 @@ import { exportToCSV } from '../../utils/exportUtils';
 import { Modal } from '../../components/ui/Modal';
 import { attendanceService } from '../../services/attendanceService';
 
-// Mock Data for Team Attendance
-const MOCK_TEAM_ATTENDANCE = [
-  {
-    id: 'ATT001',
-    date: '2026-08-02',
-    empCode: 'RSM001',
-    empName: 'Arun Kumar',
-    designation: 'RSM',
-    state: 'Maharashtra',
-    reportingRsm: 'Self',
-    hq: 'Mumbai',
-    checkInTime: '09:15 AM',
-    checkOutTime: '06:30 PM',
-    workingHours: '9h 15m',
-    status: 'Present',
-    gpsStatus: 'Verified',
-    checkInCoords: '19.1136° N, 72.8697° E',
-    checkOutCoords: '19.0596° N, 72.8295° E',
-    checkInAddress: 'Andheri West, Mumbai',
-    checkOutAddress: 'Bandra East, Mumbai',
-    deviceName: 'Samsung Galaxy S23',
-    deviceId: 'DEV-892347',
-    remarks: 'Field work as planned.'
-  },
-  {
-    id: 'ATT002',
-    date: '2026-08-02',
-    empCode: 'ASM012',
-    empName: 'Vikas Sharma',
-    designation: 'ASM',
-    state: 'Maharashtra',
-    reportingRsm: 'Arun Kumar',
-    hq: 'Pune',
-    checkInTime: '09:45 AM',
-    checkOutTime: '-',
-    workingHours: '-',
-    status: 'Present',
-    gpsStatus: 'Verified',
-    checkInCoords: '18.5204° N, 73.8567° E',
-    checkOutCoords: '-',
-    checkInAddress: 'Shivaji Nagar, Pune',
-    checkOutAddress: '-',
-    deviceName: 'OnePlus 11',
-    deviceId: 'DEV-102934',
-    remarks: 'Delayed due to traffic.'
-  },
-  {
-    id: 'ATT003',
-    date: '2026-08-02',
-    empCode: 'MR045',
-    empName: 'Rahul Verma',
-    designation: 'MR',
-    state: 'Maharashtra',
-    reportingRsm: 'Arun Kumar',
-    hq: 'Nagpur',
-    checkInTime: '-',
-    checkOutTime: '-',
-    workingHours: '-',
-    status: 'Absent',
-    gpsStatus: 'N/A',
-    checkInCoords: '-',
-    checkOutCoords: '-',
-    checkInAddress: '-',
-    checkOutAddress: '-',
-    deviceName: '-',
-    deviceId: '-',
-    remarks: 'Sick Leave.'
-  },
-  {
-    id: 'ATT004',
-    date: '2026-08-02',
-    empCode: 'RSM002',
-    empName: 'Rajesh Singh',
-    designation: 'RSM',
-    state: 'Gujarat',
-    reportingRsm: 'Self',
-    hq: 'Ahmedabad',
-    checkInTime: '09:00 AM',
-    checkOutTime: '05:00 PM',
-    workingHours: '8h 00m',
-    status: 'Present',
-    gpsStatus: 'Verified',
-    checkInCoords: '23.0225° N, 72.5714° E',
-    checkOutCoords: '23.0225° N, 72.5714° E',
-    checkInAddress: 'Navrangpura, Ahmedabad',
-    checkOutAddress: 'Navrangpura, Ahmedabad',
-    deviceName: 'iPhone 14 Pro',
-    deviceId: 'DEV-348291',
-    remarks: '-'
-  },
-  {
-    id: 'ATT005',
-    date: '2026-08-02',
-    empCode: 'ASM024',
-    empName: 'Amit Desai',
-    designation: 'ASM',
-    state: 'Gujarat',
-    reportingRsm: 'Rajesh Singh',
-    hq: 'Rajkot',
-    checkInTime: '09:20 AM',
-    checkOutTime: '06:00 PM',
-    workingHours: '8h 40m',
-    status: 'Present',
-    gpsStatus: 'Verified',
-    checkInCoords: '22.3039° N, 70.8022° E',
-    checkOutCoords: '22.3039° N, 70.8022° E',
-    checkInAddress: 'Rajkot Central, Rajkot',
-    checkOutAddress: 'Rajkot Central, Rajkot',
-    deviceName: 'Redmi Note 12',
-    deviceId: 'DEV-561239',
-    remarks: '-'
-  },
-  {
-    id: 'ATT006',
-    date: '2026-08-02',
-    empCode: 'MR112',
-    empName: 'Sneha Patel',
-    designation: 'MR',
-    state: 'Gujarat',
-    reportingRsm: 'Rajesh Singh',
-    hq: 'Surat',
-    checkInTime: '10:15 AM',
-    checkOutTime: '-',
-    workingHours: '-',
-    status: 'Present',
-    gpsStatus: 'Verified',
-    checkInCoords: '21.1702° N, 72.8311° E',
-    checkOutCoords: '-',
-    checkInAddress: 'Ring Road, Surat',
-    checkOutAddress: '-',
-    deviceName: 'Samsung Galaxy A54',
-    deviceId: 'DEV-882310',
-    remarks: '-'
-  }
-];
-
 export default function Attendance() {
   const [activeTab, setActiveTab] = useState<'my-attendance' | 'team-attendance'>('my-attendance');
   const [myRecords, setMyRecords] = useState<any[]>([]);
+  const [teamRecords, setTeamRecords] = useState<any[]>([]);
 
   React.useEffect(() => {
     const fetchMyRecords = async () => {
@@ -154,13 +19,27 @@ export default function Attendance() {
         console.error("Failed to load personal attendance records:", e);
       }
     };
+    const fetchTeamRecords = async () => {
+      try {
+        const data = await attendanceService.loadTeamAttendance();
+        setTeamRecords(data);
+      } catch (e) {
+        console.error("Failed to load team attendance records:", e);
+      }
+    };
     if (activeTab === 'my-attendance') {
       fetchMyRecords();
+    } else {
+      fetchTeamRecords();
     }
 
-    window.addEventListener('attendanceUpdated', fetchMyRecords);
+    const handleRefresh = () => {
+      if (activeTab === 'my-attendance') fetchMyRecords();
+      else fetchTeamRecords();
+    };
+    window.addEventListener('attendanceUpdated', handleRefresh);
     return () => {
-      window.removeEventListener('attendanceUpdated', fetchMyRecords);
+      window.removeEventListener('attendanceUpdated', handleRefresh);
     };
   }, [activeTab]);
   
@@ -175,7 +54,7 @@ export default function Attendance() {
     status: 'All'
   });
 
-  const filteredData = MOCK_TEAM_ATTENDANCE.filter(row => {
+  const filteredData = teamRecords.filter(row => {
     const s = search.toLowerCase();
     const matchesSearch = search === '' || 
       row.empCode.toLowerCase().includes(s) ||
@@ -201,13 +80,13 @@ export default function Attendance() {
   };
 
   // Summary Calculations
-  const totalEmployees = MOCK_TEAM_ATTENDANCE.length;
-  const presentCount = MOCK_TEAM_ATTENDANCE.filter(r => r.status === 'Present').length;
-  const lateCount = MOCK_TEAM_ATTENDANCE.filter(r => r.status === 'Late').length;
-  const absentCount = MOCK_TEAM_ATTENDANCE.filter(r => r.status === 'Absent' || r.status === 'On Leave').length;
+  const totalEmployees = teamRecords.length;
+  const presentCount = teamRecords.filter(r => r.status === 'Present').length;
+  const lateCount = teamRecords.filter(r => r.status === 'Late').length;
+  const absentCount = teamRecords.filter(r => r.status === 'Absent' || r.status === 'On Leave').length;
   
   // Treat 'Present' and 'Late' and 'Half Day' as some form of attendance for the overall percentage
-  const totalAttended = presentCount + lateCount + MOCK_TEAM_ATTENDANCE.filter(r => r.status === 'Half Day').length;
+  const totalAttended = presentCount + lateCount + teamRecords.filter(r => r.status === 'Half Day').length;
   const attendancePct = totalEmployees > 0 ? ((totalAttended / totalEmployees) * 100).toFixed(1) : '0.0';
 
   const openViewModal = (record: any) => {

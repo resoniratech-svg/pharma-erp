@@ -54,28 +54,39 @@ export default function Attendance() {
   React.useEffect(() => {
     if (activeTab === 'team-attendance') {
       asmService.getTeamAttendance().then(data => {
-        const mapped = data.map((d: any) => ({
-          id: `ATT${d.id}`,
-          date: d.attendanceDate ? new Date(d.attendanceDate).toLocaleDateString() : '-',
-          empCode: d.mr?.employee?.employeeCode || `EMP-${d.mr?.employee?.id}`,
-          empName: d.mr?.employee?.employeeName || 'Unknown',
-          designation: d.mr?.employee?.designation || 'MR',
-          state: d.mr?.employee?.state || '-',
-          reportingRsm: '-',
-          hq: d.mr?.employee?.headquarters || '-',
-          checkInTime: d.checkInTime ? new Date(d.checkInTime).toLocaleTimeString() : '-',
-          checkOutTime: d.checkOutTime ? new Date(d.checkOutTime).toLocaleTimeString() : '-',
-          workingHours: '-',
-          status: 'Present',
-          gpsStatus: 'Verified',
-          checkInCoords: `${d.checkInLatitude}, ${d.checkInLongitude}`,
-          checkOutCoords: d.checkOutLatitude ? `${d.checkOutLatitude}, ${d.checkOutLongitude}` : '-',
-          checkInAddress: '-',
-          checkOutAddress: '-',
-          deviceName: '-',
-          deviceId: '-',
-          remarks: '-'
-        }));
+        const mapped = data.map((d: any) => {
+          const emp = d.mr?.user?.employee;
+          const checkIn = d.checkInTime ? new Date(d.checkInTime) : null;
+          const checkOut = d.checkOutTime ? new Date(d.checkOutTime) : null;
+          let workingHours = '-';
+          if (checkIn && checkOut && checkOut.getTime() >= checkIn.getTime()) {
+            const diffMs = checkOut.getTime() - checkIn.getTime();
+            workingHours = `${Math.floor(diffMs / 3600000)}h ${Math.floor((diffMs % 3600000) / 60000)}m`;
+          }
+          const statesArr = Array.isArray(emp?.states) ? emp.states : [];
+          return {
+            id: `ATT${d.id}`,
+            date: d.attendanceDate ? new Date(d.attendanceDate).toLocaleDateString() : '-',
+            empCode: emp?.employeeCode || d.mr?.mrCode || `MR-${d.mrId}`,
+            empName: emp?.name || d.mr?.name || 'Unknown',
+            designation: emp?.designation || 'MR',
+            state: statesArr.length > 0 ? statesArr.join(', ') : (emp?.region || d.mr?.territory || '-'),
+            reportingRsm: emp?.reportsTo || '-',
+            hq: emp?.headquarters || emp?.area || d.mr?.territory || '-',
+            checkInTime: checkIn ? checkIn.toLocaleTimeString() : '-',
+            checkOutTime: checkOut ? checkOut.toLocaleTimeString() : '-',
+            workingHours,
+            status: 'Present',
+            gpsStatus: d.checkInLatitude !== null && d.checkInLatitude !== undefined ? 'Verified' : 'N/A',
+            checkInCoords: d.checkInLatitude !== null && d.checkInLatitude !== undefined ? `${d.checkInLatitude}, ${d.checkInLongitude}` : '-',
+            checkOutCoords: d.checkOutLatitude !== null && d.checkOutLatitude !== undefined ? `${d.checkOutLatitude}, ${d.checkOutLongitude}` : '-',
+            checkInAddress: d.checkInLatitude !== null && d.checkInLatitude !== undefined ? `Lat: ${d.checkInLatitude}, Lng: ${d.checkInLongitude}` : '-',
+            checkOutAddress: d.checkOutLatitude !== null && d.checkOutLatitude !== undefined ? `Lat: ${d.checkOutLatitude}, Lng: ${d.checkOutLongitude}` : '-',
+            deviceName: '-',
+            deviceId: '-',
+            remarks: '-'
+          };
+        });
         setTeamAttendance(mapped);
       }).catch(console.error);
     }
