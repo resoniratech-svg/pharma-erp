@@ -4,6 +4,12 @@ const nodemailer = require("nodemailer");
 
 const prisma = require("../../config/db");
 const { ensureMrRecordForUser } = require("../../utils/visitHelpers");
+const {
+  CANONICAL_MODULES,
+  getCompanyAssignedModules,
+  getRolePermissionsForRole,
+  getAllRolePermissionsForCompany,
+} = require("../../utils/moduleCatalog");
 
 const registerUser = async (data) => {
   const existingUser = await prisma.user.findUnique({
@@ -30,6 +36,7 @@ const registerUser = async (data) => {
       email: data.email,
       password: hashedPassword,
       role: assignedRole,
+      companyId: data.companyId ? Number(data.companyId) : 1,
       mobile: data.mobile || null,
       linkedDistributorCode: assignedRole === "DISTRIBUTOR" ? (data.employeeCode || null) : null,
       linkedRetailerCode: assignedRole === "RETAILER" ? (data.employeeCode || null) : null,
@@ -184,6 +191,25 @@ const loginUser = async (
 
   const distributor = await findDistributorForUser(user);
 
+  const companyId = user.companyId || 1;
+  let purchasedModules = [];
+  if (user.role === "SUPER_ADMIN") {
+    purchasedModules = [...CANONICAL_MODULES];
+  } else {
+    const dbModules = await getCompanyAssignedModules(prisma, companyId);
+    if (user.role === "ADMIN") {
+      purchasedModules = Array.from(new Set(["Dashboard", ...dbModules, "Settings"]));
+    } else {
+      purchasedModules = dbModules;
+    }
+  }
+
+  const rolePermissions = await getRolePermissionsForRole(prisma, companyId, user.role);
+  const allRolePermissions =
+    user.role === "ADMIN" || user.role === "SUPER_ADMIN"
+      ? await getAllRolePermissionsForCompany(prisma, companyId)
+      : null;
+
   return {
     token,
     user: {
@@ -191,13 +217,20 @@ const loginUser = async (
       name: user.name,
       email: user.email,
       role: user.role,
+      companyId,
       mobile: user.mobile || "",
       linkedDistributorCode: user.linkedDistributorCode,
       linkedRetailerCode: user.linkedRetailerCode,
       employeeId: user.employee ? user.employee.id : null,
       employeeCode: user.employee ? user.employee.employeeCode : null,
       mrId: user.mr ? user.mr.id : null,
+      purchasedModules,
+      rolePermissions,
+      allRolePermissions,
     },
+    purchasedModules,
+    rolePermissions,
+    allRolePermissions,
     distributor: distributor
       ? {
           id: distributor.id,
@@ -246,6 +279,7 @@ const getCurrentUser = async (userId) => {
       name: true,
       email: true,
       role: true,
+      companyId: true,
       mobile: true,
       linkedDistributorCode: true,
       linkedRetailerCode: true,
@@ -260,8 +294,32 @@ const getCurrentUser = async (userId) => {
   }
 
   const distributor = await findDistributorForUser(user);
+  const companyId = user.companyId || 1;
+  let purchasedModules = [];
+  if (user.role === "SUPER_ADMIN") {
+    purchasedModules = [...CANONICAL_MODULES];
+  } else {
+    const dbModules = await getCompanyAssignedModules(prisma, companyId);
+    if (user.role === "ADMIN") {
+      purchasedModules = Array.from(new Set(["Dashboard", ...dbModules, "Settings"]));
+    } else {
+      purchasedModules = dbModules;
+    }
+  }
+  const rolePermissions = await getRolePermissionsForRole(prisma, companyId, user.role);
+  const allRolePermissions =
+    user.role === "ADMIN" || user.role === "SUPER_ADMIN"
+      ? await getAllRolePermissionsForCompany(prisma, companyId)
+      : null;
 
-  return { ...user, distributor };
+  return {
+    ...user,
+    companyId,
+    distributor,
+    purchasedModules,
+    rolePermissions,
+    allRolePermissions,
+  };
 };
 
 const forgotPassword = async (email) => {

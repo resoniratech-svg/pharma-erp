@@ -1,4 +1,8 @@
 const prisma = require("../../config/db");
+const {
+  saveRoleModulePermissions,
+  getAllRolePermissionsForCompany,
+} = require("../../utils/moduleCatalog");
 
 const assignFeatures = async (
   companyId,
@@ -38,7 +42,17 @@ const getCompanyFeatures = async (
   });
 };
 
+const saveRoleMatrix = async (companyId, roleId, permissions) => {
+  return saveRoleModulePermissions(prisma, companyId, roleId, permissions);
+};
+
+const getRoleMatrix = async (companyId) => {
+  return getAllRolePermissionsForCompany(prisma, companyId);
+};
+
 module.exports = {
   assignFeatures,
   getCompanyFeatures,
+  saveRoleMatrix,
+  getRoleMatrix,
 };

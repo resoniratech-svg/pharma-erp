@@ -1,5 +1,9 @@
 const prisma = require("../../config/db");
 const bcrypt = require("bcrypt");
+const {
+  syncCompanyModules,
+  extractModulesFromPermissions,
+} = require("../../utils/moduleCatalog");
 
 const createCompanyWithAdmin = async (data) => {
   const adminEmail = (data.adminEmail || data.email || "").trim().toLowerCase();
@@ -42,8 +46,16 @@ const createCompanyWithAdmin = async (data) => {
     },
   });
 
+  // 3. Persist initial assigned modules if provided (defaults to Dashboard + Settings until Super Admin assigns modules)
+  const initialModules = Array.isArray(data.purchasedModules)
+    ? data.purchasedModules
+    : Array.isArray(data.modules)
+      ? data.modules
+      : ["Dashboard", "Settings"];
+  const purchasedModules = await syncCompanyModules(prisma, company.id, initialModules);
+
   return {
-    company,
+    company: { ...company, purchasedModules },
     admin: {
       id: admin.id,
       name: admin.name,
@@ -56,10 +68,14 @@ const createCompanyWithAdmin = async (data) => {
 };
 
 const getAllCompanies = async () => {
-  return prisma.company.findMany({
+  const rows = await prisma.company.findMany({
     where: { isActive: true },
     include: {
       subscription: true,
+      permissions: {
+        where: { enabled: true },
+        include: { feature: true },
+      },
       users: {
         where: {
           role: { in: ["ADMIN", "SUPER_ADMIN"] },
@@ -76,6 +92,11 @@ const getAllCompanies = async () => {
     },
     orderBy: { id: "desc" },
   });
+
+  return rows.map((c) => ({
+    ...c,
+    purchasedModules: extractModulesFromPermissions(c.permissions),
+  }));
 };
 
 const deleteCompany = async (id) => {
@@ -112,7 +133,7 @@ const updateCompanySubscription = async (companyId, data) => {
   const renewalDate = data.renewalDate ? new Date(data.renewalDate) : null;
   const startDate = data.startDate ? new Date(data.startDate) : new Date();
 
-  return prisma.companySubscription.upsert({
+  const subscription = await prisma.companySubscription.upsert({
     where: { companyId },
     update: {
       plan: data.plan,
@@ -150,6 +171,18 @@ const updateCompanySubscription = async (companyId, data) => {
       storageLimit: data.storageLimit || '10GB',
     }
   });
+
+  if (Array.isArray(data.purchasedModules)) {
+    const purchasedModules = await syncCompanyModules(prisma, companyId, data.purchasedModules);
+    return { ...subscription, purchasedModules };
+  }
+
+  return subscription;
+};
+
+const updateCompanyModules = async (companyId, modules) => {
+  const purchasedModules = await syncCompanyModules(prisma, companyId, modules);
+  return { companyId: Number(companyId), purchasedModules };
 };
 
 
@@ -159,4 +192,5 @@ module.exports = {
   deleteCompany,
   getCompanyFeatures,
   updateCompanySubscription,
+  updateCompanyModules,
 };

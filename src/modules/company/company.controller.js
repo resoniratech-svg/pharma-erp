@@ -89,6 +89,28 @@ const updateSubscription = async (req, res) => {
   }
 };
 
+const updateModules = async (req, res) => {
+  try {
+    const companyId = Number(req.params.id);
+    const { updateCompanyModules } = require('./company.service');
+    const modules = Array.isArray(req.body?.modules)
+      ? req.body.modules
+      : Array.isArray(req.body?.purchasedModules)
+        ? req.body.purchasedModules
+        : [];
+    const result = await updateCompanyModules(companyId, modules);
+    res.status(200).json({
+      success: true,
+      data: result,
+      message: 'Company modules updated successfully',
+    });
+  } catch (error) {
+    res.status(400).json({
+      success: false,
+      message: error.message,
+    });
+  }
+};
 
 module.exports = {
   getAll,
@@ -96,4 +118,5 @@ module.exports = {
   remove,
   getFeatures,
   updateSubscription,
+  updateModules,
 };

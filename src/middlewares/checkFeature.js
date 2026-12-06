@@ -1,17 +1,23 @@
 const prisma = require("../config/db");
+const { canonicalizeModuleName } = require("../utils/moduleCatalog");
 
 const checkFeature = (featureName) => {
   return async (req, res, next) => {
     try {
+      if (req.user?.role === "SUPER_ADMIN") {
+        return next();
+      }
 
-      console.log("REQ USER =>", req.user);
+      const companyId = req.user.companyId;
 
-      const companyId =
-        req.user.companyId;
+      if (!companyId) {
+        return next();
+      }
 
-        if (!companyId) {
-  return next();
-}
+      const parentModuleName = canonicalizeModuleName(featureName);
+      const featureNamesToCheck = Array.from(
+        new Set([featureName, parentModuleName].filter(Boolean))
+      );
 
       const permission =
         await prisma.companyFeaturePermission.findFirst({
@@ -19,7 +25,7 @@ const checkFeature = (featureName) => {
             companyId,
             enabled: true,
             feature: {
-              name: featureName,
+              name: { in: featureNamesToCheck },
             },
           },
         });
