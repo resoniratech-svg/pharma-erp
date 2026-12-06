@@ -32,7 +32,7 @@ const initialMockData: AppNotification[] = [
 ];
 
 export default function NotificationCenter() {
-  const [data, setData] = useState<AppNotification[]>(initialMockData);
+  const [data, setData] = useState<AppNotification[]>([]);
   const [search, setSearch] = useState('');
   
   // Filters

@@ -4,82 +4,24 @@ import { Users, TrendingUp, Download, Eye, Target, ShieldCheck } from 'lucide-re
 import { exportToCSV } from '../../utils/exportUtils';
 import { Modal } from '../../components/ui/Modal';
 
-// Mock Data representing aggregated team performance analytics
-const MOCK_TEAM_DATA = [
-  {
-    empCode: 'RSM001',
-    name: 'Arun Kumar',
-    region: 'West',
-    state: 'Maharashtra',
-    target: 150000000,
-    achievement: 135000000,
-    orders: 4520,
-    docVisits: 12500,
-    chemistVisits: 8200,
-    attendancePct: 92,
-    activeAsms: 8,
-    activeMrs: 45,
-    topProduct: 'Azithromycin 500mg',
-    lowProduct: 'Vitamin D3 Drops'
-  },
-  {
-    empCode: 'RSM002',
-    name: 'Rajesh Singh',
-    region: 'West',
-    state: 'Gujarat',
-    target: 120000000,
-    achievement: 95000000,
-    orders: 3100,
-    docVisits: 9800,
-    chemistVisits: 6100,
-    attendancePct: 88,
-    activeAsms: 6,
-    activeMrs: 35,
-    topProduct: 'Paracetamol 650mg',
-    lowProduct: 'Cough Syrup 100ml'
-  },
-  {
-    empCode: 'RSM003',
-    name: 'Priya Sharma',
-    region: 'South',
-    state: 'Karnataka',
-    target: 180000000,
-    achievement: 195000000,
-    orders: 5800,
-    docVisits: 15200,
-    chemistVisits: 9400,
-    attendancePct: 95,
-    activeAsms: 10,
-    activeMrs: 55,
-    topProduct: 'Amoxicillin 250mg',
-    lowProduct: 'Antacid Gel'
-  },
-  {
-    empCode: 'RSM004',
-    name: 'Vikram Das',
-    region: 'South',
-    state: 'Tamil Nadu',
-    target: 100000000,
-    achievement: 45000000,
-    orders: 1200,
-    docVisits: 5100,
-    chemistVisits: 3200,
-    attendancePct: 78,
-    activeAsms: 5,
-    activeMrs: 25,
-    topProduct: 'Cefixime 200mg',
-    lowProduct: 'Pain Relief Spray'
-  }
-];
+const MOCK_TEAM_DATA: Array<{
+  empCode: string;
+  name: string;
+  region: string;
+  state: string;
+  target: number;
+  achievement: number;
+  orders: number;
+  docVisits: number;
+  chemistVisits: number;
+  attendancePct: number;
+  activeAsms: number;
+  activeMrs: number;
+  topProduct: string;
+  lowProduct: string;
+}> = [];
 
-const MONTHLY_TREND = [
-  { month: 'Apr', achievement: 35000000 },
-  { month: 'May', achievement: 42000000 },
-  { month: 'Jun', achievement: 40000000 },
-  { month: 'Jul', achievement: 51000000 },
-  { month: 'Aug', achievement: 48000000 },
-  { month: 'Sep', achievement: 60000000 },
-];
+const MONTHLY_TREND: Array<{ month: string; achievement: number }> = [];
 
 export default function TeamPerformance() {
   const [search, setSearch] = useState('');

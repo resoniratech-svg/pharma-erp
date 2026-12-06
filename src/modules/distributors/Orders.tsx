@@ -139,7 +139,7 @@ export default function Orders() {
   const [currentUser, setCurrentUser] = useState(() => authService.getCurrentUser());
   const [orders, setOrders] = useState<Order[]>(() => {
     const savedOrders = localStorage.getItem("pharma_erp_orders");
-    return savedOrders ? JSON.parse(savedOrders) : initialOrders;
+    return savedOrders ? JSON.parse(savedOrders) : [];
   });
 
   const [distributorsList, setDistributorsList] = useState<DistributorMasterRecord[]>(() => distributorMasterService.getAll());

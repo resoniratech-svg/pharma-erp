@@ -306,12 +306,12 @@ export default function RetailerCreditNotes() {
         setData(mapped);
       } else {
         const saved = localStorage.getItem('retailer_credit_notes');
-        setData(saved ? JSON.parse(saved) : INITIAL_RETAILER_NOTES);
+        setData(saved ? JSON.parse(saved) : []);
       }
     } catch (err) {
       console.warn('Failed to load credit notes from DB, using fallback:', err);
       const saved = localStorage.getItem('retailer_credit_notes');
-      setData(saved ? JSON.parse(saved) : INITIAL_RETAILER_NOTES);
+      setData(saved ? JSON.parse(saved) : []);
     } finally {
       setLoading(false);
     }

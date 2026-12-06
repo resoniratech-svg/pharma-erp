@@ -82,32 +82,24 @@ export const superAdminDashboardService = {
     } catch (e) {}
 
     // 1. Sales & Revenue Calculations
-    let calcRevenue = invoices.reduce((sum, inv) => sum + (Number(inv.grandTotal) || 0), 0);
-    const invoiceCount = invoices.length;
-    
-    // Default mock additions if database is fresh so cards look rich
-    const totalRevenueNum = calcRevenue > 0 ? calcRevenue : 158200000;
-    const totalOrdersNum = invoiceCount > 0 ? invoiceCount + 46000 : 46000;
-    const activeCustNum = distributors.length > 0 ? distributors.length + 4170 : 4175;
-    
-    let calcOutstanding = invoices
+    const totalRevenueNum = invoices.reduce((sum, inv) => sum + (Number(inv.grandTotal) || 0), 0);
+    const totalOrdersNum = invoices.length;
+    const activeCustNum = distributors.length;
+
+    const outstandingNum = invoices
       .filter(inv => inv.status === 'UNPAID' || inv.status === 'PENDING' || inv.status === 'Unpaid')
       .reduce((sum, inv) => sum + (Number(inv.grandTotal) || 0), 0);
 
-    const outstandingNum = calcOutstanding > 0 ? calcOutstanding : 159000000;
-
     // 2. Stock Metrics Calculations
-    let calcStockVal = products.reduce((sum, p) => sum + ((Number(p.ptr) || 100) * (Number(p.availableQty) || 50)), 0);
-    const totalStockValNum = calcStockVal > 0 ? calcStockVal : 452000000;
-
-    const lowStockCount = products.filter(p => (Number(p.availableQty) || 0) < 20).length || 124;
-    const nearExpiryCount = products.filter(p => p.nearExpiry).length || 45;
+    const totalStockValNum = products.reduce((sum, p) => sum + ((Number(p.ptr) || 0) * (Number(p.availableQty) || 0)), 0);
+    const lowStockCount = products.filter(p => (Number(p.availableQty) || 0) < 20).length;
+    const nearExpiryCount = products.filter(p => p.nearExpiry).length;
 
     // 3. Dispatch Metrics Calculations
-    const totalDispatchesMTD = dispatches.length > 0 ? dispatches.length : 1245;
-    const inTransitCount = dispatches.filter(d => d.status === 'In Transit' || d.status === 'Dispatched').length || 128;
-    const deliveredCount = dispatches.filter(d => d.status === 'Delivered').length || 1117;
-    const delayedCount = dispatches.filter(d => d.status === 'Delayed' || d.status === 'Cancelled').length || 24;
+    const totalDispatchesMTD = dispatches.length;
+    const inTransitCount = dispatches.filter(d => d.status === 'In Transit' || d.status === 'Dispatched').length;
+    const deliveredCount = dispatches.filter(d => d.status === 'Delivered').length;
+    const delayedCount = dispatches.filter(d => d.status === 'Delayed' || d.status === 'Cancelled').length;
 
       // 4. Calculate distributor-wise sales from invoices
       const distributorSalesMap = new Map<string, any>();
@@ -146,11 +138,16 @@ export const superAdminDashboardService = {
         status: idx === 0 ? 'High' : idx < 3 ? 'Medium' : 'Low'
       }));
 
+      const overdueAmountNum = invoices
+        .filter(inv => inv.status === 'OVERDUE' || inv.status === 'Overdue')
+        .reduce((sum, inv) => sum + (Number(inv.grandTotal) || 0), 0);
+      const collectionPct = totalRevenueNum > 0 ? Math.round(((totalRevenueNum - outstandingNum) / totalRevenueNum) * 1000) / 10 : 0;
+
       return {
         totalRevenue: totalRevenueNum,
         totalRevenueStr: `₹ ${(totalRevenueNum / 10000000).toFixed(1)} Cr`,
         totalOrders: totalOrdersNum,
-        salesGrowthStr: '+8.5%',
+        salesGrowthStr: '0%',
         activeCustomers: activeCustNum,
         outstandingReceivables: outstandingNum,
         outstandingReceivablesStr: `₹ ${(outstandingNum / 10000000).toFixed(1)} Cr`,
@@ -160,21 +157,21 @@ export const superAdminDashboardService = {
         totalInventoryValueStr: `₹ ${(totalStockValNum / 10000000).toFixed(1)} Cr`,
         lowStockCount,
         nearExpiryCount,
-        deadStockValueStr: '₹ 1.2 Cr',
+        deadStockValueStr: '₹ 0.0 Cr',
 
-        overdueAmountStr: '₹ 1.8 Cr',
-        criticalCasesCount: 24,
-        collectionEfficiencyStr: '82.4%',
+        overdueAmountStr: `₹ ${(overdueAmountNum / 10000000).toFixed(1)} Cr`,
+        criticalCasesCount: 0,
+        collectionEfficiencyStr: `${collectionPct}%`,
 
         totalDispatchesMTD,
         inTransitCount,
         deliveredCount,
         delayedCount,
 
-        totalExportOrders: 142,
-        activeExportShipments: 28,
-        exportRevenueStr: '$ 1.2M',
-        pendingCustomsCount: 12,
+        totalExportOrders: 0,
+        activeExportShipments: 0,
+        exportRevenueStr: '$ 0',
+        pendingCustomsCount: 0,
 
         stateSales: finalStateSales,
         productProfitability: [],

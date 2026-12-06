@@ -62,7 +62,7 @@ export default function InventoryOverview() {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
         <SummaryCard
           title="Total Stock Value"
-          value="₹ 4.2 Cr"
+          value="₹ 0"
           subtitle="Across all warehouses"
           icon={<Package className="w-6 h-6" />}
           colorClass="text-[#163c78]"
@@ -70,7 +70,7 @@ export default function InventoryOverview() {
         />
         <SummaryCard
           title="Items Low in Stock"
-          value="24"
+          value="0"
           subtitle="Requires reordering"
           icon={<AlertTriangle className="w-6 h-6" />}
           colorClass="text-amber-600"
@@ -78,7 +78,7 @@ export default function InventoryOverview() {
         />
         <SummaryCard
           title="Stock Inward (This Month)"
-          value="15.2k"
+          value="0"
           subtitle="Units received"
           icon={<ArrowDownToLine className="w-6 h-6" />}
           colorClass="text-emerald-600"
@@ -86,7 +86,7 @@ export default function InventoryOverview() {
         />
         <SummaryCard
           title="Stock Outward (This Month)"
-          value="8.4k"
+          value="0"
           subtitle="Units dispatched"
           icon={<ArrowUpFromLine className="w-6 h-6" />}
           colorClass="text-blue-600"

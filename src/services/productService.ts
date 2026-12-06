@@ -89,7 +89,7 @@ const DEFAULT_PRODUCTS: Product[] = [
   }
 ];
 
-let productsCache: Product[] = [...DEFAULT_PRODUCTS];
+let productsCache: Product[] = [];
 
 // Helper to map DB product to UI product structure
 function mapProduct(p: any): Product {
@@ -136,16 +136,11 @@ export const productService = {
   async loadProducts(): Promise<Product[]> {
     try {
       const response = await apiRequest<{ success: boolean; data: any[] }>('/products');
-      if (response.success && Array.isArray(response.data) && response.data.length > 0) {
+      if (response.success && Array.isArray(response.data)) {
         productsCache = response.data.map(mapProduct);
-      } else if (productsCache.length === 0) {
-        productsCache = [...DEFAULT_PRODUCTS];
       }
     } catch (err) {
       console.warn("Failed to fetch products from backend, using active catalog:", err);
-      if (productsCache.length === 0) {
-        productsCache = [...DEFAULT_PRODUCTS];
-      }
     }
     return productsCache;
   },

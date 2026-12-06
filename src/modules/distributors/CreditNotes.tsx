@@ -412,14 +412,13 @@ export default function DistributorCreditNotes() {
         const mapped = dbNotes.map(mapServiceNoteToDistributorNote);
         setData(mapped);
       } else {
-        // Fallback to local storage or initial notes
         const saved = localStorage.getItem('distributor_credit_notes');
-        setData(saved ? JSON.parse(saved) : INITIAL_MOCK_NOTES);
+        setData(saved ? JSON.parse(saved) : []);
       }
     } catch (err) {
       console.warn('Failed to load credit notes from DB, using fallback:', err);
       const saved = localStorage.getItem('distributor_credit_notes');
-      setData(saved ? JSON.parse(saved) : INITIAL_MOCK_NOTES);
+      setData(saved ? JSON.parse(saved) : []);
     } finally {
       setLoading(false);
     }
@@ -457,23 +456,9 @@ export default function DistributorCreditNotes() {
     // Load retailers safely
     try {
       const rList = retailerMasterService.getAll();
-      if (rList && rList.length > 0) {
-        setRetailersList(rList);
-      } else {
-        setRetailersList([
-          { name: 'Apollo Pharmacy - Banjara Hills', code: 'RET-0012' },
-          { name: 'MedPlus Health Services - Secunderabad', code: 'RET-0045' },
-          { name: 'Sri Balaji Medicals', code: 'RET-0088' },
-          { name: 'Care Pharmacy & Surgicals', code: 'RET-0102' }
-        ]);
-      }
+      setRetailersList(Array.isArray(rList) ? rList : []);
     } catch {
-      setRetailersList([
-        { name: 'Apollo Pharmacy - Banjara Hills', code: 'RET-0012' },
-        { name: 'MedPlus Health Services - Secunderabad', code: 'RET-0045' },
-        { name: 'Sri Balaji Medicals', code: 'RET-0088' },
-        { name: 'Care Pharmacy & Surgicals', code: 'RET-0102' }
-      ]);
+      setRetailersList([]);
     }
   }, []);
 

@@ -36,7 +36,7 @@ class EmployeeService {
 
   public getLocalEmployees(): Employee[] {
     const data = localStorage.getItem(STORAGE_KEY);
-    return data ? JSON.parse(data) : SEED_EMPLOYEES;
+    return data ? JSON.parse(data) : [];
   }
   
   private updateLocalCache(newOrUpdatedEmp: Employee) {

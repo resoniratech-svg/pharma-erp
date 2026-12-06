@@ -128,7 +128,7 @@ const initialData: ExpiryReturn[] = [
 ];
 
 export default function ExpiryReturns() {
-  const [data, setData] = useState<ExpiryReturn[]>(initialData);
+  const [data, setData] = useState<ExpiryReturn[]>([]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [settlementFilter, setSettlementFilter] = useState('');

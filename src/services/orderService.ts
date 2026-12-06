@@ -43,9 +43,7 @@ export const orderService = {
   getAll: () => {
     const data = localStorage.getItem(STORAGE_KEY);
     if (data) return JSON.parse(data);
-    const token = localStorage.getItem('authToken');
-    if (token && !token.startsWith('local_token_')) return [];
-    return initialOrdersSeed;
+    return [];
   },
 
   async loadOrders(): Promise<any[]> {
@@ -141,7 +139,7 @@ export const orderService = {
 
     const localStored = localStorage.getItem(STORAGE_KEY);
     const localOrders: any[] = localStored ? JSON.parse(localStored) : [];
-    const finalOrders = localOrders.length > 0 ? localOrders : (isBackendAuth ? [] : initialOrdersSeed);
+    const finalOrders = localOrders.length > 0 ? localOrders : [];
     finalOrders.sort((a: any, b: any) => {
       const idA = parseInt(String(a.id).replace(/\D/g, '') || '0', 10);
       const idB = parseInt(String(b.id).replace(/\D/g, '') || '0', 10);

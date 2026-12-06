@@ -83,7 +83,7 @@ export default function StatePerformance() {
           orders: 0,
           activeCustomers: 1, // Distributor itself is a customer
           outstanding: 0,
-          targetAchieved: Math.floor(Math.random() * 40) + 70, // Mocked target achievement for demo
+          targetAchieved: 0,
           status: 'On Track'
         });
       }

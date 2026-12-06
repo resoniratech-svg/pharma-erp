@@ -393,7 +393,7 @@ export const transportChallanService = {
   async loadDispatches(): Promise<any[]> {
     try {
       const response = await apiRequest<{ success: boolean; data: any[] }>('/dispatches');
-      if (response && response.success && Array.isArray(response.data) && response.data.length > 0) {
+      if (response && response.success && Array.isArray(response.data)) {
         dispatchCache = response.data.map(mapDispatchToUi);
         localStorage.setItem(DISPATCH_STORAGE_KEY, JSON.stringify(dispatchCache));
         return dispatchCache;
@@ -408,10 +408,6 @@ export const transportChallanService = {
       }
     } catch (e) {}
 
-    if (dispatchCache.length === 0) {
-      dispatchCache = mockDispatches;
-      localStorage.setItem(DISPATCH_STORAGE_KEY, JSON.stringify(mockDispatches));
-    }
     return dispatchCache;
   },
 
@@ -483,7 +479,7 @@ export const transportChallanService = {
   async loadChallans(): Promise<Challan[]> {
     try {
       const response = await apiRequest<{ success: boolean; data: any[] }>('/transport-challans');
-      if (response && response.success && Array.isArray(response.data) && response.data.length > 0) {
+      if (response && response.success && Array.isArray(response.data)) {
         challanCache = response.data.map(mapChallanToUi);
         localStorage.setItem(STORAGE_KEY, JSON.stringify(challanCache));
         return challanCache;
@@ -498,10 +494,6 @@ export const transportChallanService = {
       }
     } catch (e) {}
 
-    if (challanCache.length === 0) {
-      challanCache = mockChallans;
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(mockChallans));
-    }
     return challanCache;
   },
 
@@ -572,9 +564,9 @@ export const transportChallanService = {
     if (challanCache.length === 0) {
       try {
         const stored = localStorage.getItem(STORAGE_KEY);
-        challanCache = stored ? JSON.parse(stored) : mockChallans;
+        challanCache = stored ? JSON.parse(stored) : [];
       } catch (e) {
-        challanCache = mockChallans;
+        challanCache = [];
       }
     }
     
@@ -603,9 +595,9 @@ export const transportChallanService = {
     if (dispatchCache.length === 0) {
       try {
         const stored = localStorage.getItem(DISPATCH_STORAGE_KEY);
-        dispatchCache = stored ? JSON.parse(stored) : mockDispatches;
+        dispatchCache = stored ? JSON.parse(stored) : [];
       } catch (e) {
-        dispatchCache = mockDispatches;
+        dispatchCache = [];
       }
     }
     return dispatchCache;

@@ -52,8 +52,7 @@ export const ledgerService = {
     // Fallback to local storage if API fails or is empty
     const data = localStorage.getItem('erp_ledger_entries');
     if (!data) {
-      localStorage.setItem('erp_ledger_entries', JSON.stringify(fallbackMockData));
-      return fallbackMockData;
+      return [];
     }
     return JSON.parse(data);
   },

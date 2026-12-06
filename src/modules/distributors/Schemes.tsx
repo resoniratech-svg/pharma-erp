@@ -335,10 +335,9 @@ export default function Schemes() {
     if (savedOffers) {
       setOffersList(JSON.parse(savedOffers));
     } else {
-      setOffersList(initialOffers);
-      localStorage.setItem('pharma_erp_trade_offers', JSON.stringify(initialOffers));
+      setOffersList([]);
     }
-  }, [initialOffers]);
+  }, []);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {

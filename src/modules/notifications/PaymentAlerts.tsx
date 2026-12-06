@@ -198,10 +198,7 @@ export default function PaymentAlerts() {
       };
     });
 
-    setData(mapped.length > 0 ? mapped : [
-      { id: '1', customerName: 'City Pharmacy', invoiceNo: 'SAL-INV-2023-001', dueDate: '15-Jul-2026', outstandingAmount: 5600, daysOverdue: 2, priority: 'Medium', assignedTo: 'Finance Team', status: 'Pending', history: [] },
-      { id: '2', customerName: 'Wellness Medicos', invoiceNo: 'SAL-INV-2023-002', dueDate: '16-Jul-2026', outstandingAmount: 8960, daysOverdue: 1, priority: 'High', assignedTo: 'Finance Team', status: 'Pending', history: [] }
-    ]);
+    setData(mapped);
   }, [loggedInDistributorCode]);
 
   // Filters State

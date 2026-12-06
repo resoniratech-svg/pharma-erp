@@ -85,7 +85,7 @@ const DEFAULT_BATCHES: BatchRecord[] = [
   }
 ];
 
-let batchCache: BatchRecord[] = [...DEFAULT_BATCHES];
+let batchCache: BatchRecord[] = [];
 
 function mapToUi(b: any): BatchRecord {
   const products = productService.getProducts();
@@ -133,16 +133,11 @@ export const batchService = {
   async loadBatches(): Promise<BatchRecord[]> {
     try {
       const response = await apiRequest<{ success: boolean; data: any[] }>('/batches');
-      if (response.success && Array.isArray(response.data) && response.data.length > 0) {
+      if (response.success && Array.isArray(response.data)) {
         batchCache = response.data.map(mapToUi);
-      } else if (batchCache.length === 0) {
-        batchCache = [...DEFAULT_BATCHES];
       }
     } catch (err) {
       console.warn("Failed to fetch batches from backend, using active inventory:", err);
-      if (batchCache.length === 0) {
-        batchCache = [...DEFAULT_BATCHES];
-      }
     }
     return batchCache;
   },

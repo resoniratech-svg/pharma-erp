@@ -8,90 +8,26 @@ import {
   LineChart, Line, Cell
 } from 'recharts';
 
-// Mock Data representing aggregated executive analytics
-const MOCK_STATE_DATA = [
-  {
-    id: 'ST001',
-    state: 'Maharashtra',
-    rsm: 'Arun Kumar',
-    region: 'West',
-    target: 150000000,
-    achievement: 135000000,
-    orders: 4520,
-    docVisits: 12500,
-    chemistVisits: 8200,
-    attendancePct: 92,
-    activeAsms: 8,
-    activeMrs: 45,
-    topProduct: 'Azithromycin 500mg',
-    lowProduct: 'Vitamin D3 Drops',
-    topDistrict: 'Mumbai',
-    lowDistrict: 'Dhule'
-  },
-  {
-    id: 'ST002',
-    state: 'Gujarat',
-    rsm: 'Rajesh Singh',
-    region: 'West',
-    target: 120000000,
-    achievement: 95000000,
-    orders: 3100,
-    docVisits: 9800,
-    chemistVisits: 6100,
-    attendancePct: 88,
-    activeAsms: 6,
-    activeMrs: 35,
-    topProduct: 'Paracetamol 650mg',
-    lowProduct: 'Cough Syrup 100ml',
-    topDistrict: 'Ahmedabad',
-    lowDistrict: 'Amreli'
-  },
-  {
-    id: 'ST003',
-    state: 'Karnataka',
-    rsm: 'Priya Sharma',
-    region: 'South',
-    target: 180000000,
-    achievement: 195000000,
-    orders: 5800,
-    docVisits: 15200,
-    chemistVisits: 9400,
-    attendancePct: 95,
-    activeAsms: 10,
-    activeMrs: 55,
-    topProduct: 'Amoxicillin 250mg',
-    lowProduct: 'Antacid Gel',
-    topDistrict: 'Bangalore Urban',
-    lowDistrict: 'Koppal'
-  },
-  {
-    id: 'ST004',
-    state: 'Tamil Nadu',
-    rsm: 'Vikram Das',
-    region: 'South',
-    target: 100000000,
-    achievement: 45000000,
-    orders: 1200,
-    docVisits: 5100,
-    chemistVisits: 3200,
-    attendancePct: 78,
-    activeAsms: 5,
-    activeMrs: 25,
-    topProduct: 'Cefixime 200mg',
-    lowProduct: 'Pain Relief Spray',
-    topDistrict: 'Chennai',
-    lowDistrict: 'Ariyalur'
-  }
-];
+const MOCK_STATE_DATA: Array<{
+  id: string;
+  state: string;
+  rsm: string;
+  region: string;
+  target: number;
+  achievement: number;
+  orders: number;
+  docVisits: number;
+  chemistVisits: number;
+  attendancePct: number;
+  activeAsms: number;
+  activeMrs: number;
+  topProduct: string;
+  lowProduct: string;
+  topDistrict: string;
+  lowDistrict: string;
+}> = [];
 
-const MONTHLY_TREND = [
-  { month: 'Apr', sales: 42000000 },
-  { month: 'May', sales: 55000000 },
-  { month: 'Jun', sales: 48000000 },
-  { month: 'Jul', sales: 61000000 },
-  { month: 'Aug', sales: 59000000 },
-  { month: 'Sep', sales: 75000000 },
-];
+const MONTHLY_TREND: Array<{ month: string; sales: number }> = [];
 
 export default function StatePerformance() {
   const [search, setSearch] = useState('');

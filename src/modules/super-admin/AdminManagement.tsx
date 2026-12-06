@@ -94,8 +94,7 @@ export default function AdminManagement() {
   const [companies, setCompanies] = useState<string[]>(() => {
     const stored = localStorage.getItem('companyNames');
     if (stored) return JSON.parse(stored);
-    localStorage.setItem('companyNames', JSON.stringify(defaultCompanies));
-    return defaultCompanies;
+    return [];
   });
   const [admins, setAdmins] = useState<CompanyAdmin[]>(() => {
     const stored = localStorage.getItem('companyAdmins');
