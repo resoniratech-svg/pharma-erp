@@ -109,41 +109,63 @@ export default function Invoices() {
   
   const [userRetailerContext, setUserRetailerContext] = useState<any>(null);
 
+  const isDistributorInvoiceRecord = (inv: any) => {
+    const invType = String(inv?.invoiceType || inv?.jsonPayload?.invoiceType || '').toUpperCase();
+    const invNo = String(inv?.invoiceNo || inv?.invoiceNumber || '').toUpperCase();
+    const ordNo = String(inv?.orderNo || '').toUpperCase();
+    const hasRetailer = Boolean(inv?.retailerId || inv?.retailerCode);
+    if (invType === 'DISTRIBUTOR') return true;
+    if (invNo.startsWith('DIST-INV-')) return true;
+    if (ordNo.startsWith('ORD-') && !hasRetailer) return true;
+    if (inv?.stockistId && !hasRetailer) return true;
+    return false;
+  };
+
   // Context Initialization
   useEffect(() => {
-    try {
-      const user = authService.getCurrentUser();
-      if (!user) return;
-      const userEmail = String(user.email || '').trim().toLowerCase();
-      const userName = String(user.fullName || (user as any).name || '').trim().toLowerCase();
-      const userCode = String(user.employeeCode || (user as any).linkedRetailerCode || '').trim().toLowerCase();
-      const isDemoArun = userEmail === 'retailer@pharmaerp.com' || userName.includes('arun') || userCode === 'ret-001';
+    let active = true;
+    const initContext = async () => {
+      try {
+        const refreshed = await authService.refreshCurrentUser().catch(() => null);
+        const user = refreshed || authService.getCurrentUser();
+        if (!user || !active) return;
+        const userEmail = String(user.email || '').trim().toLowerCase();
+        const userName = String(user.fullName || (user as any).name || '').trim().toLowerCase();
+        const userCode = String(user.employeeCode || (user as any).linkedRetailerCode || '').trim().toLowerCase();
+        const isDemoArun = userEmail === 'retailer@pharmaerp.com' || userName.includes('arun') || userCode === 'ret-001';
 
-      if (isDemoArun) {
-        setUserRetailerContext({
-          id: '25',
-          code: 'RET-001',
-          name: 'Arun Patel',
-          emailAddress: 'retailer@pharmaerp.com'
-        });
-        return;
+        if (isDemoArun) {
+          setUserRetailerContext({
+            id: '25',
+            code: 'RET-001',
+            name: 'Arun Patel',
+            emailAddress: 'retailer@pharmaerp.com'
+          });
+          return;
+        }
+
+        const retailers = await retailerMasterService.fetchFromApi().catch(() =>
+          retailerMasterService.getAll ? retailerMasterService.getAll() : []
+        );
+        if (!active) return;
+
+        const userId = String(user.id || '').trim().toLowerCase();
+        const username = String((user as any).username || '').trim().toLowerCase();
+
+        let matchedRetailer = null;
+        matchedRetailer = retailers.find((r: any) => String(r.id || '').trim().toLowerCase() === userId);
+        if (!matchedRetailer && userCode) matchedRetailer = retailers.find((r: any) => String(r.code || '').trim().toLowerCase() === userCode);
+        if (!matchedRetailer && userEmail) matchedRetailer = retailers.find((r: any) => String(r.emailAddress || r.email || '').trim().toLowerCase() === userEmail);
+        if (!matchedRetailer && username) matchedRetailer = retailers.find((r: any) => String(r.username || '').trim().toLowerCase() === username);
+        if (!matchedRetailer && userName) matchedRetailer = retailers.find((r: any) => String(r.name || r.retailerName || '').trim().toLowerCase() === userName);
+
+        setUserRetailerContext(matchedRetailer || { id: user.id, code: user.employeeCode || (user as any).linkedRetailerCode, name: user.fullName });
+      } catch (e) {
+        console.error("Context error:", e);
       }
-
-      const retailers = retailerMasterService.getAll ? retailerMasterService.getAll() : [];
-      const userId = String(user.id || '').trim().toLowerCase();
-      const username = String((user as any).username || '').trim().toLowerCase();
-
-      let matchedRetailer = null;
-      matchedRetailer = retailers.find((r: any) => String(r.id || '').trim().toLowerCase() === userId);
-      if (!matchedRetailer && userCode) matchedRetailer = retailers.find((r: any) => String(r.code || '').trim().toLowerCase() === userCode);
-      if (!matchedRetailer && userEmail) matchedRetailer = retailers.find((r: any) => String(r.emailAddress || r.email || '').trim().toLowerCase() === userEmail);
-      if (!matchedRetailer && username) matchedRetailer = retailers.find((r: any) => String(r.username || '').trim().toLowerCase() === username);
-      if (!matchedRetailer && userName) matchedRetailer = retailers.find((r: any) => String(r.name || r.retailerName || '').trim().toLowerCase() === userName);
-
-      setUserRetailerContext(matchedRetailer || { id: user.id, code: user.employeeCode, name: user.fullName });
-    } catch (e) {
-      console.error("Context error:", e);
-    }
+    };
+    initContext();
+    return () => { active = false; };
   }, []);
 
   // Load invoices from Database API, billingService, salesInvoiceService and Auto-Sync
@@ -182,8 +204,9 @@ export default function Invoices() {
           if (o?.orderNumber) apiOrderMap.set(String(o.orderNumber), o);
         });
 
-        // Priority 1: Map live DB invoices from billingService (/api/invoices)
+        // Priority 1: Map live DB invoices from billingService (/api/invoices), excluding distributor purchase invoices
         dbInvoices.forEach(inv => {
+          if (isDistributorInvoiceRecord(inv)) return;
           const invNo = inv.invoiceNo || inv.invoiceNumber;
           if (!invNo || seenInvoiceNos.has(invNo)) return;
 
@@ -246,6 +269,7 @@ export default function Invoices() {
 
         // Priority 2: Merge any local sales invoices from dispatch/salesInvoiceService not yet in DB list
         localSalesInvoices.forEach(si => {
+          if (isDistributorInvoiceRecord(si)) return;
           if (!si.invoiceNo || seenInvoiceNos.has(si.invoiceNo)) return;
           if (si.orderNo && seenOrderNos.has(si.orderNo)) return;
           const isMock2023 = si.invoiceNo?.startsWith('SAL-INV-2023');
@@ -301,6 +325,13 @@ export default function Invoices() {
 
         // Priority 3 (Fallback): Synthesize from orders that have invoice/dispatch/approved status when no invoice record exists yet
         apiOrders.forEach(order => {
+          const isGenuineRetailerOrder = Boolean(
+            order.retailerId ||
+            order.retailer ||
+            String(order.orderNumber || '').startsWith('RET-ORD-')
+          );
+          if (!isGenuineRetailerOrder) return;
+
           if (isDemoArun) {
             const isArunOrder = order.orderNumber?.startsWith('RET-ORD-') ||
                                 order.retailer?.code === 'RET-001' ||
@@ -418,6 +449,8 @@ export default function Invoices() {
     const isRetailerRoleSession = String(authService.getCurrentUser()?.role || '').toUpperCase() === 'RETAILER';
 
     return invoices.filter(inv => {
+      if (isDistributorInvoiceRecord(inv)) return false;
+
       if (isRetailerRoleSession && (inv.fromDbApi || inv.isMyApiOrder)) {
         return true;
       }
@@ -427,7 +460,7 @@ export default function Invoices() {
       const invRetEmail = String((inv as any).email || '').toLowerCase();
       const invRetName = String(inv.retailer || (inv as any).retailerName || '').toLowerCase();
 
-      if (isDemoArun && (invRetCode === 'ret-001' || invRetName.includes('arun') || invRetId === '25' || inv.orderNo?.startsWith('RET-ORD-'))) {
+      if (isDemoArun && (invRetCode === 'ret-001' || invRetName.includes('arun') || invRetId === '25')) {
         return true;
       }
       if (inv.isMyApiOrder) return true;

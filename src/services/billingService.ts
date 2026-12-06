@@ -207,10 +207,10 @@ export const billingService = {
           };
         });
 
-        // Retain any local invoices not yet on the server
+        // Retain only non-DB offline draft invoices not yet on the server (strip fromDbApi so cached cross-role entries aren't treated as scoped API rows)
         localInvoices.forEach(loc => {
           if (!mappedInvoices.some(m => m.invoiceNo === loc.invoiceNo || m.id === loc.id)) {
-            mappedInvoices.push(loc);
+            mappedInvoices.push({ ...loc, fromDbApi: false });
           }
         });
 
