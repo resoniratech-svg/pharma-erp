@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useMemo } from 'react';
+import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { Download, Filter, ShoppingCart, CheckCircle2, Clock, IndianRupee, Eye, ChevronDown } from 'lucide-react';
 import {
   PageHeader,
@@ -18,6 +18,11 @@ import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { orderService } from '../../services/orderService';
+import authService from '../../services/authService';
+import { distributorMasterService, type DistributorMasterRecord } from '../../services/distributorMasterService';
+import { billingService } from '../../services/billingService';
+import { transportChallanService } from '../../services/transportChallanService';
+import { calculateOrderPricing } from '../../utils/orderPricing';
 
 interface OrderItem {
   product: string;
@@ -30,12 +35,14 @@ interface OrderHistoryItem {
   id: string;
   orderNo: string;
   distributor: string;
+  distributorCode: string;
+  stockistId?: number;
   orderDate: string;
   orderValue: number;
-  dispatchStatus: 'Pending' | 'Processing' | 'Packed' | 'Dispatched' | 'In Transit' | 'Delivered';
+  dispatchStatus: string;
   paymentStatus: 'Unpaid' | 'Partially Paid' | 'Paid' | 'Overdue';
   deliveryDate: string;
-  orderStatus: 'Draft' | 'Submitted' | 'Approved' | 'Rejected' | 'Fulfilled' | 'Cancelled';
+  orderStatus: string;
   
   // Drawer extra fields
   deliveryAddress: string;
@@ -77,6 +84,8 @@ const getDDMMYYYY = (dateStr: string) => {
 
 export default function OrderHistory() {
   const [orders, setOrders] = useState<OrderHistoryItem[]>([]);
+  const [currentUser, setCurrentUser] = useState(() => authService.getCurrentUser());
+  const [distributorsList, setDistributorsList] = useState<DistributorMasterRecord[]>(() => distributorMasterService.getAll());
   const [search, setSearch] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState('');
   const [dispatchStatusFilter, setDispatchStatusFilter] = useState('');
@@ -88,59 +97,95 @@ export default function OrderHistory() {
   const [showExportDropdown, setShowExportDropdown] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  const loggedInDistributor = useMemo(() => {
-    try {
-      const authUserRaw = localStorage.getItem('authUser');
-      if (authUserRaw) {
-        const user = JSON.parse(authUserRaw);
-        return {
-          name: user.fullName || user.name || '',
-          code: user.linkedDistributorCode || user.employeeCode || ''
-        };
-      }
-    } catch (e) {}
-    return { name: '', code: '' };
-  }, []);
+  const matchedDistributor = useMemo(() => {
+    if (!currentUser) return undefined;
+    return distributorsList.find((d: DistributorMasterRecord) =>
+      (currentUser.linkedDistributorCode && d.code === currentUser.linkedDistributorCode) ||
+      (currentUser.employeeCode && d.code === currentUser.employeeCode) ||
+      (currentUser.email && d.emailAddress?.toLowerCase() === currentUser.email.toLowerCase()) ||
+      (currentUser.mobile && d.mobileNumber && d.mobileNumber === currentUser.mobile) ||
+      (currentUser.fullName && d.name?.toLowerCase() === currentUser.fullName.toLowerCase())
+    );
+  }, [currentUser, distributorsList]);
 
-  useEffect(() => {
+  const loggedInDistributor = useMemo(() => ({
+    name: matchedDistributor?.name || currentUser?.fullName || (currentUser as any)?.name || '',
+    code: matchedDistributor?.code || currentUser?.linkedDistributorCode || currentUser?.employeeCode || '',
+    stockistId: (currentUser as any)?.stockistId,
+  }), [matchedDistributor, currentUser]);
+
+  const loadHistoryData = useCallback(async () => {
     try {
-      const allOrders = orderService.getAll();
-      const mappedOrders: OrderHistoryItem[] = allOrders.map((o: any) => {
-        let derivedDispatch: any = o.dispatchStatus || 'Pending';
-        if (!o.dispatchStatus) {
+      const [ordRes, invRes, dispRes] = await Promise.allSettled([
+        orderService.loadOrders(),
+        billingService.loadInvoices().catch(() => billingService.getInvoices()),
+        transportChallanService.loadDispatches().catch(() => []),
+      ]);
+
+      const rawOrders = ordRes.status === 'fulfilled' && Array.isArray(ordRes.value)
+        ? ordRes.value
+        : orderService.getAll();
+      const invoices = invRes.status === 'fulfilled' && Array.isArray(invRes.value) ? invRes.value : [];
+      const dispatches = dispRes.status === 'fulfilled' && Array.isArray(dispRes.value) ? dispRes.value : [];
+
+      const distributorOnlyOrders = rawOrders.filter((o: any) => o.isDistributorOrder !== false);
+
+      const mappedOrders: OrderHistoryItem[] = distributorOnlyOrders.map((o: any) => {
+        const matchedInv = invoices.find((inv: any) =>
+          (inv.orderNo && o.orderNo && inv.orderNo === o.orderNo) ||
+          (inv.invoiceType === 'DISTRIBUTOR' && String(inv.id) === String(o.id))
+        );
+        const matchedDisp = dispatches.find((d: any) =>
+          (d.orderNo && o.orderNo && d.orderNo === o.orderNo) ||
+          (d.orderId && String(d.orderId) === String(o.id))
+        );
+
+        let derivedDispatch: string = matchedDisp?.status || o.dispatchStatus || 'Pending';
+        if (!matchedDisp?.status && !o.dispatchStatus) {
           if (o.status === 'Fulfilled') derivedDispatch = 'Delivered';
-          else if (o.status === 'Approved') derivedDispatch = 'Processing';
-          else if (o.status === 'Rejected' || o.status === 'Cancelled') derivedDispatch = 'Pending';
+          else if (o.status === 'Dispatched') derivedDispatch = 'Dispatched';
+          else if (o.status === 'Approved' || o.status === 'Processing') derivedDispatch = 'Processing';
+          else derivedDispatch = 'Pending';
         }
-        
-        // Dynamically compute financial aggregates from items if missing
-        const computedGross = o.items ? o.items.reduce((sum: number, i: any) => sum + Number(i.amount || (i.qty * i.ptr) || 0), 0) : 0;
-        const computedDiscount = o.items ? o.items.reduce((sum: number, i: any) => i.scheme === '5% Off' ? sum + (Number(i.amount || (i.qty * i.ptr) || 0) * 0.05) : sum, 0) : 0;
-        const afterDisc = computedGross - computedDiscount;
-        const computedGst = Math.round(afterDisc * 0.12); // default 12% GST
-        const computedNet = afterDisc + computedGst;
+
+        const pricing = calculateOrderPricing(o.items || []);
+        const gross = Number(o.grossAmount || pricing.grossAmount || 0);
+        const disc = Number(o.schemeDiscount || pricing.schemeDiscount || 0);
+        const tax = Number(o.taxAmount || pricing.gstAmount || 0);
+        const net = Number(matchedInv?.grandTotal || o.netAmount || o.totalAmount || o.orderValue || pricing.netAmount || 0);
+
+        let payStatus: OrderHistoryItem['paymentStatus'] = o.paymentStatus || 'Unpaid';
+        if (matchedInv?.status?.toUpperCase() === 'PAID') payStatus = 'Paid';
+        else if (matchedInv?.status?.toUpperCase() === 'OVERDUE') payStatus = 'Overdue';
+
+        const paidAmt = Number(o.paidAmount ?? o.amountPaid ?? 0);
+        const outAmt = o.outstandingAmount !== undefined
+          ? Number(o.outstandingAmount)
+          : (payStatus === 'Paid' ? 0 : Math.max(0, net - paidAmt));
 
         return {
-          id: o.id || o.orderNo,
-          orderNo: o.orderNo || 'N/A',
-          distributor: o.distributorName || o.distributor || 'General Distributor',
+          id: String(o.id || o.orderNo),
+          orderNo: o.orderNo || o.orderNumber || 'N/A',
+          distributor: o.distributorName || o.distributor || 'Distributor',
+          distributorCode: o.distributorCode || '',
+          stockistId: o.stockistId,
           orderDate: getDDMMYYYY(o.date || o.orderDate || new Date().toISOString().split('T')[0]),
-          orderValue: Number(o.netAmount || o.totalAmount || o.orderValue || computedNet),
+          orderValue: net,
           dispatchStatus: derivedDispatch,
-          paymentStatus: o.paymentStatus || 'Unpaid',
-          deliveryDate: getDDMMYYYY(o.deliveryDate || o.expectedDeliveryDate || 'TBD'),
-          orderStatus: o.status || o.orderStatus || 'Submitted',
-          deliveryAddress: o.deliveryLocation || o.deliveryAddress || 'Main Warehouse Depot',
-          grossAmount: Number(o.grossAmount || o.totalAmount || computedGross),
-          schemeDiscount: Number(o.schemeDiscount || computedDiscount),
-          taxAmount: Number(o.taxAmount || computedGst),
-          netAmount: Number(o.netAmount || o.totalAmount || computedNet),
-          dispatchNo: o.dispatchNo || 'Not Dispatched',
-          lrNumber: o.lrNumber || 'N/A',
-          vehicleDetails: o.vehicleDetails || 'N/A',
-          expectedDeliveryDate: getDDMMYYYY(o.expectedDeliveryDate || 'TBD'),
-          invoiceNo: o.invoiceNo || 'Not Generated',
-          outstandingAmount: Number(o.outstandingAmount !== undefined ? o.outstandingAmount : (o.paymentStatus === 'Paid' ? 0 : (o.netAmount || o.totalAmount || computedNet))),
+          paymentStatus: payStatus,
+          deliveryDate: getDDMMYYYY(matchedDisp?.actualDeliveryDate || o.deliveryDate || o.expectedDeliveryDate || 'TBD'),
+          orderStatus: o.status || o.orderStatus || 'Pending',
+          deliveryAddress: o.deliveryLocation || o.deliveryAddress || '-',
+          grossAmount: gross,
+          schemeDiscount: disc,
+          taxAmount: tax,
+          netAmount: net,
+          dispatchNo: matchedDisp?.dispatchNo || o.dispatchNo || 'Not Dispatched',
+          lrNumber: matchedDisp?.lrNo || o.lrNumber || 'N/A',
+          vehicleDetails: matchedDisp?.vehicleNo || o.vehicleDetails || 'N/A',
+          expectedDeliveryDate: getDDMMYYYY(matchedDisp?.expectedDeliveryDate || o.expectedDeliveryDate || 'TBD'),
+          invoiceNo: matchedInv?.invoiceNo || o.invoiceNo || 'Not Generated',
+          outstandingAmount: outAmt,
           items: Array.isArray(o.items) ? o.items.map((i: any) => ({
             product: i.productName || i.product || 'Unknown Product',
             qty: Number(i.quantity || i.qty || 0),
@@ -151,10 +196,27 @@ export default function OrderHistory() {
       });
       setOrders(mappedOrders);
     } catch (e) {
-      console.error("Error formatting local storage history", e);
+      console.error("Error loading order history:", e);
       setOrders([]);
     }
   }, []);
+
+  useEffect(() => {
+    loadHistoryData();
+    distributorMasterService.load().then(list => {
+      if (Array.isArray(list)) setDistributorsList(list);
+    }).catch(() => {});
+    authService.refreshCurrentUser().then(refreshed => {
+      if (refreshed) setCurrentUser(refreshed);
+    }).catch(() => {});
+
+    window.addEventListener('retailerOrdersUpdated', loadHistoryData);
+    window.addEventListener('invoicesUpdated', loadHistoryData);
+    return () => {
+      window.removeEventListener('retailerOrdersUpdated', loadHistoryData);
+      window.removeEventListener('invoicesUpdated', loadHistoryData);
+    };
+  }, [loadHistoryData]);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -170,12 +232,16 @@ export default function OrderHistory() {
 
   const filteredData = useMemo(() => {
     const activeRole = localStorage.getItem('activeRole') || '';
-    const isAdmin = ['SUPER_ADMIN', 'COMPANY_ADMIN', 'ADMIN'].includes(activeRole);
+    const isAdmin = ['SUPER_ADMIN', 'COMPANY_ADMIN', 'ADMIN', 'Super Admin', 'Company Admin', 'System Administrator'].includes(activeRole);
     const distributorOrders = isAdmin
       ? orders
       : orders.filter(item =>
-          (loggedInDistributor.code && (item.distributor === loggedInDistributor.code || (item as any).distributorCode === loggedInDistributor.code)) ||
-          (loggedInDistributor.name && item.distributor?.toLowerCase() === loggedInDistributor.name.toLowerCase())
+          (loggedInDistributor.code && (
+            item.distributorCode === loggedInDistributor.code ||
+            item.distributor === loggedInDistributor.code
+          )) ||
+          (loggedInDistributor.name && item.distributor?.toLowerCase() === loggedInDistributor.name.toLowerCase()) ||
+          (loggedInDistributor.stockistId && item.stockistId && Number(item.stockistId) === Number(loggedInDistributor.stockistId))
         );
     
     return distributorOrders.filter((item) => {
@@ -207,8 +273,8 @@ export default function OrderHistory() {
   const metrics = useMemo(() => {
     return {
       totalOrders: filteredData.length,
-      deliveredOrders: filteredData.filter(o => o.dispatchStatus === 'Delivered').length,
-      pendingOrders: filteredData.filter(o => ['Pending', 'Processing'].includes(o.dispatchStatus)).length,
+      deliveredOrders: filteredData.filter(o => o.dispatchStatus === 'Delivered' || o.orderStatus === 'Fulfilled').length,
+      pendingOrders: filteredData.filter(o => ['Pending', 'Processing'].includes(o.dispatchStatus) && o.orderStatus !== 'Fulfilled').length,
       totalValue: filteredData.reduce((sum, order) => sum + order.orderValue, 0)
     };
   }, [filteredData]);
@@ -216,8 +282,8 @@ export default function OrderHistory() {
   const getOrderStatusVariant = (status: string) => {
     switch (status) {
       case 'Fulfilled': return 'success';
-      case 'Approved': return 'info';
-      case 'Submitted': return 'warning';
+      case 'Approved': case 'Processing': case 'Dispatched': case 'Invoice Generated': return 'info';
+      case 'Submitted': case 'Pending': case 'On Hold': return 'warning';
       case 'Draft': return 'secondary';
       case 'Cancelled': case 'Rejected': return 'danger';
       default: return 'neutral';
@@ -437,10 +503,13 @@ export default function OrderHistory() {
           options={[
             { label: 'All Orders', value: '' },
             { label: 'Draft', value: 'Draft' },
-            { label: 'Submitted', value: 'Submitted' },
+            { label: 'Pending', value: 'Pending' },
             { label: 'Approved', value: 'Approved' },
-            { label: 'Rejected', value: 'Rejected' },
+            { label: 'Processing', value: 'Processing' },
+            { label: 'Dispatched', value: 'Dispatched' },
+            { label: 'Invoice Generated', value: 'Invoice Generated' },
             { label: 'Fulfilled', value: 'Fulfilled' },
+            { label: 'Rejected', value: 'Rejected' },
             { label: 'Cancelled', value: 'Cancelled' },
           ]}
           placeholder="Order Status"
