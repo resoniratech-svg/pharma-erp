@@ -186,16 +186,17 @@ export default function DispatchTracking() {
 
   const [viewOutboundDispatch, setViewOutboundDispatch] = useState<any | null>(null);
 
-  const currentUser = authService.getCurrentUser();
+  const [currentUser, setCurrentUser] = useState(() => authService.getCurrentUser());
   const isSuperAdmin = useMemo(() => {
     const activeRole = localStorage.getItem('activeRole') || '';
-    return currentUser?.roleId === 'SUPER_ADMIN' || (currentUser as any)?.role === 'SUPER_ADMIN' || activeRole === 'SUPER_ADMIN';
+    return ['SUPER_ADMIN', 'COMPANY_ADMIN', 'ADMIN', 'Super Admin', 'Company Admin', 'System Administrator'].includes(activeRole) ||
+      currentUser?.roleId === 'SUPER_ADMIN' || (currentUser as any)?.role === 'SUPER_ADMIN';
   }, [currentUser]);
 
-  const [distributorsMaster, setDistributorsMaster] = useState<any[]>([]);
+  const [distributorsMaster, setDistributorsMaster] = useState<any[]>(() => distributorMasterService.getAll());
 
   const loggedInDistributor = useMemo(() => {
-    const user = authService.getCurrentUser();
+    const user = currentUser || authService.getCurrentUser();
     const linkedCode = user?.linkedDistributorCode || (user as any)?.distributorCode || user?.employeeCode || '';
 
     let parsedDists: any[] = [...distributorsMaster];
@@ -208,35 +209,40 @@ export default function DispatchTracking() {
       }
     }
 
-    let foundRecord: any = null;
-    if (parsedDists.length > 0) {
-      if (linkedCode) {
-        foundRecord = parsedDists.find((d: any) => d.code === linkedCode || d.distributorCode === linkedCode || String(d.id) === String(linkedCode));
-      } else if (user?.email) {
-        foundRecord = parsedDists.find((d: any) => (d.emailAddress || d.email || '').toLowerCase() === user.email.toLowerCase());
-      } else if (user?.fullName) {
-        foundRecord = parsedDists.find((d: any) => (d.name || d.distributorName || '').toLowerCase() === user.fullName.toLowerCase());
-      }
-    }
+    const foundRecord = parsedDists.find((d: any) =>
+      (linkedCode && (
+        String(d.code || '').toLowerCase() === String(linkedCode).toLowerCase() ||
+        String(d.distributorCode || '').toLowerCase() === String(linkedCode).toLowerCase() ||
+        String(d.id) === String(linkedCode)
+      )) ||
+      (user?.email && (d.emailAddress || d.email || '').toLowerCase() === user.email.toLowerCase()) ||
+      (user?.mobile && (d.mobileNumber || d.mobile || '') === user.mobile) ||
+      (user?.fullName && (d.name || d.distributorName || '').toLowerCase() === user.fullName.toLowerCase())
+    );
 
     if (foundRecord) {
       return {
-        name: foundRecord.name || foundRecord.distributorName || '',
-        code: foundRecord.code || foundRecord.distributorCode || String(foundRecord.id) || linkedCode
+        name: foundRecord.name || foundRecord.distributorName || user?.fullName || '',
+        code: foundRecord.code || foundRecord.distributorCode || String(foundRecord.id) || linkedCode,
+        stockistId: (user as any)?.stockistId,
+        userName: user?.fullName || (user as any)?.name || '',
       };
     }
 
-    // Demo fallback for demo distributor user
     if (
       user?.email === 'distributor@pharmaerp.com' ||
-      (user?.fullName || '').toLowerCase().includes('metro pharma') ||
-      (user?.fullName || '').toLowerCase().includes('amit kumar')
+      (user?.fullName || '').toLowerCase().includes('metro pharma')
     ) {
-      return { name: user?.fullName || 'Metro Pharma Distributors', code: 'DIST-001' };
+      return { name: user?.fullName || 'Metro Pharma Distributors', code: 'DIST-001', stockistId: (user as any)?.stockistId, userName: user?.fullName || '' };
     }
 
-    return { name: user?.fullName || 'Distributor', code: linkedCode };
-  }, [distributorsMaster]);
+    return {
+      name: user?.fullName || (user as any)?.name || '',
+      code: linkedCode,
+      stockistId: (user as any)?.stockistId,
+      userName: user?.fullName || (user as any)?.name || '',
+    };
+  }, [distributorsMaster, currentUser]);
 
   // --- Data Loading ---
   const mapOrderStatus = (rawStatus?: string): string => {
@@ -535,23 +541,43 @@ export default function DispatchTracking() {
 
   const fetchInboundDispatches = async () => {
     try {
-      const [dispatchesList, allOrders, loadedInvoices] = await Promise.all([
+      const [dispatchesList, allOrders, loadedInvoices, loadedDists, refreshedUser] = await Promise.all([
         dispatchService.getAll().catch(() => []),
         orderService.loadOrders().catch(() => []),
         billingService.loadInvoices().catch(() => billingService.getInvoices()),
+        distributorMasterService.load().catch(() => distributorMasterService.getAll()),
+        authService.refreshCurrentUser().catch(() => null),
       ]);
 
+      if (refreshedUser) {
+        setCurrentUser(refreshedUser);
+      }
+      if (Array.isArray(loadedDists) && loadedDists.length > 0) {
+        setDistributorsMaster(loadedDists);
+      }
+
+      const distList = Array.isArray(loadedDists) ? loadedDists : [];
       const distOrders = (allOrders || []).filter((o: any) => o.isDistributorOrder !== false);
       const orderByNo = new Map<string, any>();
+      const orderById = new Map<string, any>();
       distOrders.forEach((o: any) => {
-        if (o.orderNo) orderByNo.set(String(o.orderNo), o);
+        if (o.orderNo) orderByNo.set(String(o.orderNo).trim().toLowerCase(), o);
+        if (o.id !== undefined && o.id !== null) orderById.set(String(o.id), o);
       });
 
-      let allDispatches = (dispatchesList || []).filter(
-        (d: any) =>
+      let allDispatches = (dispatchesList || []).filter((d: any) => {
+        const isExplicitOutbound =
+          d.dispatchType === 'Outbound Dispatch' ||
+          String(d.dispatchNo || '').startsWith('DISP-OUT-') ||
+          String(d.dispatchNo || '').startsWith('INV-OUT-');
+        if (isExplicitOutbound) return false;
+        const rawKey = String(d.orderNo || d.orderId || '').trim().toLowerCase();
+        return (
           d.dispatchType === 'Distributor Order' ||
-          (!d.dispatchType && !String(d.dispatchNo || '').startsWith('DISP-OUT-'))
-      );
+          (!d.dispatchType) ||
+          (rawKey && (orderByNo.has(rawKey) || orderById.has(rawKey)))
+        );
+      });
 
       if (allDispatches.length === 0) {
         const localDispatches = JSON.parse(localStorage.getItem('pharma_erp_dispatches') || '[]');
@@ -564,25 +590,52 @@ export default function DispatchTracking() {
         const rawOrderNo = d.orderNo || d.orderId;
         const validOrderNo = rawOrderNo && rawOrderNo !== 'N/A' ? String(rawOrderNo) : '';
         const orderNum = validOrderNo || (d.dispatchNo ? `ORD-${String(d.dispatchNo).replace('OUT-', '').replace('DISP-', '')}` : '-');
-        const matchedOrder = orderByNo.get(orderNum);
-        const stUpper = String(d.status || '').toUpperCase();
+        const matchedOrder =
+          orderByNo.get(orderNum.trim().toLowerCase()) ||
+          orderById.get(String(d.orderId || '').trim());
+        const matchedMasterDist = !matchedOrder && d.customerName
+          ? distList.find((dm: any) => String(dm.name || '').trim().toLowerCase() === String(d.customerName).trim().toLowerCase())
+          : null;
+
+        const stUpper = String(d.status || '').toUpperCase().replace(/_/g, ' ');
         const dispStatus: DispatchItem['dispatchStatus'] =
           stUpper === 'DELIVERED' || stUpper === 'SUCCESS'
             ? 'Delivered'
-            : stUpper === 'IN_TRANSIT' || stUpper === 'IN TRANSIT'
+            : stUpper === 'IN TRANSIT'
               ? 'In Transit'
-              : stUpper === 'CANCELLED'
-                ? 'Cancelled'
-                : 'Dispatched';
+              : stUpper === 'OUT FOR DELIVERY'
+                ? 'Out For Delivery'
+                : stUpper === 'PACKED'
+                  ? 'Packed'
+                  : stUpper === 'PENDING DISPATCH' || stUpper === 'READY TO SHIP' || stUpper === 'PENDING'
+                    ? 'Pending Dispatch'
+                    : stUpper === 'DELAYED'
+                      ? 'Delayed'
+                      : stUpper === 'CANCELLED'
+                        ? 'Cancelled'
+                        : 'Dispatched';
+
+        const resolvedCode =
+          d.distributorCode ||
+          matchedOrder?.distributorCode ||
+          matchedMasterDist?.code ||
+          (Array.isArray(d.products) ? d.products[0]?.distributorCode : '') ||
+          '';
+        const resolvedName =
+          d.distributorName ||
+          matchedOrder?.distributorName ||
+          d.customerName ||
+          matchedMasterDist?.name ||
+          'Distributor';
 
         return {
           id: String(d.id),
           dispatchNo: d.dispatchNo || d.dispatchId || `DSP-${d.id}`,
-          orderNo: orderNum,
+          orderNo: matchedOrder?.orderNo || orderNum,
           distributorId: d.distributorId ? String(d.distributorId) : (matchedOrder?.stockistId ? String(matchedOrder.stockistId) : ''),
-          distributorCode: d.distributorCode || matchedOrder?.distributorCode || loggedInDistributor.code || 'DIST-001',
-          distributorName: d.distributorName || d.customerName || matchedOrder?.distributorName || loggedInDistributor.name || 'Distributor',
-          distributor: d.customerName || d.distributorName || matchedOrder?.distributorName || 'Distributor',
+          distributorCode: resolvedCode,
+          distributorName: resolvedName,
+          distributor: resolvedName,
           dispatchDate: getDDMMYYYY(d.dispatchDate || d.createdAt || new Date().toISOString().split('T')[0]),
           transporter: d.transporter || 'Express Logistics',
           vehicleNo: d.vehicleNumber || '-',
@@ -591,31 +644,33 @@ export default function DispatchTracking() {
           actualDeliveryDate: d.actualDeliveryDate ? getDDMMYYYY(d.actualDeliveryDate) : 'TBD',
           dispatchStatus: dispStatus,
           podStatus: d.podStatus || (dispStatus === 'Delivered' ? 'Uploaded' : 'Pending POD'),
-          paymentStatus: matchedOrder?.paymentStatus || (loadedInvoices.some((inv: any) => inv.orderNo === orderNum && String(inv.status || '').toUpperCase() === 'PAID') ? 'Paid' : 'Unpaid'),
+          paymentStatus: matchedOrder?.paymentStatus || (loadedInvoices.some((inv: any) => inv.orderNo === (matchedOrder?.orderNo || orderNum) && String(inv.status || '').toUpperCase() === 'PAID') ? 'Paid' : 'Unpaid'),
           driverName: d.driverName || '-',
           driverMobile: d.driverMobile || '-',
           milestones: [
             { status: 'Ready to Ship', location: d.sourceWarehouse || 'Central Depot', date: getDDMMYYYY(d.dispatchDate || d.createdAt || ''), completed: true },
             { status: 'Dispatched', location: d.transporter || 'In Transit', date: getDDMMYYYY(d.dispatchDate || d.createdAt || ''), completed: true },
-            { status: 'Delivered', location: d.customerName || 'Distributor Hub', date: d.actualDeliveryDate ? getDDMMYYYY(d.actualDeliveryDate) : 'Pending', completed: dispStatus === 'Delivered' },
+            { status: 'Delivered', location: d.customerName || resolvedName || 'Distributor Hub', date: d.actualDeliveryDate ? getDDMMYYYY(d.actualDeliveryDate) : 'Pending', completed: dispStatus === 'Delivered' },
           ],
         };
       });
 
-      // Synthesize inbound rows for DISPATCHED / INVOICE GENERATED distributor orders if not yet in /dispatches
-      const seenOrdNos = new Set(mappedDispatches.map((m) => m.orderNo));
+      // Synthesize inbound rows for DISPATCHED / INVOICE GENERATED / FULFILLED distributor orders if not yet in /dispatches
+      const seenOrdNos = new Set(mappedDispatches.map((m) => String(m.orderNo || '').trim().toLowerCase()));
       distOrders.forEach((ord: any) => {
-        const stUpper = String(ord.status || '').toUpperCase();
-        if (['DISPATCHED', 'INVOICE GENERATED', 'FULFILLED'].includes(stUpper) && ord.orderNo && !seenOrdNos.has(ord.orderNo)) {
+        const stUpper = String(ord.status || '').toUpperCase().replace(/_/g, ' ');
+        const ordKey = String(ord.orderNo || '').trim().toLowerCase();
+        if (['DISPATCHED', 'IN TRANSIT', 'INVOICE GENERATED', 'FULFILLED', 'DELIVERED'].includes(stUpper) && ord.orderNo && !seenOrdNos.has(ordKey)) {
           const seq = String(ord.orderNo).replace(/[^0-9]/g, '').slice(-6) || String(ord.id);
           const matchedInv = (loadedInvoices || []).find((inv: any) => inv.orderNo === ord.orderNo);
+          const isDeliv = stUpper === 'FULFILLED' || stUpper === 'DELIVERED';
           mappedDispatches.unshift({
             id: `ord-${ord.id}`,
             dispatchNo: matchedInv?.dispatchNo || `DSP-DIST-${seq}`,
             orderNo: ord.orderNo,
             distributorId: ord.stockistId ? String(ord.stockistId) : '',
-            distributorCode: ord.distributorCode || loggedInDistributor.code || 'DIST-001',
-            distributorName: ord.distributorName || loggedInDistributor.name || 'Distributor',
+            distributorCode: ord.distributorCode || '',
+            distributorName: ord.distributorName || 'Distributor',
             distributor: ord.distributorName || 'Distributor',
             dispatchDate: getDDMMYYYY(ord.date || new Date().toISOString().split('T')[0]),
             transporter: matchedInv?.transportCompany || 'Express Logistics',
@@ -623,28 +678,20 @@ export default function DispatchTracking() {
             lrNo: matchedInv?.lrNumber || '-',
             expectedDeliveryDate: ord.expectedDeliveryDate ? getDDMMYYYY(ord.expectedDeliveryDate) : 'TBD',
             actualDeliveryDate: 'TBD',
-            dispatchStatus: stUpper === 'FULFILLED' ? 'Delivered' : 'Dispatched',
-            podStatus: stUpper === 'FULFILLED' ? 'Uploaded' : 'Pending POD',
+            dispatchStatus: isDeliv ? 'Delivered' : 'Dispatched',
+            podStatus: isDeliv ? 'Uploaded' : 'Pending POD',
             paymentStatus: ord.paymentStatus || 'Unpaid',
             driverName: '-',
             driverMobile: '-',
             milestones: [
               { status: 'Approved & Paid', location: 'MJ Healthcare', date: getDDMMYYYY(ord.date || ''), completed: true },
-              { status: stUpper === 'FULFILLED' ? 'Delivered' : 'Dispatched', location: 'In Transit', date: getDDMMYYYY(ord.date || ''), completed: true },
+              { status: isDeliv ? 'Delivered' : 'Dispatched', location: 'In Transit', date: getDDMMYYYY(ord.date || ''), completed: true },
             ],
           });
         }
       });
 
-      const scopedInbound = mappedDispatches.filter((d) => {
-        if (isSuperAdmin || !loggedInDistributor.code) return true;
-        return (
-          (d.distributorCode && d.distributorCode.toLowerCase() === loggedInDistributor.code.toLowerCase()) ||
-          (loggedInDistributor.name && d.distributorName?.toLowerCase() === loggedInDistributor.name.toLowerCase())
-        );
-      });
-
-      setInboundDispatches(scopedInbound);
+      setInboundDispatches(mappedDispatches);
     } catch (e) {
       console.error("Error formatting backend dispatch records", e);
       setInboundDispatches([]);
@@ -664,14 +711,15 @@ export default function DispatchTracking() {
   }, [activeTab]);
 
   useEffect(() => {
-    const syncOutbound = () => {
+    const syncAll = () => {
+      fetchInboundDispatches();
       loadOutboundData();
     };
-    window.addEventListener('invoicesUpdated', syncOutbound);
-    window.addEventListener('retailerOrdersUpdated', syncOutbound);
+    window.addEventListener('invoicesUpdated', syncAll);
+    window.addEventListener('retailerOrdersUpdated', syncAll);
     return () => {
-      window.removeEventListener('invoicesUpdated', syncOutbound);
-      window.removeEventListener('retailerOrdersUpdated', syncOutbound);
+      window.removeEventListener('invoicesUpdated', syncAll);
+      window.removeEventListener('retailerOrdersUpdated', syncAll);
     };
   }, []);
 
@@ -685,23 +733,42 @@ export default function DispatchTracking() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
+  const transporterFilterOptions = useMemo(() => {
+    const base = ['VRL Logistics', 'Gati', 'Delhivery', 'Blue Dart', 'Express Logistics'];
+    const dynamic = Array.from(new Set(inboundDispatches.map(d => d.transporter).filter(Boolean)));
+    const combined = Array.from(new Set([...base, ...dynamic]));
+    return [
+      ...combined.map(t => ({ label: t, value: t })),
+      { label: 'Others', value: 'Others' },
+    ];
+  }, [inboundDispatches]);
+
   // --- Inbound Tab Filtering ---
   const filteredInboundData = useMemo(() => {
-    const currentUser = authService.getCurrentUser();
-    const isSuperAdmin = currentUser?.roleId === 'SUPER_ADMIN' || (currentUser as any)?.role === 'SUPER_ADMIN';
+    const distCodeLower = String(loggedInDistributor.code || '').trim().toLowerCase();
+    const distNameLower = String(loggedInDistributor.name || '').trim().toLowerCase();
+    const userNameLower = String(loggedInDistributor.userName || '').trim().toLowerCase();
+    const distStockistId = loggedInDistributor.stockistId ? String(loggedInDistributor.stockistId) : '';
 
-    if (!loggedInDistributor.code && !isSuperAdmin) return [];
+    if (!distCodeLower && !distNameLower && !userNameLower && !isSuperAdmin) return [];
 
     const distributorDispatches = isSuperAdmin
       ? inboundDispatches
-      : inboundDispatches.filter(item => 
-          (item.distributorCode && item.distributorCode === loggedInDistributor.code) ||
-          (item.distributorId && item.distributorId === loggedInDistributor.code) ||
-          item.distributorName === loggedInDistributor.name ||
-          item.distributor === loggedInDistributor.name ||
-          item.distributor === loggedInDistributor.code
-        );
+      : inboundDispatches.filter(item => {
+          const itemCode = String(item.distributorCode || '').trim().toLowerCase();
+          const itemName = String(item.distributorName || '').trim().toLowerCase();
+          const itemDist = String(item.distributor || '').trim().toLowerCase();
+          const itemDistId = String(item.distributorId || '').trim();
+          return (
+            (distCodeLower && (itemCode === distCodeLower || itemDist === distCodeLower)) ||
+            (distStockistId && itemDistId === distStockistId) ||
+            (distNameLower && (itemName === distNameLower || itemDist === distNameLower)) ||
+            (userNameLower && (itemName === userNameLower || itemDist === userNameLower)) ||
+            (!itemCode && !itemName)
+          );
+        });
     
+    const knownTransporters = new Set(['vrl logistics', 'gati', 'delhivery', 'blue dart', 'express logistics']);
     return distributorDispatches.filter((item) => {
       const searchLower = search.toLowerCase();
       const matchSearch = 
@@ -712,7 +779,11 @@ export default function DispatchTracking() {
 
       const matchStatus = statusFilter ? item.dispatchStatus === statusFilter : true;
       const matchPod = podFilter ? item.podStatus === podFilter : true;
-      const matchTransporter = transporterFilter ? item.transporter === transporterFilter : true;
+      const matchTransporter = !transporterFilter
+        ? true
+        : transporterFilter === 'Others'
+          ? !knownTransporters.has(item.transporter.toLowerCase())
+          : item.transporter.toLowerCase() === transporterFilter.toLowerCase();
       
       let matchDate = true;
       if (fromDate || toDate) {
@@ -726,7 +797,7 @@ export default function DispatchTracking() {
       
       return matchSearch && matchStatus && matchPod && matchTransporter && matchDate;
     });
-  }, [inboundDispatches, search, statusFilter, podFilter, transporterFilter, fromDate, toDate, loggedInDistributor]);
+  }, [inboundDispatches, search, statusFilter, podFilter, transporterFilter, fromDate, toDate, loggedInDistributor, isSuperAdmin]);
 
   // --- Outbound Tab Filtering ---
   const pendingOutboundOrders = useMemo(() => {
@@ -1793,7 +1864,6 @@ export default function DispatchTracking() {
               value={statusFilter}
               onChange={setStatusFilter}
               options={[
-                { label: 'All Statuses', value: '' },
                 { label: 'Pending Dispatch', value: 'Pending Dispatch' },
                 { label: 'Packed', value: 'Packed' },
                 { label: 'Dispatched', value: 'Dispatched' },
@@ -1803,31 +1873,23 @@ export default function DispatchTracking() {
                 { label: 'Delayed', value: 'Delayed' },
                 { label: 'Cancelled', value: 'Cancelled' },
               ]}
-              placeholder="Dispatch Status"
+              placeholder="All Dispatch Statuses"
             />
             <SelectFilter
               value={podFilter}
               onChange={setPodFilter}
               options={[
-                { label: 'All PODs', value: '' },
                 { label: 'Pending POD', value: 'Pending POD' },
                 { label: 'Uploaded', value: 'Uploaded' },
                 { label: 'Verified', value: 'Verified' },
               ]}
-              placeholder="POD Status"
+              placeholder="All POD Statuses"
             />
             <SelectFilter
               value={transporterFilter}
               onChange={setTransporterFilter}
-              options={[
-                { label: 'All Transporters', value: '' },
-                { label: 'VRL Logistics', value: 'VRL Logistics' },
-                { label: 'Gati', value: 'Gati' },
-                { label: 'Delhivery', value: 'Delhivery' },
-                { label: 'Blue Dart', value: 'Blue Dart' },
-                { label: 'Others', value: 'Others' },
-              ]}
-              placeholder="Transporter"
+              options={transporterFilterOptions}
+              placeholder="All Transporters"
             />
           </FilterBar>
 
