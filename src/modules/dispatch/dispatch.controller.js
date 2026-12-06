@@ -1,6 +1,6 @@
 const service =
 require("./dispatch.service");
-const { resolveUserScope, canAccessDispatch } = require("../../utils/accessScope");
+const { resolveUserScope, canAccessDispatch, getDistributorAccessibleOrderKeys } = require("../../utils/accessScope");
 
 const createDispatch =
 async (req, res) => {
@@ -46,9 +46,11 @@ async (req, res) => {
       await service
       .getDispatchesService();
 
-    const filtered = scope.isDistributor
-      ? (result || []).filter((d) => canAccessDispatch(scope, d))
-      : result;
+    let filtered = result;
+    if (scope.isDistributor) {
+      const accessibleOrderKeys = await getDistributorAccessibleOrderKeys(scope);
+      filtered = (result || []).filter((d) => canAccessDispatch(scope, d, accessibleOrderKeys));
+    }
 
     res.status(200).json({
       success: true,
@@ -80,7 +82,8 @@ async (req, res) => {
     if (!result) {
       return res.status(404).json({ success: false, message: "Dispatch not found" });
     }
-    if (!canAccessDispatch(scope, result)) {
+    const accessibleKeysById = scope.isDistributor ? await getDistributorAccessibleOrderKeys(scope) : null;
+    if (!canAccessDispatch(scope, result, accessibleKeysById)) {
       return res.status(403).json({ success: false, message: "Access denied" });
     }
 
@@ -109,7 +112,8 @@ async (req, res) => {
     if (!existing) {
       return res.status(404).json({ success: false, message: "Dispatch not found" });
     }
-    if (!canAccessDispatch(scope, existing)) {
+    const accessibleKeysUpd = scope.isDistributor ? await getDistributorAccessibleOrderKeys(scope) : null;
+    if (!canAccessDispatch(scope, existing, accessibleKeysUpd)) {
       return res.status(403).json({ success: false, message: "Access denied" });
     }
 

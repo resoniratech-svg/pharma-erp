@@ -292,13 +292,53 @@ function canAccessRetailerOrder(scope, order) {
   return false;
 }
 
-function canAccessDispatch(scope, dispatch) {
+async function getDistributorAccessibleOrderKeys(scope) {
+  const keys = new Set();
+  if (!scope?.isDistributor) return keys;
+  try {
+    const orders = await prisma.retailerOrder.findMany({
+      include: {
+        stockist: { select: { id: true, code: true, name: true } },
+        retailer: { select: { id: true, stockistId: true } },
+      },
+    });
+    for (const o of orders) {
+      if (canAccessRetailerOrder(scope, o)) {
+        if (o.orderNumber) keys.add(normalizeText(o.orderNumber));
+        keys.add(normalizeText(String(o.id)));
+      }
+    }
+  } catch (e) {
+    console.warn("Error resolving distributor accessible order keys:", e.message);
+  }
+  return keys;
+}
+
+function canAccessDispatch(scope, dispatch, accessibleOrderKeys = null) {
   if (!dispatch) return false;
   if (scope.isAdmin || scope.isOperationalStaff) return true;
   if (scope.isDistributor) {
     const { names, codes } = getDistributorIdentitySet(scope);
     const cust = normalizeText(dispatch.customerName);
-    return Boolean(cust && (names.has(cust) || codes.has(cust)));
+    if (cust && (names.has(cust) || codes.has(cust))) return true;
+
+    const src = normalizeText(dispatch.sourceWarehouse);
+    if (src && (names.has(src) || codes.has(src))) return true;
+
+    if (Array.isArray(dispatch.products)) {
+      const prodMatch = dispatch.products.some((p) => {
+        const dc = normalizeText(p?.distributorCode);
+        const dn = normalizeText(p?.distributorName);
+        return (dc && codes.has(dc)) || (dn && names.has(dn));
+      });
+      if (prodMatch) return true;
+    }
+
+    const ordKey = normalizeText(dispatch.orderId);
+    if (ordKey && accessibleOrderKeys && accessibleOrderKeys.has(ordKey)) {
+      return true;
+    }
+    return false;
   }
   return false;
 }
@@ -365,6 +405,7 @@ module.exports = {
   resolveUserScope,
   canAccessRetailerOrder,
   canAccessDispatch,
+  getDistributorAccessibleOrderKeys,
   canAccessInvoice,
   canAccessCreditNote,
   createForbiddenError,
