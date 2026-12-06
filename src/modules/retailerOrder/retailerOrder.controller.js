@@ -303,13 +303,28 @@ const getRetailerOrderById = async (req, res) => {
   }
 };
 
-const APPROVAL_STATUSES = new Set(["APPROVED", "PARTIALLY_PAID", "FULFILLED"]);
+const APPROVAL_STATUSES = new Set([
+  "APPROVED",
+  "PARTIALLY_PAID",
+  "PROCESSING",
+  "DISPATCHED",
+  "INVOICE GENERATED",
+  "INVOICED",
+  "DELIVERED",
+  "FULFILLED",
+  "COMPLETED",
+]);
 const ALREADY_TRANSFERRED_STATUSES = new Set([
   "APPROVED",
   "PARTIALLY_PAID",
   "PROCESSING",
   "PARTIALLY_FULFILLED",
+  "DISPATCHED",
+  "INVOICE GENERATED",
+  "INVOICED",
+  "DELIVERED",
   "FULFILLED",
+  "COMPLETED",
 ]);
 
 const updateRetailerOrder = async (req, res) => {
