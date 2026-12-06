@@ -55,14 +55,46 @@ const getSuperAdminDashboardService = async () => {
     topRetailerSales = topRetailersRaw[0]._sum.totalAmount || 0;
   }
 
-  // 5. State-wise Sales
-  let topState = 'Karnataka';
-  let topStateSales = totalSales * 0.45;
-  if (topRetailerObj && topRetailerObj.address) {
-    const addr = topRetailerObj.address.toLowerCase();
-    if (addr.includes('maharashtra')) topState = 'Maharashtra';
-    else if (addr.includes('gujarat')) topState = 'Gujarat';
-    else if (addr.includes('delhi')) topState = 'Delhi';
+  // 5. State-wise Sales & 6-month Sales Trend from Invoices
+  const allInvoices = await prisma.invoice.findMany({
+    where: { status: { not: 'CANCELLED' } },
+    select: {
+      totalAmount: true,
+      invoiceDate: true,
+      retailer: { select: { address: true } },
+      stockist: { select: { address: true } },
+    },
+  }).catch(() => []);
+
+  const knownStates = [
+    'Maharashtra', 'Karnataka', 'Gujarat', 'Delhi', 'Tamil Nadu', 'Telangana',
+    'Andhra Pradesh', 'Uttar Pradesh', 'West Bengal', 'Rajasthan', 'Kerala',
+    'Madhya Pradesh', 'Punjab', 'Haryana', 'Bihar', 'Odisha', 'Assam',
+  ];
+  const extractState = (address) => {
+    if (!address) return null;
+    const lower = address.toLowerCase();
+    return knownStates.find((s) => lower.includes(s.toLowerCase())) || null;
+  };
+
+  const stateTotals = {};
+  for (const inv of allInvoices) {
+    const state =
+      extractState(inv.retailer?.address) ||
+      extractState(inv.stockist?.address) ||
+      (topRetailerObj ? extractState(topRetailerObj.address) : null);
+    if (state) {
+      stateTotals[state] = (stateTotals[state] || 0) + Number(inv.totalAmount || 0);
+    }
+  }
+
+  let topState = 'N/A';
+  let topStateSales = 0;
+  for (const [state, amount] of Object.entries(stateTotals)) {
+    if (amount > topStateSales) {
+      topState = state;
+      topStateSales = amount;
+    }
   }
 
   // 6. Pending Dispatches
@@ -92,20 +124,27 @@ const getSuperAdminDashboardService = async () => {
   // 9. Extra UI Metrics
   const leadFunnelCount = await prisma.lead.count({
     where: { status: { notIn: ['CONVERTED', 'DEAD'] } }
-  }).catch(() => 42); 
+  }).catch(() => 0);
   
   const mrActivityCount = await prisma.doctorVisit.count({
     where: { visitDate: { gte: new Date(new Date().setHours(0,0,0,0)) } }
-  }).catch(() => 15);
+  }).catch(() => 0);
 
-  const chartSalesData = [
-    { name: 'Jan', sales: totalSales * 0.1 },
-    { name: 'Feb', sales: totalSales * 0.15 },
-    { name: 'Mar', sales: totalSales * 0.12 },
-    { name: 'Apr', sales: totalSales * 0.18 },
-    { name: 'May', sales: totalSales * 0.2 },
-    { name: 'Jun', sales: totalSales * 0.25 },
-  ];
+  const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const now = new Date();
+  const chartSalesData = [];
+  for (let i = 5; i >= 0; i -= 1) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const m = d.getMonth();
+    const y = d.getFullYear();
+    const monthSales = allInvoices
+      .filter((inv) => {
+        const dt = new Date(inv.invoiceDate);
+        return dt.getMonth() === m && dt.getFullYear() === y;
+      })
+      .reduce((sum, inv) => sum + Number(inv.totalAmount || 0), 0);
+    chartSalesData.push({ name: monthNames[m], sales: monthSales });
+  }
 
   return {
     totalSales,

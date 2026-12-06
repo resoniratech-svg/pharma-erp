@@ -3,8 +3,106 @@ const employeeRepo = require("../salesOrganization/employee.repository");
 const targetRepo = require("../targetAllocation/targetAllocation.repository");
 const { resolveUserScope } = require("../../utils/accessScope");
 
+const parseFinancialYearBounds = (financialYear = "2026-27") => {
+  const match = String(financialYear || "").match(/^(\d{4})-(\d{2})$/);
+  if (match) {
+    const startYear = Number(match[1]);
+    return {
+      start: new Date(Date.UTC(startYear, 3, 1, 0, 0, 0)),
+      end: new Date(Date.UTC(startYear + 1, 2, 31, 23, 59, 59, 999)),
+    };
+  }
+  const now = new Date();
+  const fyStartYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+  return {
+    start: new Date(Date.UTC(fyStartYear, 3, 1, 0, 0, 0)),
+    end: new Date(Date.UTC(fyStartYear + 1, 2, 31, 23, 59, 59, 999)),
+  };
+};
+
+const fetchPendingActivitiesForMrIds = async (mrIds = null, limit = 15) => {
+  if (Array.isArray(mrIds) && mrIds.length === 0) return [];
+  const mrFilter = Array.isArray(mrIds) ? { mrId: { in: mrIds } } : {};
+
+  try {
+    const [tourPlans, dailyReports, leaves, expenses] = await Promise.all([
+      prisma.tourPlan.findMany({
+        where: { ...mrFilter, status: "PLANNED" },
+        include: { mr: { select: { name: true, territory: true } } },
+        orderBy: { createdAt: "desc" },
+        take: limit,
+      }),
+      prisma.dailyReport.findMany({
+        where: { ...mrFilter, status: "SUBMITTED" },
+        include: { mr: { select: { name: true, territory: true } } },
+        orderBy: { createdAt: "desc" },
+        take: limit,
+      }),
+      prisma.leaveRequest.findMany({
+        where: { ...mrFilter, status: "PENDING" },
+        include: { mr: { select: { name: true, territory: true } } },
+        orderBy: { appliedAt: "desc" },
+        take: limit,
+      }),
+      prisma.expenseClaim.findMany({
+        where: { ...mrFilter, status: "PENDING" },
+        include: { mr: { select: { name: true, territory: true } } },
+        orderBy: { submittedAt: "desc" },
+        take: limit,
+      }),
+    ]);
+
+    const combined = [
+      ...tourPlans.map((t) => ({
+        id: `TP-${t.id}`,
+        type: "Tour Plan",
+        mr: t.mr?.name || "MR",
+        date: new Date(t.tourDate).toLocaleDateString("en-IN"),
+        territory: t.territory || t.mr?.territory || "-",
+        status: "Pending Approval",
+        sortTime: new Date(t.createdAt).getTime(),
+      })),
+      ...dailyReports.map((d) => ({
+        id: `DCR-${d.id}`,
+        type: "Daily Call Report",
+        mr: d.mr?.name || "MR",
+        date: new Date(d.reportDate).toLocaleDateString("en-IN"),
+        territory: d.mr?.territory || "-",
+        status: "Pending Review",
+        sortTime: new Date(d.createdAt).getTime(),
+      })),
+      ...leaves.map((l) => ({
+        id: `LV-${l.id}`,
+        type: `Leave (${l.leaveType})`,
+        mr: l.mr?.name || "MR",
+        date: `${new Date(l.fromDate).toLocaleDateString("en-IN")} - ${new Date(l.toDate).toLocaleDateString("en-IN")}`,
+        territory: l.mr?.territory || "-",
+        status: "Pending",
+        sortTime: new Date(l.appliedAt).getTime(),
+      })),
+      ...expenses.map((e) => ({
+        id: `EXP-${e.id}`,
+        type: `Expense (${e.expenseType})`,
+        mr: e.mr?.name || "MR",
+        date: new Date(e.expenseDate).toLocaleDateString("en-IN"),
+        territory: `₹${Number(e.amount || 0).toLocaleString("en-IN")}`,
+        status: "Pending",
+        sortTime: new Date(e.submittedAt).getTime(),
+      })),
+    ];
+
+    combined.sort((a, b) => b.sortTime - a.sortTime);
+    return combined.slice(0, limit).map(({ sortTime, ...rest }) => rest);
+  } catch (e) {
+    console.warn("Error fetching pending activities:", e.message);
+    return [];
+  }
+};
+
 const getNSMDashboardKPIs = async (financialYear = "2026-27", user = null) => {
   const scope = user ? await resolveUserScope(user) : { isAdmin: true, allowedEmployeeIds: [], subordinateEmployeeIds: [], employee: null };
+  const { start: fyStart, end: fyEnd } = parseFinancialYearBounds(financialYear);
+
   // 1. National targets
   const allNationalTargets = await targetRepo.getNationalTargetsRepo({
     financialYear,
@@ -19,8 +117,7 @@ const getNSMDashboardKPIs = async (financialYear = "2026-27", user = null) => {
     0
   );
 
-  // Fallback only when national targets exist or admin view
-  const effectiveNationalTarget = totalNationalTarget > 0 ? totalNationalTarget : (scope.isAdmin ? 150000000 : 0);
+  const effectiveNationalTarget = totalNationalTarget;
 
   // 2. Allocations & Achievements
   const allAllocations = await targetRepo.getTargetAllocationsRepo({
@@ -65,15 +162,40 @@ const getNSMDashboardKPIs = async (financialYear = "2026-27", user = null) => {
     Math.round((coveredStates.size / 28) * 100)
   );
 
-  // 4. Monthly trend data
-  const months = ["Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar"];
-  const monthlyTargetSplit = Math.round(effectiveNationalTarget / 12);
-  const monthlyData = months.map((m) => ({
-    name: m,
-    target: monthlyTargetSplit,
-    sales: 0,
-  }));
+  // 4. Monthly trend data from real Invoices in the FY
+  const fyInvoices = await prisma.invoice.findMany({
+    where: {
+      status: { not: "CANCELLED" },
+      invoiceDate: { gte: fyStart, lte: fyEnd },
+    },
+    select: { invoiceDate: true, totalAmount: true },
+  }).catch(() => []);
 
+  const fyMonths = [
+    { name: "Apr", monthIdx: 3 },
+    { name: "May", monthIdx: 4 },
+    { name: "Jun", monthIdx: 5 },
+    { name: "Jul", monthIdx: 6 },
+    { name: "Aug", monthIdx: 7 },
+    { name: "Sep", monthIdx: 8 },
+    { name: "Oct", monthIdx: 9 },
+    { name: "Nov", monthIdx: 10 },
+    { name: "Dec", monthIdx: 11 },
+    { name: "Jan", monthIdx: 0 },
+    { name: "Feb", monthIdx: 1 },
+    { name: "Mar", monthIdx: 2 },
+  ];
+  const monthlyTargetSplit = Math.round(effectiveNationalTarget / 12);
+  const monthlyData = fyMonths.map((m) => {
+    const monthSales = fyInvoices
+      .filter((inv) => new Date(inv.invoiceDate).getMonth() === m.monthIdx)
+      .reduce((sum, inv) => sum + Number(inv.totalAmount || 0), 0);
+    return {
+      name: m.name,
+      target: monthlyTargetSplit,
+      sales: monthSales,
+    };
+  });
 
   // 5. Top States Calculation
   const stateMap = {};
@@ -122,6 +244,29 @@ const getNSMDashboardKPIs = async (financialYear = "2026-27", user = null) => {
     };
   });
 
+  // 7. Real pending approvals count across subordinate/org MRs
+  let scopedMrIds = null;
+  if (!scope.isAdmin) {
+    const allowedUserIds = scope.allowedEmployeeIds.length > 0
+      ? (await prisma.employee.findMany({
+          where: { id: { in: scope.allowedEmployeeIds }, userId: { not: null } },
+          select: { userId: true },
+        })).map((e) => e.userId).filter(Boolean)
+      : [];
+    scopedMrIds = allowedUserIds.length > 0
+      ? (await prisma.mR.findMany({ where: { userId: { in: allowedUserIds } }, select: { id: true } })).map((m) => m.id)
+      : [];
+  }
+  const pendingFilter = Array.isArray(scopedMrIds) ? { mrId: { in: scopedMrIds } } : {};
+  const [tpCount, dcrCount, leaveCount, expCount] = Array.isArray(scopedMrIds) && scopedMrIds.length === 0
+    ? [0, 0, 0, 0]
+    : await Promise.all([
+        prisma.tourPlan.count({ where: { ...pendingFilter, status: "PLANNED" } }).catch(() => 0),
+        prisma.dailyReport.count({ where: { ...pendingFilter, status: "SUBMITTED" } }).catch(() => 0),
+        prisma.leaveRequest.count({ where: { ...pendingFilter, status: "PENDING" } }).catch(() => 0),
+        prisma.expenseClaim.count({ where: { ...pendingFilter, status: "PENDING" } }).catch(() => 0),
+      ]);
+
   return {
     topStates,
     topProducts,
@@ -130,9 +275,9 @@ const getNSMDashboardKPIs = async (financialYear = "2026-27", user = null) => {
     achievedTarget: totalAchieved,
     remainingTarget,
     activeRSMCount: rsms.length,
-    stateCoverage: stateCoveragePercentage > 0 ? stateCoveragePercentage : 85,
+    stateCoverage: stateCoveragePercentage,
     coveredStatesCount: coveredStates.size,
-    pendingApprovals: 12,
+    pendingApprovals: tpCount + dcrCount + leaveCount + expCount,
     monthlyData,
     rsms: rsms.map((r) => ({
       id: r.employeeCode,
@@ -180,6 +325,8 @@ const getRSMDashboardKPIs = async (userId, employeeId, financialYear = "2026-27"
       activeAsmCount: 0,
       allocationStatus: "No Active RSM Profile Found",
       reportingAsms: [],
+      pendingApprovals: 0,
+      pendingActivities: [],
     };
   }
 
@@ -207,6 +354,27 @@ const getRSMDashboardKPIs = async (userId, employeeId, financialYear = "2026-27"
     status: "Active",
   });
   const reportingAsmIds = new Set(reportingAsms.map((a) => a.id));
+
+  // Get MRs under those ASMs (or directly under RSM) to fetch pending activities
+  let pendingActivities = [];
+  try {
+    const asmAndRsmIds = [rsmEmployee.id, ...Array.from(reportingAsmIds)];
+    const allActiveMrs = await employeeRepo.getEmployeesRepo({
+      designation: "Medical Representative",
+      status: "Active",
+    });
+    const rsmMrUserIds = allActiveMrs
+      .filter((m) => m.reportsToId && asmAndRsmIds.includes(m.reportsToId))
+      .map((m) => m.userId)
+      .filter(Boolean);
+    const rsmMrRecords = rsmMrUserIds.length > 0
+      ? await prisma.mR.findMany({ where: { userId: { in: rsmMrUserIds } }, select: { id: true } })
+      : [];
+    const rsmMrIds = rsmMrRecords.map((m) => m.id);
+    pendingActivities = await fetchPendingActivitiesForMrIds(rsmMrIds, 15);
+  } catch (e) {
+    console.warn("Error fetching RSM pending activities:", e.message);
+  }
 
   // Get downstream allocations (either allocated by this RSM or allocated to reporting ASMs)
   const allYearAllocations = await targetRepo.getTargetAllocationsRepo({
@@ -252,6 +420,8 @@ const getRSMDashboardKPIs = async (userId, employeeId, financialYear = "2026-27"
     achievementPercentage,
     activeAsmCount: reportingAsms.length,
     allocationStatus,
+    pendingApprovals: pendingActivities.length,
+    pendingActivities,
     reportingAsms: reportingAsms.map((a) => ({
       id: a.employeeCode,
       name: a.name,
@@ -301,6 +471,8 @@ const getASMDashboardKPIs = async (userId, employeeId, financialYear = "2026-27"
       pendingTourPlans: 0,
       pendingDCRs: 0,
       pendingAttendanceExceptions: 0,
+      pendingApprovals: 0,
+      pendingActivities: [],
     };
   }
 
@@ -358,6 +530,7 @@ const getASMDashboardKPIs = async (userId, employeeId, financialYear = "2026-27"
 
   let pendingTourPlans = 0;
   let pendingDCRs = 0;
+  let pendingActivities = [];
   try {
     const mrUserIds = reportingMRs.map((m) => m.userId).filter(Boolean);
     const reportingMrRecords = mrUserIds.length > 0
@@ -371,6 +544,7 @@ const getASMDashboardKPIs = async (userId, employeeId, financialYear = "2026-27"
       pendingDCRs = await prisma.dailyReport.count({
         where: { status: "SUBMITTED", mrId: { in: asmMrIds } },
       });
+      pendingActivities = await fetchPendingActivitiesForMrIds(asmMrIds, 15);
     }
   } catch (e) {
     // Ignore schema errors if tables not yet queried
@@ -395,6 +569,8 @@ const getASMDashboardKPIs = async (userId, employeeId, financialYear = "2026-27"
     pendingTourPlans,
     pendingDCRs,
     pendingAttendanceExceptions: 0,
+    pendingApprovals: pendingActivities.length,
+    pendingActivities,
     reportingMRs: reportingMRs.map((m) => ({
       id: m.employeeCode,
       name: m.name,
@@ -554,23 +730,243 @@ const getMRDashboardKPIs = async (userId, employeeId, financialYear = "2026-27",
   };
 };
 
-const getStatePerformanceData = async (financialYear) => {
-  return [];
+const buildHierarchyAnalytics = async (financialYear = "2026-27") => {
+  const { start: fyStart, end: fyEnd } = parseFinancialYearBounds(financialYear);
+  const [rsms, asms, mrs, allocations, mrRecords, orders, docVisits, chemVisits, attendances] = await Promise.all([
+    employeeRepo.getEmployeesRepo({ designation: "Regional Sales Manager", status: "Active" }),
+    employeeRepo.getEmployeesRepo({ designation: "Area Sales Manager", status: "Active" }),
+    employeeRepo.getEmployeesRepo({ designation: "Medical Representative", status: "Active" }),
+    targetRepo.getTargetAllocationsRepo({ financialYear, status: "Active" }),
+    prisma.mR.findMany({ select: { id: true, userId: true } }).catch(() => []),
+    prisma.retailerOrder.findMany({
+      where: { orderDate: { gte: fyStart, lte: fyEnd } },
+      select: { mrId: true, totalAmount: true },
+    }).catch(() => []),
+    prisma.doctorVisit.groupBy({
+      by: ["mrId"],
+      where: { visitDate: { gte: fyStart, lte: fyEnd } },
+      _count: { id: true },
+    }).catch(() => []),
+    prisma.chemistVisit.groupBy({
+      by: ["mrId"],
+      where: { visitDate: { gte: fyStart, lte: fyEnd } },
+      _count: { id: true },
+    }).catch(() => []),
+    prisma.attendance.findMany({
+      where: { attendanceDate: { gte: fyStart, lte: fyEnd } },
+      select: { mrId: true, status: true },
+    }).catch(() => []),
+  ]);
+
+  const mrByUserId = new Map();
+  mrRecords.forEach((m) => { if (m.userId) mrByUserId.set(m.userId, m.id); });
+
+  const ordersByMr = new Map();
+  orders.forEach((o) => {
+    if (!o.mrId) return;
+    const prev = ordersByMr.get(o.mrId) || { count: 0, amount: 0 };
+    ordersByMr.set(o.mrId, { count: prev.count + 1, amount: prev.amount + Number(o.totalAmount || 0) });
+  });
+  const docByMr = new Map(docVisits.map((v) => [v.mrId, v._count.id]));
+  const chemByMr = new Map(chemVisits.map((v) => [v.mrId, v._count.id]));
+  const attByMr = new Map();
+  attendances.forEach((a) => {
+    if (!a.mrId) return;
+    const prev = attByMr.get(a.mrId) || { present: 0, total: 0 };
+    const isPresent = ["PRESENT", "Present", "HALF_DAY", "Half Day"].includes(a.status);
+    attByMr.set(a.mrId, { present: prev.present + (isPresent ? 1 : 0), total: prev.total + 1 });
+  });
+
+  const allocByEmp = new Map();
+  allocations.forEach((a) => {
+    if (!a.allocatedToEmployeeId) return;
+    const prev = allocByEmp.get(a.allocatedToEmployeeId) || { target: 0, achieved: 0 };
+    allocByEmp.set(a.allocatedToEmployeeId, {
+      target: prev.target + Number(a.targetAmount || 0),
+      achieved: prev.achieved + Number(a.achievedAmount || 0),
+    });
+  });
+
+  return { rsms, asms, mrs, mrByUserId, ordersByMr, docByMr, chemByMr, attByMr, allocByEmp };
 };
 
-const getTeamPerformanceData = async (financialYear) => {
-  return [];
+const getStatePerformanceData = async (financialYear = "2026-27") => {
+  const { rsms, asms, mrs, mrByUserId, ordersByMr, docByMr, chemByMr, attByMr, allocByEmp } =
+    await buildHierarchyAnalytics(financialYear);
+
+  if (!rsms || rsms.length === 0) return [];
+
+  const stateBuckets = new Map();
+  rsms.forEach((rsm) => {
+    const rsmStates = Array.isArray(rsm.states) && rsm.states.length > 0
+      ? rsm.states
+      : (rsm.region ? [rsm.region] : []);
+    if (rsmStates.length === 0) return;
+
+    const rsmAlloc = allocByEmp.get(rsm.id) || { target: 0, achieved: 0 };
+    const rsmAsms = asms.filter((a) => a.reportsToId === rsm.id);
+    const asmIds = new Set(rsmAsms.map((a) => a.id));
+    const rsmMrs = mrs.filter((m) => m.reportsToId === rsm.id || (m.reportsToId && asmIds.has(m.reportsToId)));
+
+    let mrOrders = 0;
+    let mrOrderAmount = 0;
+    let mrDocs = 0;
+    let mrChems = 0;
+    let attPresent = 0;
+    let attTotal = 0;
+    rsmMrs.forEach((m) => {
+      const mrId = m.userId ? mrByUserId.get(m.userId) : null;
+      if (!mrId) return;
+      const ord = ordersByMr.get(mrId);
+      if (ord) { mrOrders += ord.count; mrOrderAmount += ord.amount; }
+      mrDocs += docByMr.get(mrId) || 0;
+      mrChems += chemByMr.get(mrId) || 0;
+      const att = attByMr.get(mrId);
+      if (att) { attPresent += att.present; attTotal += att.total; }
+    });
+
+    const divisor = rsmStates.length;
+    rsmStates.forEach((stateName) => {
+      const bucket = stateBuckets.get(stateName) || {
+        id: stateName,
+        state: stateName,
+        rsmNames: new Set(),
+        region: rsm.zone || rsm.region || "India",
+        target: 0,
+        achievement: 0,
+        orders: 0,
+        docVisits: 0,
+        chemistVisits: 0,
+        attPresent: 0,
+        attTotal: 0,
+        activeAsms: 0,
+        activeMrs: 0,
+      };
+      bucket.rsmNames.add(rsm.name);
+      bucket.target += rsmAlloc.target / divisor;
+      const effAchieved = rsmAlloc.achieved > 0 ? rsmAlloc.achieved : mrOrderAmount;
+      bucket.achievement += effAchieved / divisor;
+      bucket.orders += Math.round(mrOrders / divisor);
+      bucket.docVisits += Math.round(mrDocs / divisor);
+      bucket.chemistVisits += Math.round(mrChems / divisor);
+      bucket.attPresent += attPresent;
+      bucket.attTotal += attTotal;
+      bucket.activeAsms += rsmAsms.length;
+      bucket.activeMrs += rsmMrs.length;
+      stateBuckets.set(stateName, bucket);
+    });
+  });
+
+  return Array.from(stateBuckets.values()).map((b) => ({
+    id: b.id,
+    state: b.state,
+    rsm: Array.from(b.rsmNames).join(", "),
+    region: b.region,
+    target: Math.round(b.target),
+    achievement: Math.round(b.achievement),
+    orders: b.orders,
+    docVisits: b.docVisits,
+    chemistVisits: b.chemistVisits,
+    attendancePct: b.attTotal > 0 ? Math.round((b.attPresent / b.attTotal) * 100) : 0,
+    activeAsms: b.activeAsms,
+    activeMrs: b.activeMrs,
+    topProduct: "N/A",
+    lowProduct: "N/A",
+    topDistrict: b.state,
+    lowDistrict: "-",
+  }));
 };
 
-const getSalesOperationsData = async (financialYear) => {
+const getTeamPerformanceData = async (financialYear = "2026-27") => {
+  const { rsms, asms, mrs, mrByUserId, ordersByMr, docByMr, chemByMr, attByMr, allocByEmp } =
+    await buildHierarchyAnalytics(financialYear);
+
+  return rsms.map((rsm) => {
+    const rsmAlloc = allocByEmp.get(rsm.id) || { target: 0, achieved: 0 };
+    const rsmAsms = asms.filter((a) => a.reportsToId === rsm.id);
+    const asmIds = new Set(rsmAsms.map((a) => a.id));
+    const rsmMrs = mrs.filter((m) => m.reportsToId === rsm.id || (m.reportsToId && asmIds.has(m.reportsToId)));
+
+    let orders = 0;
+    let orderValue = 0;
+    let docVisits = 0;
+    let chemistVisits = 0;
+    let attPresent = 0;
+    let attTotal = 0;
+    rsmMrs.forEach((m) => {
+      const mrId = m.userId ? mrByUserId.get(m.userId) : null;
+      if (!mrId) return;
+      const ord = ordersByMr.get(mrId);
+      if (ord) { orders += ord.count; orderValue += ord.amount; }
+      docVisits += docByMr.get(mrId) || 0;
+      chemistVisits += chemByMr.get(mrId) || 0;
+      const att = attByMr.get(mrId);
+      if (att) { attPresent += att.present; attTotal += att.total; }
+    });
+
+    const achievement = rsmAlloc.achieved > 0 ? rsmAlloc.achieved : orderValue;
+    return {
+      empCode: rsm.employeeCode,
+      name: rsm.name,
+      region: rsm.zone || rsm.region || "India",
+      state: Array.isArray(rsm.states) && rsm.states.length > 0 ? rsm.states.join(", ") : (rsm.headquarters || "-"),
+      target: Math.round(rsmAlloc.target),
+      achievement: Math.round(achievement),
+      orders,
+      docVisits,
+      chemistVisits,
+      attendancePct: attTotal > 0 ? Math.round((attPresent / attTotal) * 100) : 0,
+      activeAsms: rsmAsms.length,
+      activeMrs: rsmMrs.length,
+      topProduct: "N/A",
+      lowProduct: "N/A",
+    };
+  });
+};
+
+const getSalesOperationsData = async (financialYear = "2026-27") => {
+  const { start: fyStart, end: fyEnd } = parseFinancialYearBounds(financialYear);
+  const [leads, invoices, orders] = await Promise.all([
+    prisma.lead.groupBy({ by: ["status"], _count: { id: true } }).catch(() => []),
+    prisma.invoice.findMany({
+      where: { status: { not: "CANCELLED" }, invoiceDate: { gte: fyStart, lte: fyEnd } },
+      select: { invoiceDate: true, totalAmount: true },
+    }).catch(() => []),
+    prisma.retailerOrder.findMany({
+      where: { orderDate: { gte: fyStart, lte: fyEnd } },
+      select: { orderDate: true, totalAmount: true },
+    }).catch(() => []),
+  ]);
+
+  const totalPrimaryNum = invoices.reduce((s, i) => s + Number(i.totalAmount || 0), 0);
+  const totalSecondaryNum = orders.reduce((s, o) => s + Number(o.totalAmount || 0), 0);
+  const fmtINR = (val) => val >= 10000000
+    ? `₹${(val / 10000000).toFixed(2)} Cr`
+    : val >= 100000
+      ? `₹${(val / 100000).toFixed(2)} L`
+      : `₹${Math.round(val).toLocaleString("en-IN")}`;
+
+  const fyMonths = [
+    { name: "Apr", idx: 3 }, { name: "May", idx: 4 }, { name: "Jun", idx: 5 },
+    { name: "Jul", idx: 6 }, { name: "Aug", idx: 7 }, { name: "Sep", idx: 8 },
+    { name: "Oct", idx: 9 }, { name: "Nov", idx: 10 }, { name: "Dec", idx: 11 },
+    { name: "Jan", idx: 0 }, { name: "Feb", idx: 1 }, { name: "Mar", idx: 2 },
+  ];
+
+  const primarySecondary = fyMonths.map((m) => ({
+    month: m.name,
+    primary: invoices.filter((i) => new Date(i.invoiceDate).getMonth() === m.idx).reduce((s, i) => s + Number(i.totalAmount || 0), 0),
+    secondary: orders.filter((o) => new Date(o.orderDate).getMonth() === m.idx).reduce((s, o) => s + Number(o.totalAmount || 0), 0),
+  }));
+
   return {
-    pipeline: [],
-    primarySecondary: [],
+    pipeline: leads.map((l) => ({ stage: l.status, count: l._count.id })),
+    primarySecondary,
     metrics: {
-      totalPrimary: '₹0',
-      totalSecondary: '₹0',
-      yoyGrowth: '0%',
-    }
+      totalPrimary: fmtINR(totalPrimaryNum),
+      totalSecondary: fmtINR(totalSecondaryNum),
+      yoyGrowth: "0%",
+    },
   };
 };
 
