@@ -1,4 +1,5 @@
 import { apiRequest } from './apiClient';
+import { permissionService } from './permissionService';
 
 import { seedUsers } from '../data/seedUsers';
 
@@ -25,6 +26,10 @@ export interface UserRecord {
   employeeCode: string;
   department: string;
   roleId: string;
+  companyId?: number;
+  purchasedModules?: string[];
+  rolePermissions?: Record<string, any> | null;
+  allRolePermissions?: Record<string, any> | null;
   avatarUrl?: string;
   profileImage?: string;
   linkedDistributorCode?: string;
@@ -66,6 +71,13 @@ export class AuthService {
         localStorage.removeItem(k);
       } catch {}
     });
+    // Also clear per-role permission overrides so a previous tenant session doesn't leak
+    try {
+      Object.keys(localStorage)
+        .filter((k) => k.startsWith('permissions_'))
+        .forEach((k) => localStorage.removeItem(k));
+      permissionService.clearSession();
+    } catch {}
   }
 
   mapRoleToId(roleName: string) {
@@ -272,7 +284,7 @@ export class AuthService {
         throw new Error('Invalid email or password.');
       }
 
-      const { token, user, mr, employee, distributor } = response.data;
+      const { token, user, mr, employee, distributor, purchasedModules, rolePermissions, allRolePermissions } = response.data;
 
       // Load extended meta (GST, Address, License, UPI, Scanner QR, User/Employee Code)
       const userMetaMap: Record<string, any> = {};
@@ -285,11 +297,23 @@ export class AuthService {
 
       // Map backend user to frontend UserRecord format
       const mappedRole = user.role === 'ADMIN' ? 'COMPANY_ADMIN' : user.role;
+      const resolvedModules = Array.isArray(purchasedModules)
+        ? purchasedModules
+        : Array.isArray((user as any).purchasedModules)
+          ? (user as any).purchasedModules
+          : undefined;
+      const resolvedRolePerms = rolePermissions || (user as any).rolePermissions || null;
+      const resolvedAllRolePerms = allRolePermissions || (user as any).allRolePermissions || null;
+
       const userRecord: UserRecord = {
         id: String(user.id),
         fullName: user.name,
         email: user.email,
         roleId: mappedRole,
+        companyId: Number(user.companyId || 1),
+        purchasedModules: resolvedModules,
+        rolePermissions: resolvedRolePerms,
+        allRolePermissions: resolvedAllRolePerms,
         mobile: user.mobile || distributor?.mobile || userMeta.mobile || '',
         employeeCode: userMeta.empId || (employee ? employee.employeeCode : (mr ? mr.mrCode : ((user as any).linkedRetailerCode || (user as any).linkedDistributorCode || ''))),
         linkedDistributorCode: (user as any).linkedDistributorCode || distributor?.code || '',
@@ -304,6 +328,12 @@ export class AuthService {
 
       localStorage.setItem('authToken', token);
       this.clearSessionScopedStorage();
+      if (resolvedAllRolePerms) {
+        permissionService.hydrateAllRolePermissions(resolvedAllRolePerms);
+      } else if (resolvedRolePerms) {
+        permissionService.hydrateAllRolePermissions({ [mappedRole]: resolvedRolePerms });
+      }
+      await permissionService.initialize(mappedRole);
       localStorage.setItem('authUser', JSON.stringify(userRecord));
       localStorage.setItem('activeRole', mappedRole);
       localStorage.setItem('userId', String(user.id));
@@ -431,16 +461,48 @@ export class AuthService {
       if (response?.success && response.data) {
         const data = response.data;
         const dist = data.distributor;
+        const resolvedRole = data.role === 'ADMIN' ? 'COMPANY_ADMIN' : (data.role || currentUser.roleId);
+        const resolvedModules = Array.isArray(data.purchasedModules)
+          ? data.purchasedModules
+          : currentUser.purchasedModules;
+        const resolvedRolePerms = data.rolePermissions ?? currentUser.rolePermissions ?? null;
+        const resolvedAllRolePerms = data.allRolePermissions ?? currentUser.allRolePermissions ?? null;
+
         const updatedUser: UserRecord = {
           ...currentUser,
           fullName: data.name || currentUser.fullName,
           email: data.email || currentUser.email,
+          roleId: resolvedRole,
+          companyId: Number(data.companyId || currentUser.companyId || 1),
+          purchasedModules: resolvedModules,
+          rolePermissions: resolvedRolePerms,
+          allRolePermissions: resolvedAllRolePerms,
           mobile: data.mobile || dist?.mobile || currentUser.mobile,
           linkedDistributorCode: data.linkedDistributorCode || dist?.code || currentUser.linkedDistributorCode,
           address: dist?.address || currentUser.address || '',
           licenseNumber: dist?.drugLicenseNumber || currentUser.licenseNumber || '',
         };
         localStorage.setItem('authUser', JSON.stringify(updatedUser));
+
+        if (resolvedAllRolePerms) {
+          permissionService.hydrateAllRolePermissions(resolvedAllRolePerms);
+        } else if (resolvedRolePerms) {
+          permissionService.hydrateAllRolePermissions({ [resolvedRole]: resolvedRolePerms });
+        }
+
+        try {
+          const centralStr = localStorage.getItem('centralAuthSession');
+          if (centralStr) {
+            const central = JSON.parse(centralStr);
+            central.companyId = updatedUser.companyId;
+            if (Array.isArray(resolvedModules)) {
+              central.purchasedModules = resolvedModules;
+            }
+            central.user = updatedUser;
+            localStorage.setItem('centralAuthSession', JSON.stringify(central));
+          }
+        } catch {}
+
         return updatedUser;
       }
     } catch {

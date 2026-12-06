@@ -39,32 +39,37 @@ export default function CentralLogin() {
         const companyAdmins = storedAdmins ? JSON.parse(storedAdmins) : [];
         const companyAdmin = companyAdmins.find((ca: any) => ca.email.toLowerCase() === email.trim().toLowerCase());
 
-        const defaultModules = [
-          'Dashboard', 'Product Management', 'Inventory & Warehouse Management',
-          'C&F Management', 'Distributor Portal', 'Retailer Ordering System',
-          'Billing', 'Accounting & Finance', 'CRM', 'Medical Representative',
-          'NSM (National Sales Manager)', 'RSM (Regional Sales Manager)',
-          'ASM (Area Sales Manager)', 'GPS & Attendance', 'Settings'
+        const fallbackModules = [
+          'Dashboard',
+          'Settings'
         ];
+
+        const resolvedModules =
+          Array.isArray(userRecord.purchasedModules)
+            ? userRecord.purchasedModules
+            : (companyAdmin?.subscription?.purchasedModules || fallbackModules);
 
         authPayload = {
           role: 'COMPANY_ADMIN',
-          tenantId: companyAdmin ? companyAdmin.companyCode : null,
-          purchasedModules: companyAdmin?.subscription?.purchasedModules || defaultModules,
+          companyId: userRecord.companyId || null,
+          tenantId: companyAdmin ? (companyAdmin.companyCode || companyAdmin.id) : (userRecord.companyId ? `ADM-${String(userRecord.companyId).padStart(3, '0')}` : null),
+          purchasedModules: resolvedModules,
           user: userRecord
         };
       } else if (userRecord.roleId === 'RETAILER') {
         authPayload = {
           role: 'RETAILER',
+          companyId: userRecord.companyId || null,
           tenantId: null,
-          purchasedModules: ['Retailer Ordering System'],
+          purchasedModules: Array.isArray(userRecord.purchasedModules) ? userRecord.purchasedModules : ['Retailer Ordering System'],
           user: userRecord
         };
       } else {
         authPayload = {
           role: userRecord.roleId,
+          companyId: userRecord.companyId || null,
           tenantId: null,
-          purchasedModules: [],
+          purchasedModules: Array.isArray(userRecord.purchasedModules) ? userRecord.purchasedModules : [],
           user: userRecord
         };
       }

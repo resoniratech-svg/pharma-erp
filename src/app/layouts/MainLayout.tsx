@@ -610,13 +610,21 @@ export function MainLayout() {
   const localUserString = localStorage.getItem('authUser');
   const authUser = localUserString ? JSON.parse(localUserString) : authUserSession?.user;
   
-  // Redirect unauthenticated visitors to Sign In
+  const [, setSessionSyncTick] = useState(0);
+
+  // Refresh current user & company module/role permissions from DB when mounted
   useEffect(() => {
     const token = localStorage.getItem('authToken');
     const user = localStorage.getItem('authUser');
     const centralSession = localStorage.getItem('centralAuthSession');
     if (!token && !user && !centralSession) {
       navigate('/auth');
+      return;
+    }
+    if (token && !token.startsWith('local_token_')) {
+      authService.refreshCurrentUser().then(() => {
+        setSessionSyncTick((t) => t + 1);
+      }).catch(() => {});
     }
   }, [navigate]);
 
@@ -690,15 +698,13 @@ export function MainLayout() {
     if (item.label === 'Dashboard') return true;
 
     if (activeRole === 'COMPANY_ADMIN') {
-      if (item.label === 'Super Admin') return false; 
+      if (item.label === 'Super Admin') return false;
       if (item.label === 'Settings' || item.label === 'Company Admin') return true;
-      return purchasedModules.includes(item.label);
+      return hasPermission(activeRole, item.label) && purchasedModules.includes(item.label);
     }
-    
-    // For specific roles like Tenant users we can still check permissions,
-    // but for our built-in internal ERP roles, the mapped configuration dictates visibility
-    // so we return true. This isolates the configuration.
-    return true;
+
+    if (item.label === 'Sales Operations') return true;
+    return hasPermission(activeRole, item.label);
   });
 
   // Close sidebar on route change for mobile

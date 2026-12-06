@@ -21,6 +21,7 @@ import { salesOrganizationService } from '../../services/salesOrganizationServic
 import { distributorMasterService } from '../../services/distributorMasterService';
 import { retailerMasterService } from '../../services/retailerMasterService';
 import { userService, type BackendUserRecord } from '../../services/userService';
+import authService from '../../services/authService';
 
 type UserType = 'Employee' | 'Distributor' | 'Retailer' | 'Standalone User';
 
@@ -440,11 +441,13 @@ export default function UserManagement() {
       } else {
         // Create new user
         try {
+          const currentUser = authService.getCurrentUser();
           const res = await userService.createUser({
             name: formData.fullName.trim(),
             email: formData.email.trim(),
             password: formData.password.trim(),
             role: formData.roleId,
+            companyId: currentUser?.companyId || 1,
             mobile: formData.phone.trim(),
             employeeCode: formData.empId.trim(),
           });

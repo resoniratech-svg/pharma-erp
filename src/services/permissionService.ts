@@ -1,21 +1,25 @@
+import { canonicalizeModuleName } from '../config/tenantConfig';
+
 export type ModuleAction = 'View' | 'Create' | 'Edit' | 'Delete';
 
 export type ModulePermissions = Record<ModuleAction, boolean>;
 
 export type PermissionsState = Record<string, ModulePermissions>;
 
-// Centralized Module Constants to prevent spelling mistakes and allow easier maintenance
+// Centralized Module Constants aligned with router & navigation labels
 export const ERP_MODULES = {
-  PRODUCTS_MASTER: 'Products & Master',
+  PRODUCTS_MASTER: 'Product Management',
   INVENTORY: 'Inventory & Warehouse Management',
   CF_MANAGEMENT: 'C&F Management',
-  DISTRIBUTOR: 'Distributor Portal',
+  DISTRIBUTOR: 'Distributor/Stockist Portal',
   RETAILER: 'Retailer Ordering System',
-  MEDICAL_REP: 'Medical Representative',
+  MEDICAL_REP: 'MR (Medical Representative)',
   GPS_TRACKING: 'GPS & Location Tracking',
   BILLING: 'Wholesale Billing System',
   FINANCE: 'Accounting & Finance',
-  CRM: 'CRM',
+  CRM: 'Pre-Sales CRM',
+  EXPORT_GLOBAL: 'Export & Global Operations',
+  ALERTS: 'Alerts & Notifications',
   REPORTS: 'Reports & Analytics',
   SYS_ADMIN: 'System Administration'
 } as const;
@@ -126,6 +130,40 @@ class PermissionService {
   }
 
   /**
+   * Resolves module permission lookup across both exact and canonical module names.
+   */
+  public findSavedModulePermission(allPermissions: PermissionsState, moduleName: string): ModulePermissions | null {
+    if (!allPermissions || !moduleName) return null;
+    if (allPermissions[moduleName]) return allPermissions[moduleName];
+
+    const targetCanon = canonicalizeModuleName(moduleName);
+    if (targetCanon && allPermissions[targetCanon]) return allPermissions[targetCanon];
+
+    for (const [key, perms] of Object.entries(allPermissions)) {
+      if (canonicalizeModuleName(key) === targetCanon) {
+        return perms;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Hydrates local role permissions from backend /auth/login, /auth/me, or /permissions.
+   */
+  public hydrateAllRolePermissions(allRolePermissions: Record<string, PermissionsState> | null | undefined): void {
+    if (!allRolePermissions || typeof allRolePermissions !== 'object') return;
+    for (const [roleKey, matrix] of Object.entries(allRolePermissions)) {
+      if (matrix && typeof matrix === 'object' && Object.keys(matrix).length > 0) {
+        const validated = this.validatePermissions(matrix);
+        localStorage.setItem(`permissions_${roleKey}`, JSON.stringify(validated));
+        if (this.currentRoleId === roleKey) {
+          this.cachedPermissions = validated;
+        }
+      }
+    }
+  }
+
+  /**
    * Gets the permissions for a specific module.
    * Uses memory cache if active, otherwise reads directly from source for backwards compatibility.
    */
@@ -142,8 +180,9 @@ class PermissionService {
       allPermissions = this.loadPermissionsByRoleId(activeRoleId);
     }
 
-    if (allPermissions[moduleName]) {
-      return allPermissions[moduleName];
+    const matched = this.findSavedModulePermission(allPermissions, moduleName);
+    if (matched) {
+      return matched;
     }
 
     // Default fallback if no custom policy is saved

@@ -4,10 +4,11 @@ import { PageHeader, ActionButton } from './components/shared';
 import { ROLES } from '../../constants/roles';
 import { permissionService } from '../../services/permissionService';
 import { apiRequest } from '../../services/apiClient';
+import { normalizePurchasedModules } from '../../config/tenantConfig';
 import { motion, AnimatePresence } from 'framer-motion';
 
-const MODULES = [
-  'Products & Master',
+const ALL_ERP_MODULES = [
+  'Product Management',
   'Inventory & Warehouse Management',
   'C&F Management',
   'Distributor/Stockist Portal',
@@ -17,7 +18,8 @@ const MODULES = [
   'Wholesale Billing System',
   'Pre-Sales CRM',
   'Accounting & Finance',
-  
+  'Export & Global Operations',
+  'Alerts & Notifications',
 ];
 
 const ACTIONS = ['View', 'Create', 'Edit', 'Delete'];
@@ -26,7 +28,36 @@ type PermissionsState = Record<string, Record<string, boolean>>;
 type Role = typeof ROLES[0];
 
 export default function RolesPermissions() {
-  const initialSystemRoles = ROLES.filter(r => r.title !== 'Transport Staff');
+  const activeRole = localStorage.getItem('activeRole') || 'SUPER_ADMIN';
+  const sessionModules = (() => {
+    try {
+      const centralStr = localStorage.getItem('centralAuthSession');
+      if (centralStr) {
+        const central = JSON.parse(centralStr);
+        if (Array.isArray(central?.purchasedModules)) {
+          return normalizePurchasedModules(central.purchasedModules);
+        }
+      }
+      const userStr = localStorage.getItem('authUser');
+      if (userStr) {
+        const u = JSON.parse(userStr);
+        if (Array.isArray(u?.purchasedModules)) {
+          return normalizePurchasedModules(u.purchasedModules);
+        }
+      }
+    } catch {}
+    return [];
+  })();
+
+  const MODULES = activeRole === 'COMPANY_ADMIN' && sessionModules.length > 0
+    ? ALL_ERP_MODULES.filter((m) => sessionModules.includes(m))
+    : ALL_ERP_MODULES;
+
+  const initialSystemRoles = ROLES.filter((r) => {
+    if (r.title === 'Transport Staff') return false;
+    if (activeRole === 'COMPANY_ADMIN' && r.id === 'SUPER_ADMIN') return false;
+    return true;
+  });
 
   const [allRoles, setAllRoles] = useState<Role[]>(initialSystemRoles);
   const [selectedRole, setSelectedRole] = useState(initialSystemRoles[0]);
@@ -57,7 +88,7 @@ export default function RolesPermissions() {
   const isSystemRole = initialSystemRoles.some(r => r.id === selectedRole.id);
   const filteredRoles = allRoles.filter(role => role.title.toLowerCase().includes(roleSearchQuery.toLowerCase()));
 
-  // Load custom roles on initial render
+  // Load custom roles & hydrate backend role permissions on initial render
   useEffect(() => {
     const savedCustomRoles = localStorage.getItem('custom_roles');
     if (savedCustomRoles) {
@@ -67,6 +98,18 @@ export default function RolesPermissions() {
       }));
       setAllRoles([...initialSystemRoles, ...parsedCustomRoles]);
     }
+
+    apiRequest<{ success: boolean; data: Record<string, PermissionsState> }>('/permissions')
+      .then((res) => {
+        if (res?.success && res.data && typeof res.data === 'object') {
+          permissionService.hydrateAllRolePermissions(res.data as any);
+          const forSelected = res.data[selectedRole.id];
+          if (forSelected && Object.keys(forSelected).length > 0) {
+            setPermissions(forSelected);
+          }
+        }
+      })
+      .catch(() => {});
   }, []);
 
   // Initial load of permissions for the selected role
@@ -76,7 +119,28 @@ export default function RolesPermissions() {
     );
 
     if (savedPermissions) {
-      setPermissions(JSON.parse(savedPermissions));
+      const parsed = JSON.parse(savedPermissions);
+      // Merge any newly assigned modules that weren't in the stored snapshot yet
+      const merged: PermissionsState = { ...parsed };
+      let added = false;
+      MODULES.forEach((m) => {
+        const existing = permissionService.findSavedModulePermission(parsed as any, m);
+        if (existing) {
+          merged[m] = { ...existing };
+        } else {
+          merged[m] = {
+            View: selectedRole.id === 'SUPER_ADMIN' || selectedRole.id === 'COMPANY_ADMIN',
+            Create: selectedRole.id === 'SUPER_ADMIN' || selectedRole.id === 'COMPANY_ADMIN' || m === 'Inventory & Warehouse Management',
+            Edit: selectedRole.id === 'SUPER_ADMIN' || selectedRole.id === 'COMPANY_ADMIN',
+            Delete: selectedRole.id === 'SUPER_ADMIN' || selectedRole.id === 'COMPANY_ADMIN',
+          };
+          added = true;
+        }
+      });
+      if (added) {
+        localStorage.setItem(`permissions_${selectedRole.id}`, JSON.stringify(merged));
+      }
+      setPermissions(merged);
     } else {
       const initialPerms: PermissionsState = {};
 
@@ -85,9 +149,10 @@ export default function RolesPermissions() {
           View: true,
           Create:
             selectedRole.title === "Super Admin" ||
+            selectedRole.title === "Company Admin" ||
             m === "Inventory & Warehouse Management",
-          Edit: selectedRole.title === "Super Admin",
-          Delete: selectedRole.title === "Super Admin",
+          Edit: selectedRole.title === "Super Admin" || selectedRole.title === "Company Admin",
+          Delete: selectedRole.title === "Super Admin" || selectedRole.title === "Company Admin",
         };
       });
 
