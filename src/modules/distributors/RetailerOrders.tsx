@@ -8,6 +8,9 @@ import { billingService } from '../../services/billingService';
 import { paymentService } from '../../services/paymentService';
 import { retailerOrderService } from '../../services/retailerOrderService';
 import { apiRequest } from '../../services/apiClient';
+import authService from '../../services/authService';
+import { distributorMasterService, type DistributorMasterRecord } from '../../services/distributorMasterService';
+import { retailerMasterService, type RetailerMasterRecord } from '../../services/retailerMasterService';
 import { calculateOrderPricing, resolveGstInclusiveOrderTotal } from '../../utils/orderPricing';
 
 import {
@@ -55,7 +58,9 @@ interface RetailerOrder {
   amount?: number;
   netAmount: number;
   distributorCode?: string;
+  distributorName?: string;
   distributorId?: string;
+  fromApi?: boolean;
 }
 
 // --- Initial Orders (Empty by default so mock dummy orders do not pollute the view) ---
@@ -73,47 +78,80 @@ const formatCurrencyOrDash = (amount: number | null | undefined) => {
 
 export default function RetailerOrders() {
   const activeRole = localStorage.getItem('activeRole') || ROLE_DISTRIBUTOR;
+  const [currentUser, setCurrentUser] = useState(() => authService.getCurrentUser());
+  const [distributorsMaster, setDistributorsMaster] = useState<DistributorMasterRecord[]>(() => distributorMasterService.getAll());
+  const [retailersMaster, setRetailersMaster] = useState<RetailerMasterRecord[]>(() => retailerMasterService.getAll());
 
-  // 1. Get Authenticated User
-  const authUser = useMemo(() => {
-    const str = localStorage.getItem('authUser');
-    return str ? JSON.parse(str) : null;
-  }, []);
+  // 1. Resolve Authenticated Distributor
+  const authUser = currentUser;
+
+  const matchedDistributor = useMemo(() => {
+    if (!authUser) return undefined;
+    const linkedCode = String(authUser.linkedDistributorCode || (authUser as any).distributorCode || authUser.employeeCode || '').toLowerCase();
+    return distributorsMaster.find((d: any) =>
+      (linkedCode && (String(d.code || '').toLowerCase() === linkedCode || String(d.id || '').toLowerCase() === linkedCode)) ||
+      (authUser.email && String(d.emailAddress || '').toLowerCase() === authUser.email.toLowerCase()) ||
+      (authUser.mobile && d.mobileNumber && d.mobileNumber === authUser.mobile) ||
+      (authUser.fullName && String(d.name || '').toLowerCase() === authUser.fullName.toLowerCase())
+    );
+  }, [authUser, distributorsMaster]);
 
   const loggedInDistributorCode = useMemo(() => {
-    const role = localStorage.getItem('activeRole') || authUser?.role || '';
-    if (role === 'SUPER_ADMIN') {
+    const role = localStorage.getItem('activeRole') || (authUser as any)?.role || '';
+    if (['SUPER_ADMIN', 'COMPANY_ADMIN', 'ADMIN'].includes(role)) {
       return '';
     }
-    let code = authUser?.linkedDistributorCode || authUser?.distributorCode || '';
-    if (!code && (authUser?.email === 'distributor@pharmaerp.com' || authUser?.fullName === 'Amit Kumar')) {
+    if (matchedDistributor?.code) return matchedDistributor.code;
+    const code = authUser?.linkedDistributorCode || (authUser as any)?.distributorCode || authUser?.employeeCode || '';
+    if (!code && authUser?.email === 'distributor@pharmaerp.com') {
       return 'DIST-001';
     }
     return code;
-  }, [authUser]);
+  }, [authUser, matchedDistributor]);
 
   // 3. Resolve Distributor Details from Distributor Master
   const loggedInDistributor = useMemo(() => {
-    if (!loggedInDistributorCode) return null;
+    if (matchedDistributor) return matchedDistributor;
+    if (!loggedInDistributorCode) {
+      return authUser?.fullName ? { name: authUser.fullName, code: '' } as any : null;
+    }
     const rawMaster = localStorage.getItem('pharma_erp_distributor_master') || localStorage.getItem('pharma_erp_distributors') || '[]';
     try {
       const distributors = JSON.parse(rawMaster);
-      return distributors.find((d: any) => 
-        d.code === loggedInDistributorCode || 
-        d.distributorCode === loggedInDistributorCode || 
-        d.id === loggedInDistributorCode
-      ) || null;
+      return distributors.find((d: any) =>
+        String(d.code || '').toLowerCase() === loggedInDistributorCode.toLowerCase() ||
+        String(d.distributorCode || '').toLowerCase() === loggedInDistributorCode.toLowerCase() ||
+        String(d.id || '').toLowerCase() === loggedInDistributorCode.toLowerCase()
+      ) || { name: authUser?.fullName || '', code: loggedInDistributorCode };
     } catch (e) {
-      return null;
+      return { name: authUser?.fullName || '', code: loggedInDistributorCode };
     }
-  }, [loggedInDistributorCode]);
+  }, [loggedInDistributorCode, matchedDistributor, authUser]);
 
   // 4. Resolve Retailer Master Details Helper
-  const getRetailerDetails = (retailerCode: string) => {
+  const getRetailerDetails = (retailerCode: string, retailerId?: string) => {
+    const masterMatch = retailersMaster.find((r: any) =>
+      (retailerCode && String(r.code || '').toLowerCase() === retailerCode.toLowerCase()) ||
+      (retailerId && String(r.id) === String(retailerId))
+    );
+    if (masterMatch) {
+      return {
+        name: masterMatch.name || '',
+        code: masterMatch.code || '',
+        gstNumber: masterMatch.gstNumber || '',
+        mobileNumber: masterMatch.mobileNumber || '',
+        address: masterMatch.address || '',
+        creditLimit: masterMatch.creditLimit !== undefined && masterMatch.creditLimit !== null ? Number(masterMatch.creditLimit) : null,
+        outstandingBalance: masterMatch.outstandingBalance !== undefined && masterMatch.outstandingBalance !== null ? Number(masterMatch.outstandingBalance) : null,
+        assignedDistributors: masterMatch.assignedDistributors || []
+      };
+    }
     const rawRetailers = localStorage.getItem('pharma_erp_retailer_master') || '[]';
     try {
       const retailers = JSON.parse(rawRetailers);
-      const retailer = retailers.find((r: any) => r.code === retailerCode);
+      const retailer = retailers.find((r: any) =>
+        (retailerCode && r.code === retailerCode) || (retailerId && String(r.id) === String(retailerId))
+      );
       if (retailer) {
         return {
           name: retailer.name || '',
@@ -268,9 +306,8 @@ export default function RetailerOrders() {
               amount: oi.amount
             })) : [];
 
-            const isArunOrder = item.orderNumber.startsWith('RET-ORD-') || 
-                                item.retailer?.code === 'RET-001' || 
-                                (item.retailer?.name && item.retailer.name.toLowerCase().includes('arun'));
+            const isArunOrder = item.retailer?.code === 'RET-001' || 
+                                Boolean(item.retailer?.name && item.retailer.name.toLowerCase().includes('arun patel'));
 
             const pricing = calculateOrderPricing(items);
             const gstInclusiveTotal = resolveGstInclusiveOrderTotal(items, item.totalAmount);
@@ -286,16 +323,18 @@ export default function RetailerOrders() {
               id: String(item.id),
               orderNo: item.orderNumber,
               retailerId: item.retailerId ? String(item.retailerId) : (isArunOrder ? '25' : ''),
-              retailerName: isArunOrder ? 'Arun Patel' : (item.retailer?.name || (item.retailer?.code === 'RET-001' ? 'Arun Patel' : 'Retailer')),
-              retailerCode: isArunOrder ? 'RET-001' : (item.retailer?.code || (item.retailer?.name?.includes('Arun') ? 'RET-001' : '')),
-              mobileNumber: isArunOrder ? (item.retailer?.mobile || '9876543210') : (item.retailer?.mobile || ''),
-              address: isArunOrder ? (item.retailer?.address || '123 Health Ave, Bangalore, 560001') : (item.retailer?.address || ''),
+              retailerName: item.retailer?.name || (isArunOrder ? 'Arun Patel' : 'Retailer'),
+              retailerCode: item.retailer?.code || (isArunOrder ? 'RET-001' : ''),
+              mobileNumber: item.retailer?.mobile || (isArunOrder ? '9876543210' : ''),
+              address: item.retailer?.address || item.deliveryAddress || (isArunOrder ? '123 Health Ave, Bangalore, 560001' : ''),
               date: formattedDate,
               paymentStatus: uiPaymentStatus,
               status: orderStatus,
               items: items,
-              distributorCode: isArunOrder ? 'DIST-001' : (item.stockist?.code || ''),
-              distributorId: isArunOrder ? 'DIST-001' : String(item.stockistId || ''),
+              distributorCode: item.stockist?.code || (isArunOrder ? 'DIST-001' : ''),
+              distributorName: item.stockist?.name || '',
+              distributorId: String(item.stockistId || (isArunOrder ? 'DIST-001' : '')),
+              fromApi: true,
               netAmount: gstInclusiveTotal,
               grossAmount: pricing.grossAmount > 0 ? pricing.grossAmount : (item.totalAmount || 0),
               amount: gstInclusiveTotal
@@ -316,6 +355,15 @@ export default function RetailerOrders() {
     };
 
     fetchApiOrders();
+    authService.refreshCurrentUser().then(refreshed => {
+      if (refreshed) setCurrentUser(refreshed);
+    }).catch(() => {});
+    distributorMasterService.load().then(dists => {
+      if (Array.isArray(dists)) setDistributorsMaster(dists);
+    }).catch(() => {});
+    retailerMasterService.fetchFromApi().then(rets => {
+      if (Array.isArray(rets)) setRetailersMaster(rets);
+    }).catch(() => {});
   }, []);
 
   const [search, setSearch] = useState('');
@@ -397,7 +445,7 @@ export default function RetailerOrders() {
     
     const ordSeq = String(order.orderNo || order.id).replace(/[^0-9]/g, '').slice(-6) || String(order.id);
     const dispatchNo = `INV-OUT-${ordSeq}`;
-    const effectiveDistCode = order.distributorCode || loggedInDistributorCode || 'DIST-001';
+    const effectiveDistCode = order.distributorCode || loggedInDistributorCode || '';
 
     const gstInvoice = {
       id: order.id,
@@ -408,7 +456,7 @@ export default function RetailerOrders() {
       retailerId: order.retailerId ? String(order.retailerId) : (order.retailerCode === 'RET-001' ? '25' : undefined),
       retailerCode: order.retailerCode,
       customerName: order.retailerName,
-      distributorName: loggedInDistributor?.name || 'Metro Pharma Distributors',
+      distributorName: loggedInDistributor?.name || authUser?.fullName || 'Distributor',
       distributorCode: effectiveDistCode,
       date: invoiceDate,
       dueDate: dueDate,
@@ -546,36 +594,48 @@ export default function RetailerOrders() {
   const visibleOrders = useMemo(() => {
     if (activeRole !== ROLE_DISTRIBUTOR) return [];
 
-    return orders.filter(item => {
-      const retailer = getRetailerDetails(item.retailerCode);
-      
-      const isDemoDistributor = loggedInDistributorCode === 'DIST-001';
-      const isDemoRetailer = item.retailerCode === 'RET-001' || 
-                             (item.retailerName && item.retailerName.toLowerCase().includes('arun')) ||
-                             ((item as any).retailer && (item as any).retailer.toLowerCase().includes('arun')) ||
-                             item.orderNo.startsWith('RET-ORD-');
+    const distCodeLower = String(loggedInDistributorCode || '').trim().toLowerCase();
+    const distNameLower = String(loggedInDistributor?.name || authUser?.fullName || '').trim().toLowerCase();
 
-      // 1. Explicitly match demo pair: Amit Kumar (DIST-001) <-> Arun Patel (RET-001)
+    return orders.filter(item => {
+      const retailer = getRetailerDetails(item.retailerCode, item.retailerId);
+
+      const isDemoDistributor = distCodeLower === 'dist-001';
+      const isDemoRetailer = item.retailerCode === 'RET-001' ||
+                             Boolean(item.retailerName && item.retailerName.toLowerCase().includes('arun patel'));
+
+      // 1. Demo pair match
       const isDemoPairMatch = isDemoDistributor && isDemoRetailer;
 
-      // 2. Direct code or ID match
-      const explicitlyBelongs = item.distributorCode === loggedInDistributorCode || 
-                                item.distributorId === loggedInDistributorCode;
+      // 2. Case-insensitive distributor code, name, or ID match
+      const itemDistCode = String(item.distributorCode || '').trim().toLowerCase();
+      const itemDistName = String(item.distributorName || '').trim().toLowerCase();
+      const itemDistId = String(item.distributorId || '').trim().toLowerCase();
+      const explicitlyBelongs =
+        (distCodeLower && (itemDistCode === distCodeLower || itemDistId === distCodeLower)) ||
+        (distNameLower && itemDistName === distNameLower);
 
-      // 3. Match from retailer's assigned distributors (from Retailer Master creation)
+      // 3. Match from retailer's assigned distributors (Retailer Master)
       let isLinked = false;
       if (Array.isArray(retailer.assignedDistributors)) {
-        isLinked = retailer.assignedDistributors.some((d: any) => 
-          d === loggedInDistributorCode ||
-          (d && (d.code === loggedInDistributorCode || 
-                 d.distributorCode === loggedInDistributorCode || 
-                 d.id === loggedInDistributorCode))
-        );
+        isLinked = retailer.assignedDistributors.some((d: any) => {
+          if (!d) return false;
+          if (typeof d === 'string') {
+            return (distCodeLower && d.toLowerCase() === distCodeLower) || (distNameLower && d.toLowerCase() === distNameLower);
+          }
+          const c = String(d.code || d.distributorCode || d.id || '').toLowerCase();
+          const n = String(d.name || '').toLowerCase();
+          return (distCodeLower && c === distCodeLower) || (distNameLower && n === distNameLower);
+        });
       } else if (typeof retailer.assignedDistributors === 'string') {
-         isLinked = retailer.assignedDistributors === loggedInDistributorCode;
+        isLinked = Boolean(distCodeLower && String(retailer.assignedDistributors).toLowerCase() === distCodeLower);
       }
 
-      if (!isDemoPairMatch && !explicitlyBelongs && !isLinked) return false;
+      // 4. Backend /api/retailer-orders already scopes returned orders strictly to the logged-in Distributor's Stockist.
+      //    If the item came from the API without a conflicting distributor code, trust backend scoping.
+      const backendScopedFallback = Boolean(item.fromApi && (!itemDistCode || !distCodeLower));
+
+      if (!isDemoPairMatch && !explicitlyBelongs && !isLinked && !backendScopedFallback) return false;
 
       const matchSearch = item.orderNo.toLowerCase().includes(search.toLowerCase()) || 
                           (item.retailerName && item.retailerName.toLowerCase().includes(search.toLowerCase())) ||
@@ -584,7 +644,7 @@ export default function RetailerOrders() {
       const matchStatus = statusFilter ? currentStatus === statusFilter : true;
       return matchSearch && matchStatus;
     });
-  }, [orders, search, statusFilter, activeRole, loggedInDistributorCode]);
+  }, [orders, search, statusFilter, activeRole, loggedInDistributorCode, loggedInDistributor, authUser, retailersMaster]);
 
   // --- Exports ---
   const getFormattedDate = () => {
