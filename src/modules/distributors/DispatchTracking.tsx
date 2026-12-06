@@ -340,9 +340,14 @@ export default function DispatchTracking() {
           .map((d: any) => d.orderNo)
       );
 
-      const hasGeneratedInvoiceForOrder = (ordId: string, ordNo: string) => {
+      const hasGeneratedInvoiceForOrder = (_ordId: string, ordNo: string) => {
+        if (!ordNo) return false;
         return (
-          currentBillingInvoices.some((inv: any) => String(inv.id) === String(ordId) || (inv as any).orderNo === ordNo) ||
+          currentBillingInvoices.some((inv: any) =>
+            inv.invoiceType !== 'DISTRIBUTOR' &&
+            !String(inv.invoiceNo || '').startsWith('DIST-INV-') &&
+            inv.orderNo === ordNo
+          ) ||
           currentSalesInvoices.some((inv: any) => inv.orderNo === ordNo)
         );
       };
@@ -357,9 +362,8 @@ export default function DispatchTracking() {
         })
         .map((item: any) => {
           const isArunOrder =
-            String(item.orderNumber || '').startsWith('RET-ORD-') ||
             item.retailer?.code === 'RET-001' ||
-            (item.retailer?.name && item.retailer.name.toLowerCase().includes('arun'));
+            Boolean(item.retailer?.name && item.retailer.name.toLowerCase().includes('arun patel'));
 
           let effectiveStatus = mapOrderStatus(item.status);
           if (dispatchedOrderNos.has(item.orderNumber) && ['Approved', 'Invoice Generated'].includes(effectiveStatus)) {
@@ -387,10 +391,12 @@ export default function DispatchTracking() {
             updatedAt: item.createdAt || item.orderDate || new Date().toISOString().split('T')[0],
             status: effectiveStatus,
             paymentStatus: mappedPaymentStatus,
-            retailerName: isArunOrder ? 'Arun Patel' : (item.retailer?.name || 'Retailer'),
-            retailerCode: isArunOrder ? 'RET-001' : (item.retailer?.code || ''),
+            retailerName: item.retailer?.name || (isArunOrder ? 'Arun Patel' : 'Retailer'),
+            retailerCode: item.retailer?.code || (isArunOrder ? 'RET-001' : ''),
             distributorCode: item.stockist?.code || (isArunOrder ? 'DIST-001' : ''),
+            distributorName: item.stockist?.name || '',
             distributorId: item.stockistId ? String(item.stockistId) : (isArunOrder ? 'DIST-001' : ''),
+            fromApi: true,
             totalAmount: resolveGstInclusiveOrderTotal(item.orderItems || [], item.totalAmount),
             items: Array.isArray(item.orderItems)
               ? item.orderItems.map((oi: any, idx: number) => ({
@@ -806,19 +812,31 @@ export default function DispatchTracking() {
         .filter((d: any) => d.dispatchStatus !== 'Cancelled' && d.orderNo)
         .map((d: any) => d.orderNo)
     );
+    const distCodeLower = String(loggedInDistributor.code || '').trim().toLowerCase();
+    const distNameLower = String(loggedInDistributor.name || '').trim().toLowerCase();
+
     return retailerOrders
       .filter((order) => {
         if (dispatchedOrderNos.has(order.orderId)) return false;
         const hasInvoice =
-          billingInvoices.some((inv: any) => String(inv.id) === String(order.id) || (inv as any).orderNo === order.orderId) ||
+          billingInvoices.some((inv: any) =>
+            inv.invoiceType !== 'DISTRIBUTOR' &&
+            !String(inv.invoiceNo || '').startsWith('DIST-INV-') &&
+            inv.orderNo && order.orderId && inv.orderNo === order.orderId
+          ) ||
           salesInvoices.some((inv: any) => inv.orderNo === order.orderId);
         if (hasInvoice) return false;
+        const ordDistCode = String(order.distributorCode || '').trim().toLowerCase();
+        const ordDistName = String(order.distributorName || '').trim().toLowerCase();
+        const ordDistId = String(order.distributorId || '').trim().toLowerCase();
         const distMatches =
           isSuperAdmin ||
-          !loggedInDistributor.code ||
-          !order.distributorCode ||
-          order.distributorCode === loggedInDistributor.code ||
-          order.distributorId === loggedInDistributor.code;
+          order.fromApi ||
+          !distCodeLower ||
+          !ordDistCode ||
+          ordDistCode === distCodeLower ||
+          ordDistId === distCodeLower ||
+          (distNameLower && ordDistName === distNameLower);
         return distMatches && order.status === 'Approved';
       })
       .filter((order) => {

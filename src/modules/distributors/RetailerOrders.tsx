@@ -204,7 +204,11 @@ export default function RetailerOrders() {
     }
 
     const invoices = billingService.getInvoices();
-    const invoice = invoices.find(inv => inv.id === order.id);
+    const invoice = invoices.find(inv =>
+      inv.invoiceType !== 'DISTRIBUTOR' &&
+      !String(inv.invoiceNo || '').startsWith('DIST-INV-') &&
+      inv.orderNo && order.orderNo && inv.orderNo === order.orderNo
+    );
 
     if (invoice) {
       const trackingStr = localStorage.getItem('pharma_erp_dispatch_tracking');
@@ -292,11 +296,11 @@ export default function RetailerOrders() {
             
             let orderStatus: OrderStatus = 'Pending Approval';
             const rawStatus = (item.status || '').toUpperCase();
-            if (rawStatus === 'APPROVED') orderStatus = 'Approved';
+            if (rawStatus === 'APPROVED' || rawStatus === 'PROCESSING' || rawStatus === 'PARTIALLY_PAID' || rawStatus === 'PARTIALLY_FULFILLED') orderStatus = 'Approved';
             else if (rawStatus === 'REJECTED') orderStatus = 'Rejected';
             else if (rawStatus === 'INVOICE GENERATED' || rawStatus === 'INVOICED') orderStatus = 'Invoice Generated';
             else if (rawStatus === 'DISPATCHED') orderStatus = 'Dispatched';
-            else if (rawStatus === 'DELIVERED') orderStatus = 'Delivered';
+            else if (rawStatus === 'DELIVERED' || rawStatus === 'FULFILLED' || rawStatus === 'COMPLETED') orderStatus = 'Delivered';
 
             const items: OrderItem[] = Array.isArray(item.orderItems) ? item.orderItems.map(oi => ({
               productCode: oi.product?.code || String(oi.productId),
@@ -632,8 +636,7 @@ export default function RetailerOrders() {
       }
 
       // 4. Backend /api/retailer-orders already scopes returned orders strictly to the logged-in Distributor's Stockist.
-      //    If the item came from the API without a conflicting distributor code, trust backend scoping.
-      const backendScopedFallback = Boolean(item.fromApi && (!itemDistCode || !distCodeLower));
+      const backendScopedFallback = Boolean(item.fromApi);
 
       if (!isDemoPairMatch && !explicitlyBelongs && !isLinked && !backendScopedFallback) return false;
 

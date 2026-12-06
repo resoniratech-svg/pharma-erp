@@ -82,40 +82,42 @@ export default function ProductCatalog() {
         setIsLoading(true);
 
         // 1. Resolve assigned distributors for this retailer from backend
-        const user = authService.getCurrentUser();
+        const refreshedUser = await authService.refreshCurrentUser().catch(() => null);
+        const user = refreshedUser || authService.getCurrentUser();
         let resolvedDistributors: { code: string; name: string }[] = [];
-        
+
         const userEmail = String(user?.email || '').trim().toLowerCase();
         const userName = String(user?.fullName || (user as any)?.name || '').trim().toLowerCase();
-        const isDemoArun = userEmail === 'retailer@pharmaerp.com' || userName.includes('arun');
+        const userCode = String((user as any)?.linkedRetailerCode || user?.employeeCode || '').trim().toLowerCase();
+        const isDemoArun = userEmail === 'retailer@pharmaerp.com' || userCode === 'ret-001' || userName.includes('arun patel');
 
-        if (isDemoArun) {
-          resolvedDistributors = [{ code: 'DIST-001', name: 'Metro Pharma Distributors' }];
-        } else if (user) {
+        if (user) {
           try {
             const retailerMasterList = await retailerMasterService.fetchFromApi();
-            const retailerRecord = retailerMasterList.find(r => 
-              r.id === user.id || 
-              r.code === user.id ||
-              r.code === user.employeeCode ||
-              (user as any).linkedRetailerCode === r.code ||
-              r.emailAddress === user.email ||
-              r.name.toLowerCase() === user.fullName.toLowerCase()
+            const retailerRecord = retailerMasterList.find((r: any) =>
+              (userCode && String(r.code || '').trim().toLowerCase() === userCode) ||
+              (userEmail && String(r.emailAddress || '').trim().toLowerCase() === userEmail) ||
+              (userName && String(r.name || '').trim().toLowerCase() === userName) ||
+              (user.id && String(r.id) === String(user.id))
             );
-            
+
             if (retailerRecord && Array.isArray(retailerRecord.assignedDistributors) && retailerRecord.assignedDistributors.length > 0) {
               resolvedDistributors = retailerRecord.assignedDistributors.map((d: any) => {
                 if (typeof d === 'string') return { code: d, name: d };
-                return { code: d.code || d.id || 'DIST-001', name: d.name || 'Assigned Distributor' };
+                return { code: d.code || d.id || '', name: d.name || 'Assigned Distributor' };
               });
             }
           } catch (e) {
             console.warn("Could not fetch retailer master for catalog:", e);
           }
 
-          if (resolvedDistributors.length === 0) {
-            const distCode = user.linkedDistributorCode || (user as any).distributorCode || 'DIST-001';
-            resolvedDistributors = [{ code: distCode, name: 'Metro Pharma Distributors' }];
+          if (resolvedDistributors.length === 0 && isDemoArun) {
+            resolvedDistributors = [{ code: 'DIST-001', name: 'Metro Pharma Distributors' }];
+          } else if (resolvedDistributors.length === 0) {
+            const distCode = user.linkedDistributorCode || (user as any).distributorCode || '';
+            if (distCode) {
+              resolvedDistributors = [{ code: distCode, name: 'Linked Distributor' }];
+            }
           }
         } else {
           resolvedDistributors = [{ code: 'DIST-001', name: 'Metro Pharma Distributors' }];
