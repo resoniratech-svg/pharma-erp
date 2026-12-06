@@ -99,18 +99,18 @@ export const dashboardService = {
     };
   },
 
-  getMonthlyTargetProgress: (docData: any[] = [], chemData: any[] = [], orderData: any[] = []) => {
+  getMonthlyTargetProgress: (docData: any[] = [], chemData: any[] = [], orderData: any[] = [], assignedSalesTarget = 0) => {
     const docVisits = docData.filter((v: any) => isCurrentMonth(v.visitDate || v.date)).length;
     const chemistVisits = chemData.filter((v: any) => isCurrentMonth(v.visitDate || v.date)).length;
     const orders = orderData.filter((o: any) => isCurrentMonth(o.dateFormatted || o.date || o.orderDate));
     const salesAchieved = orders.reduce((sum: number, item: any) => sum + (parseFloat(item.totalAmount) || 0), 0);
 
-    const SALES_TARGET = 50000;
+    const SALES_TARGET = assignedSalesTarget > 0 ? assignedSalesTarget : 50000;
     const DOCS_TARGET = 30;
     const CHEMISTS_TARGET = 20;
 
     return {
-      sales: { achieved: salesAchieved, target: SALES_TARGET, percent: Math.min(Math.round((salesAchieved / SALES_TARGET) * 100), 100) },
+      sales: { achieved: salesAchieved, target: SALES_TARGET, percent: SALES_TARGET > 0 ? Math.min(Math.round((salesAchieved / SALES_TARGET) * 100), 100) : 0 },
       docs: { achieved: docVisits, target: DOCS_TARGET, percent: Math.min(Math.round((docVisits / DOCS_TARGET) * 100), 100) },
       chemists: { achieved: chemistVisits, target: CHEMISTS_TARGET, percent: Math.min(Math.round((chemistVisits / CHEMISTS_TARGET) * 100), 100) }
     };

@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { PageHeader, FilterBar, SearchInput, TableCard, DataTable, SummaryCard, ActionButton, Badge } from './components/shared';
 import { Users, TrendingUp, Download, Eye, Target, ShieldCheck } from 'lucide-react';
 import { exportToCSV } from '../../utils/exportUtils';
 import { Modal } from '../../components/ui/Modal';
+import { nsmService } from '../../services/nsmService';
 
-const MOCK_TEAM_DATA: Array<{
+interface TeamPerfRow {
   empCode: string;
   name: string;
   region: string;
@@ -19,14 +20,13 @@ const MOCK_TEAM_DATA: Array<{
   activeMrs: number;
   topProduct: string;
   lowProduct: string;
-}> = [];
-
-const MONTHLY_TREND: Array<{ month: string; achievement: number }> = [];
+}
 
 export default function TeamPerformance() {
   const [search, setSearch] = useState('');
   const [isViewModalOpen, setIsViewModalOpen] = useState(false);
   const [selectedRsm, setSelectedRsm] = useState<any>(null);
+  const [teamData, setTeamData] = useState<TeamPerfRow[]>([]);
 
   // Filters state
   const [filters, setFilters] = useState({
@@ -38,10 +38,21 @@ export default function TeamPerformance() {
     status: 'All'
   });
 
-  const filteredData = MOCK_TEAM_DATA.filter(row => 
-    row.name.toLowerCase().includes(search.toLowerCase()) || 
-    row.empCode.toLowerCase().includes(search.toLowerCase())
-  );
+  useEffect(() => {
+    nsmService.getTeamPerformanceData(filters.financialYear).then((data) => {
+      if (Array.isArray(data)) setTeamData(data);
+    });
+  }, [filters.financialYear]);
+
+  const uniqueRegions = useMemo(() => Array.from(new Set(teamData.map(d => d.region).filter(Boolean))).sort(), [teamData]);
+  const uniqueStates = useMemo(() => Array.from(new Set(teamData.map(d => d.state).filter(Boolean))).sort(), [teamData]);
+
+  const filteredData = teamData.filter(row => {
+    const matchesSearch = row.name.toLowerCase().includes(search.toLowerCase()) || row.empCode.toLowerCase().includes(search.toLowerCase());
+    const matchesRegion = filters.region === 'All' || row.region === filters.region;
+    const matchesState = filters.state === 'All' || row.state.includes(filters.state);
+    return matchesSearch && matchesRegion && matchesState;
+  });
 
   const formatCurrency = (amount: number) => {
     if (amount >= 10000000) return `₹${(amount / 10000000).toFixed(2)} Cr`;
@@ -68,7 +79,7 @@ export default function TeamPerformance() {
   filteredData.forEach(row => {
     totalAsms += row.activeAsms;
     totalMrs += row.activeMrs;
-    const pct = (row.achievement / row.target) * 100;
+    const pct = row.target > 0 ? (row.achievement / row.target) * 100 : 0;
     if (pct > highestPct) {
       highestPct = pct;
       topRsmName = row.name;
@@ -103,7 +114,7 @@ export default function TeamPerformance() {
       key: 'achievementPct', 
       label: 'Achv %',
       render: (row: any) => {
-        const pct = (row.achievement / row.target) * 100;
+        const pct = row.target > 0 ? (row.achievement / row.target) * 100 : 0;
         return <span className="font-medium text-slate-700">{pct.toFixed(1)}%</span>;
       }
     },
@@ -114,7 +125,7 @@ export default function TeamPerformance() {
       key: 'status', 
       label: 'Status',
       render: (row: any) => {
-        const pct = (row.achievement / row.target) * 100;
+        const pct = row.target > 0 ? (row.achievement / row.target) * 100 : 0;
         const status = calculateStatus(pct);
         return <Badge variant={status.color as any}>{status.label}</Badge>;
       }
@@ -160,10 +171,7 @@ export default function TeamPerformance() {
             onChange={(e) => setFilters({...filters, region: e.target.value})}
           >
             <option value="All">All Regions</option>
-            <option value="North">North India</option>
-            <option value="South">South India</option>
-            <option value="West">West India</option>
-            <option value="East">East India</option>
+            {uniqueRegions.map(r => <option key={r} value={r}>{r}</option>)}
           </select>
           
           <select 
@@ -172,8 +180,7 @@ export default function TeamPerformance() {
             onChange={(e) => setFilters({...filters, state: e.target.value})}
           >
             <option value="All">All States</option>
-            <option value="Maharashtra">Maharashtra</option>
-            <option value="Karnataka">Karnataka</option>
+            {uniqueStates.map(s => <option key={s} value={s}>{s}</option>)}
           </select>
 
           <div className="flex-1 min-w-[200px]">

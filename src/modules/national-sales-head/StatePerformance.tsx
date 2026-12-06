@@ -1,14 +1,15 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { PageHeader, FilterBar, SearchInput, TableCard, DataTable, SummaryCard, ActionButton, Badge } from './components/shared';
 import { MapPin, TrendingUp, Download, Eye, Target, Users, Calendar, Activity } from 'lucide-react';
 import { exportToCSV } from '../../utils/exportUtils';
 import { Modal } from '../../components/ui/Modal';
+import { nsmService } from '../../services/nsmService';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, Legend, ResponsiveContainer,
   LineChart, Line, Cell
 } from 'recharts';
 
-const MOCK_STATE_DATA: Array<{
+interface StatePerfRow {
   id: string;
   state: string;
   rsm: string;
@@ -25,14 +26,14 @@ const MOCK_STATE_DATA: Array<{
   lowProduct: string;
   topDistrict: string;
   lowDistrict: string;
-}> = [];
-
-const MONTHLY_TREND: Array<{ month: string; sales: number }> = [];
+}
 
 export default function StatePerformance() {
   const [search, setSearch] = useState('');
   const [isViewModalOpen, setIsViewModalOpen] = useState(false);
   const [selectedState, setSelectedState] = useState<any>(null);
+  const [stateData, setStateData] = useState<StatePerfRow[]>([]);
+  const [monthlyTrend, setMonthlyTrend] = useState<Array<{ month: string; sales: number }>>([]);
 
   // Filters state
   const [filters, setFilters] = useState({
@@ -44,12 +45,26 @@ export default function StatePerformance() {
     rsm: 'All'
   });
 
-  // Extract unique lists for dynamic dropdowns based on existing data
-  const uniqueStates = useMemo(() => Array.from(new Set(MOCK_STATE_DATA.map(d => d.state))).sort(), []);
-  const uniqueRSMs = useMemo(() => Array.from(new Set(MOCK_STATE_DATA.map(d => d.rsm))).sort(), []);
-  const uniqueRegions = useMemo(() => Array.from(new Set(MOCK_STATE_DATA.map(d => d.region))).sort(), []);
+  useEffect(() => {
+    Promise.allSettled([
+      nsmService.getStatePerformance(filters.financialYear),
+      nsmService.getDashboardKPIs(filters.financialYear),
+    ]).then(([stRes, kpiRes]) => {
+      if (stRes.status === 'fulfilled' && Array.isArray(stRes.value)) {
+        setStateData(stRes.value);
+      }
+      if (kpiRes.status === 'fulfilled' && Array.isArray(kpiRes.value?.monthlyData)) {
+        setMonthlyTrend(kpiRes.value.monthlyData.map((m: any) => ({ month: m.name, sales: Number(m.sales || 0) })));
+      }
+    });
+  }, [filters.financialYear]);
 
-  const filteredData = MOCK_STATE_DATA.filter(row => {
+  // Extract unique lists for dynamic dropdowns based on existing data
+  const uniqueStates = useMemo(() => Array.from(new Set(stateData.map(d => d.state))).sort(), [stateData]);
+  const uniqueRSMs = useMemo(() => Array.from(new Set(stateData.map(d => d.rsm))).sort(), [stateData]);
+  const uniqueRegions = useMemo(() => Array.from(new Set(stateData.map(d => d.region))).sort(), [stateData]);
+
+  const filteredData = stateData.filter(row => {
     const matchesSearch = row.state.toLowerCase().includes(search.toLowerCase()) || row.rsm.toLowerCase().includes(search.toLowerCase());
     const matchesRegion = filters.region === 'All' || row.region === filters.region;
     const matchesState = filters.state === 'All' || row.state === filters.state;
@@ -79,7 +94,7 @@ export default function StatePerformance() {
   let totalAttendance = 0;
 
   filteredData.forEach(row => {
-    const pct = (row.achievement / row.target) * 100;
+    const pct = row.target > 0 ? (row.achievement / row.target) * 100 : 0;
     if (pct > highestPct) {
       highestPct = pct;
       topState = row.state;
@@ -95,7 +110,7 @@ export default function StatePerformance() {
   // Chart Data preparation
   const chartData = filteredData.map(d => ({
     name: d.state,
-    AchievementPct: ((d.achievement / d.target) * 100).toFixed(1)
+    AchievementPct: d.target > 0 ? ((d.achievement / d.target) * 100).toFixed(1) : '0.0'
   }));
 
   const openViewModal = (stateData: any) => {
@@ -120,7 +135,7 @@ export default function StatePerformance() {
       key: 'achievementPct', 
       label: 'Achv %',
       render: (row: any) => {
-        const pct = (row.achievement / row.target) * 100;
+        const pct = row.target > 0 ? (row.achievement / row.target) * 100 : 0;
         return <span className="font-medium text-slate-700">{pct.toFixed(1)}%</span>;
       }
     },
@@ -131,7 +146,7 @@ export default function StatePerformance() {
       key: 'status', 
       label: 'Status',
       render: (row: any) => {
-        const pct = (row.achievement / row.target) * 100;
+        const pct = row.target > 0 ? (row.achievement / row.target) * 100 : 0;
         const status = calculateStatus(pct);
         return <Badge variant={status.color as any}>{status.label}</Badge>;
       }
@@ -290,7 +305,7 @@ export default function StatePerformance() {
           </div>
           <div className="h-72">
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={MONTHLY_TREND} margin={{ top: 5, right: 30, left: 20, bottom: 5 }}>
+              <LineChart data={monthlyTrend} margin={{ top: 5, right: 30, left: 20, bottom: 5 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
                 <XAxis dataKey="month" tick={{fill: '#64748b', fontSize: 12}} axisLine={false} tickLine={false} />
                 <YAxis tickFormatter={(val) => `₹${val/10000000}Cr`} tick={{fill: '#64748b', fontSize: 12}} axisLine={false} tickLine={false} />
@@ -319,8 +334,8 @@ export default function StatePerformance() {
               </div>
               <div className="text-right">
                 <span className="block text-sm font-semibold text-slate-500 mb-1">Performance Status</span>
-                <Badge variant={calculateStatus((selectedState.achievement/selectedState.target)*100).color as any}>
-                  {calculateStatus((selectedState.achievement/selectedState.target)*100).label}
+                <Badge variant={calculateStatus(selectedState.target > 0 ? (selectedState.achievement/selectedState.target)*100 : 0).color as any}>
+                  {calculateStatus(selectedState.target > 0 ? (selectedState.achievement/selectedState.target)*100 : 0).label}
                 </Badge>
               </div>
             </div>

@@ -37,10 +37,6 @@ interface StateSales {
   status: 'High' | 'Medium' | 'Low';
 }
 
-const mockStateSales: any[] = [];
-
-const mockTrendData: Array<{ month: string; target: number; revenue: number }> = [];
-
 export default function AllIndiaSales() {
   const [search, setSearch] = useState('');
   
@@ -72,6 +68,9 @@ export default function AllIndiaSales() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  const stateSalesList: StateSales[] = metrics?.stateSales || [];
+  const trendData = metrics?.monthlyTrend || [];
+
   const columns: Column<StateSales>[] = [
     { key: 'state', label: 'Distributor Name', render: (row) => <span className="font-semibold text-slate-900">{row.state}</span> },
     { key: 'revenue', label: 'Total Revenue', render: (row) => <span className="font-bold text-slate-700">{row.revenue}</span> },
@@ -89,7 +88,7 @@ export default function AllIndiaSales() {
     },
   ];
 
-  const filteredData = mockStateSales.filter((item) => {
+  const filteredData = stateSalesList.filter((item) => {
     let match = true;
     if (search) match = match && item.state.toLowerCase().includes(search.toLowerCase());
     if (stateFilter) match = match && item.state === stateFilter;
@@ -183,8 +182,8 @@ export default function AllIndiaSales() {
     setIsExportOpen(false);
   };
 
-  const topStates = [...mockStateSales].sort((a, b) => b.revenueVal - a.revenueVal).slice(0, 5);
-  const attentionStates = mockStateSales.filter(s => s.status === 'Low' || s.growth.startsWith('-'));
+  const topStates = [...stateSalesList].sort((a, b) => b.revenueVal - a.revenueVal).slice(0, 5);
+  const attentionStates = stateSalesList.filter(s => s.status === 'Low' || s.growth.startsWith('-'));
 
   return (
     <div className="animate-in fade-in duration-500">
@@ -308,7 +307,7 @@ export default function AllIndiaSales() {
         <h3 className="font-bold text-slate-800 mb-6">Revenue vs Target (Cr)</h3>
         <div className="h-72">
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={mockTrendData} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
+            <AreaChart data={trendData} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
               <defs>
                 <linearGradient id="colorRevenue" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor="#8b5cf6" stopOpacity={0.3}/>

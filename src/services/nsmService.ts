@@ -108,7 +108,7 @@ class NSMService {
     return rsms.map(rsm => {
       const rsmAllocs = allocations.filter(a => String(a.allocatedToEmployeeId) === String(rsm.id));
       const totalAllocated = rsmAllocs.reduce((sum, a) => sum + a.targetAmount, 0);
-      const totalAchievement = 0; // Downstream transaction data from MRs
+      const totalAchievement = rsmAllocs.reduce((sum, a) => sum + Number((a as any).achievedAmount || 0), 0);
       return {
         rsmId: rsm.id,
         rsmName: rsm.employeeName,
@@ -118,6 +118,20 @@ class NSMService {
         achievementPercentage: totalAllocated > 0 ? (totalAchievement / totalAllocated) * 100 : 0,
       };
     });
+  }
+
+  async getStatePerformance(financialYear = '2026-27') {
+    const res = await apiRequest<{ success: boolean; data: any[] }>(
+      `/dashboard/nsm/state-performance?financialYear=${encodeURIComponent(financialYear)}`
+    );
+    return res.success && Array.isArray(res.data) ? res.data : [];
+  }
+
+  async getTeamPerformanceData(financialYear = '2026-27') {
+    const res = await apiRequest<{ success: boolean; data: any[] }>(
+      `/dashboard/nsm/team-performance?financialYear=${encodeURIComponent(financialYear)}`
+    );
+    return res.success && Array.isArray(res.data) ? res.data : [];
   }
 }
 

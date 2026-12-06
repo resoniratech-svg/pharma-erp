@@ -34,29 +34,17 @@ export default function Dashboard() {
         stateCoverage: data.stateCoverage || 0,
         pendingApprovals: data.pendingApprovals || 0,
       });
-      if (data.monthlyData && data.monthlyData.length > 0) {
+      if (Array.isArray(data.monthlyData) && data.monthlyData.length > 0) {
         setMonthlyTrend(data.monthlyData);
       } else {
-        setMonthlyTrend([
-          { name: 'Apr', sales: 0, target: data.nationalTarget / 12 || 12500000 },
-          { name: 'May', sales: 0, target: data.nationalTarget / 12 || 12500000 },
-          { name: 'Jun', sales: 0, target: data.nationalTarget / 12 || 12500000 },
-          { name: 'Jul', sales: 0, target: data.nationalTarget / 12 || 12500000 },
-          { name: 'Aug', sales: 0, target: data.nationalTarget / 12 || 12500000 },
-          { name: 'Sep', sales: 0, target: data.nationalTarget / 12 || 12500000 },
-        ]);
+        setMonthlyTrend([]);
       }
-      if (data.productData && data.productData.length > 0) {
-        setProductTrend(data.productData);
-      } else {
-        setProductTrend([
-          { name: 'Aspirin 500mg', revenue: 0 },
-          { name: 'Amoxicillin 250mg', revenue: 0 },
-          { name: 'Ibuprofen 400mg', revenue: 0 },
-          { name: 'Paracetamol 500mg', revenue: 0 },
-          { name: 'Cetirizine 10mg', revenue: 0 },
-        ]);
-      }
+      const rawProducts = Array.isArray(data.productData) && data.productData.length > 0
+        ? data.productData
+        : Array.isArray(data.topProducts) && data.topProducts.length > 0
+          ? data.topProducts.map((p: any) => ({ name: p.name, revenue: Number(p.totalSales ?? p.revenue ?? 0) }))
+          : [];
+      setProductTrend(rawProducts);
     } catch (e) {
       console.warn("Failed to load NSM dashboard data:", e);
     } finally {

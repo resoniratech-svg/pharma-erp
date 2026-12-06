@@ -41,6 +41,7 @@ export interface DashboardMetrics {
 
   // Dynamic Lists
   stateSales: any[];
+  monthlyTrend: { month: string; target: number; revenue: number }[];
   productProfitability: any[];
   liveStockItems: any[];
   pendingPayments: any[];
@@ -56,30 +57,31 @@ export const superAdminDashboardService = {
     let dispatches: any[] = [];
     let challans: any[] = [];
     let distributors: any[] = [];
+    let deadStockItems: any[] = [];
+    let exportStats: any = null;
+    let exportOrders: any[] = [];
 
-    try {
-      invoices = await billingService.loadInvoices();
-    } catch (e) {}
+    const [invRes, prodRes, whRes, dispRes, chRes, distRes, deadRes, expStatsRes, expOrdersRes] = await Promise.allSettled([
+      billingService.loadInvoices(),
+      productService.loadProducts(),
+      warehouseService.loadWarehouses(),
+      transportChallanService.loadDispatches(),
+      transportChallanService.loadChallans(),
+      distributorMasterService.fetchFromApi(),
+      apiRequest<any>('/alerts/dead-stock'),
+      apiRequest<any>('/exports/dashboard-stats'),
+      apiRequest<any>('/exports/orders'),
+    ]);
 
-    try {
-      products = await productService.loadProducts();
-    } catch (e) {}
-
-    try {
-      warehouses = await warehouseService.loadWarehouses();
-    } catch (e) {}
-
-    try {
-      dispatches = await transportChallanService.loadDispatches();
-    } catch (e) {}
-
-    try {
-      challans = await transportChallanService.loadChallans();
-    } catch (e) {}
-
-    try {
-      distributors = await distributorMasterService.fetchFromApi();
-    } catch (e) {}
+    if (invRes.status === 'fulfilled' && Array.isArray(invRes.value)) invoices = invRes.value;
+    if (prodRes.status === 'fulfilled' && Array.isArray(prodRes.value)) products = prodRes.value;
+    if (whRes.status === 'fulfilled' && Array.isArray(whRes.value)) warehouses = whRes.value;
+    if (dispRes.status === 'fulfilled' && Array.isArray(dispRes.value)) dispatches = dispRes.value;
+    if (chRes.status === 'fulfilled' && Array.isArray(chRes.value)) challans = chRes.value;
+    if (distRes.status === 'fulfilled' && Array.isArray(distRes.value)) distributors = distRes.value;
+    if (deadRes.status === 'fulfilled' && deadRes.value?.data) deadStockItems = Array.isArray(deadRes.value.data) ? deadRes.value.data : [];
+    if (expStatsRes.status === 'fulfilled' && expStatsRes.value?.data) exportStats = expStatsRes.value.data;
+    if (expOrdersRes.status === 'fulfilled' && expOrdersRes.value?.data) exportOrders = Array.isArray(expOrdersRes.value.data) ? expOrdersRes.value.data : [];
 
     // 1. Sales & Revenue Calculations
     const totalRevenueNum = invoices.reduce((sum, inv) => sum + (Number(inv.grandTotal) || 0), 0);
@@ -90,10 +92,40 @@ export const superAdminDashboardService = {
       .filter(inv => inv.status === 'UNPAID' || inv.status === 'PENDING' || inv.status === 'Unpaid')
       .reduce((sum, inv) => sum + (Number(inv.grandTotal) || 0), 0);
 
+    // Monthly Trend & MoM Growth (last 6 calendar months)
+    const now = new Date();
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const monthlyTrend: { month: string; target: number; revenue: number }[] = [];
+    for (let i = 5; i >= 0; i -= 1) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const m = d.getMonth();
+      const y = d.getFullYear();
+      const monthRev = invoices
+        .filter((inv) => {
+          const dt = inv.invoiceDate ? new Date(inv.invoiceDate) : null;
+          return dt && dt.getMonth() === m && dt.getFullYear() === y;
+        })
+        .reduce((sum, inv) => sum + (Number(inv.grandTotal) || 0), 0);
+      monthlyTrend.push({
+        month: monthNames[m],
+        target: 0,
+        revenue: Number((monthRev / 10000000).toFixed(2)),
+      });
+    }
+    const currMonthRev = monthlyTrend[monthlyTrend.length - 1]?.revenue || 0;
+    const prevMonthRev = monthlyTrend[monthlyTrend.length - 2]?.revenue || 0;
+    const growthPct = prevMonthRev > 0 ? (((currMonthRev - prevMonthRev) / prevMonthRev) * 100).toFixed(1) : '0';
+    const salesGrowthStr = `${Number(growthPct) > 0 ? '+' : ''}${growthPct}%`;
+
     // 2. Stock Metrics Calculations
     const totalStockValNum = products.reduce((sum, p) => sum + ((Number(p.ptr) || 0) * (Number(p.availableQty) || 0)), 0);
     const lowStockCount = products.filter(p => (Number(p.availableQty) || 0) < 20).length;
     const nearExpiryCount = products.filter(p => p.nearExpiry).length;
+    const deadStockValNum = deadStockItems.reduce((sum, item) => {
+      const qty = Number(item.availableQty ?? item.quantity ?? 0);
+      const ptr = Number(item.batch?.product?.ptr ?? item.batch?.product?.mrp ?? item.ptr ?? 0);
+      return sum + qty * ptr;
+    }, 0);
 
     // 3. Dispatch Metrics Calculations
     const totalDispatchesMTD = dispatches.length;
@@ -108,17 +140,17 @@ export const superAdminDashboardService = {
         if (!distributorSalesMap.has(dName)) {
           distributorSalesMap.set(dName, {
             id: dName,
-            state: dName, // Reusing 'state' key for distributor name
+            state: dName,
             revenueVal: 0,
             orders: 0,
-            activeCustomers: 1, // Treat each unique distributor as 1 customer for the group
+            activeCustomers: 1,
             outstandingVal: 0
           });
         }
         const record = distributorSalesMap.get(dName);
         record.revenueVal += (Number(inv.grandTotal) || 0);
         record.orders += 1;
-        if (['UNPAID', 'PENDING', 'Unpaid'].includes(inv.status)) {
+        if (['UNPAID', 'PENDING', 'Unpaid', 'OVERDUE', 'Overdue'].includes(inv.status)) {
           record.outstandingVal += (Number(inv.grandTotal) || 0);
         }
       });
@@ -134,20 +166,32 @@ export const superAdminDashboardService = {
         orders: s.orders,
         activeCustomers: s.activeCustomers,
         outstanding: formatCurrency(s.outstandingVal),
-        growth: '+5.0%', // Historical data not available yet
+        growth: '0%',
         status: idx === 0 ? 'High' : idx < 3 ? 'Medium' : 'Low'
       }));
 
-      const overdueAmountNum = invoices
-        .filter(inv => inv.status === 'OVERDUE' || inv.status === 'Overdue')
-        .reduce((sum, inv) => sum + (Number(inv.grandTotal) || 0), 0);
+      const thirtyDaysAgo = new Date();
+      thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+      const criticalInvoices = invoices.filter(inv => {
+        if (inv.status === 'OVERDUE' || inv.status === 'Overdue') return true;
+        if (['UNPAID', 'PENDING', 'Unpaid'].includes(inv.status) && inv.invoiceDate) {
+          return new Date(inv.invoiceDate) < thirtyDaysAgo;
+        }
+        return false;
+      });
+      const overdueAmountNum = criticalInvoices.reduce((sum, inv) => sum + (Number(inv.grandTotal) || 0), 0);
       const collectionPct = totalRevenueNum > 0 ? Math.round(((totalRevenueNum - outstandingNum) / totalRevenueNum) * 1000) / 10 : 0;
+
+      const exportRevNum = Number(exportStats?.totalRevenue ?? exportOrders.reduce((s, o) => s + (Number(o.totalAmount) || 0), 0));
+      const pendingCustomsCount = exportOrders.filter(o =>
+        o.customsStatus === 'Pending' || o.status === 'Draft' || o.status === 'Processing'
+      ).length;
 
       return {
         totalRevenue: totalRevenueNum,
         totalRevenueStr: `₹ ${(totalRevenueNum / 10000000).toFixed(1)} Cr`,
         totalOrders: totalOrdersNum,
-        salesGrowthStr: '0%',
+        salesGrowthStr,
         activeCustomers: activeCustNum,
         outstandingReceivables: outstandingNum,
         outstandingReceivablesStr: `₹ ${(outstandingNum / 10000000).toFixed(1)} Cr`,
@@ -157,10 +201,10 @@ export const superAdminDashboardService = {
         totalInventoryValueStr: `₹ ${(totalStockValNum / 10000000).toFixed(1)} Cr`,
         lowStockCount,
         nearExpiryCount,
-        deadStockValueStr: '₹ 0.0 Cr',
+        deadStockValueStr: `₹ ${(deadStockValNum / 10000000).toFixed(2)} Cr`,
 
         overdueAmountStr: `₹ ${(overdueAmountNum / 10000000).toFixed(1)} Cr`,
-        criticalCasesCount: 0,
+        criticalCasesCount: criticalInvoices.length,
         collectionEfficiencyStr: `${collectionPct}%`,
 
         totalDispatchesMTD,
@@ -168,17 +212,18 @@ export const superAdminDashboardService = {
         deliveredCount,
         delayedCount,
 
-        totalExportOrders: 0,
-        activeExportShipments: 0,
-        exportRevenueStr: '$ 0',
-        pendingCustomsCount: 0,
+        totalExportOrders: exportOrders.length,
+        activeExportShipments: Number(exportStats?.activeShipments ?? exportOrders.filter(o => o.status === 'Shipped' || o.status === 'In Transit').length),
+        exportRevenueStr: `$ ${Math.round(exportRevNum).toLocaleString('en-IN')}`,
+        pendingCustomsCount,
 
         stateSales: finalStateSales,
+        monthlyTrend,
         productProfitability: [],
         liveStockItems: [],
-      pendingPayments: [],
-      dispatchItems: dispatches,
-      exportOrders: []
-    };
+        pendingPayments: [],
+        dispatchItems: dispatches,
+        exportOrders
+      };
   }
 };

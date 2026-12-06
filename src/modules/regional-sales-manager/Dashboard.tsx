@@ -25,10 +25,7 @@ export default function Dashboard() {
     try {
       setLoading(true);
       const liveKpis = await rsmService.getDashboardKPIs();
-      setKpis({
-        ...liveKpis,
-        pendingActivities: 5
-      } as any);
+      setKpis(liveKpis as any);
     } catch (e) {
       console.warn("Error fetching dashboard KPIs:", e);
     } finally {
@@ -36,13 +33,22 @@ export default function Dashboard() {
     }
   };
 
-  const pendingActivities = [
-    { id: 1, source: 'Attendance', employee: 'Rahul Verma', activity: 'Late Check-in', date: 'Today', status: 'Pending Review', path: '/workspace/regional-sales-manager/attendance' },
-    { id: 2, source: 'Team Visit', employee: 'Vikash Sharma', activity: 'Visit Pending Approval', date: 'Today', status: 'Pending', path: '/workspace/regional-sales-manager/team-visits' },
-    { id: 3, source: 'Attendance', employee: 'Amit Desai', activity: 'Attendance Pending Review', date: 'Today', status: 'Pending', path: '/workspace/regional-sales-manager/attendance' },
-    { id: 4, source: 'Distributor', employee: 'Surat Pharma', activity: 'Outstanding Payment Follow-up', date: 'Today', status: 'Pending', path: '/workspace/regional-sales-manager/distributor-management' },
-    { id: 5, source: 'Distributor', employee: 'Apollo Pharma', activity: 'Outstanding Payment Follow-up', date: 'Yesterday', status: 'Pending', path: '/workspace/regional-sales-manager/distributor-management' },
-  ];
+  const pendingActivities = ((kpis as any).pendingActivities || []).map((item: any) => {
+    const typeLower = String(item.type || '').toLowerCase();
+    let path = '/workspace/regional-sales-manager/team-visits';
+    if (typeLower.includes('leave') || typeLower.includes('attendance')) {
+      path = '/workspace/regional-sales-manager/attendance';
+    }
+    return {
+      id: item.id,
+      source: item.type,
+      employee: item.mr,
+      activity: item.territory || item.type,
+      date: item.date,
+      status: item.status,
+      path,
+    };
+  });
 
   const columns = [
     { key: 'source', label: 'Source', render: (row: any) => <span className="font-medium text-slate-700">{row.source}</span> },
@@ -118,7 +124,7 @@ export default function Dashboard() {
           />
           <SummaryCard 
             title="Pending Activities" 
-            value={(kpis as any).pendingActivities?.toString() || "0"} 
+            value={String((kpis as any).pendingApprovals ?? pendingActivities.length ?? 0)} 
             subtitle="Awaiting your review"
             icon={<AlertCircle className="w-6 h-6" />} 
             colorClass="text-rose-600" 

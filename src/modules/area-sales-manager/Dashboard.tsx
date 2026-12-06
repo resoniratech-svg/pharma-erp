@@ -74,12 +74,14 @@ export default function Dashboard() {
     }
   ];
 
-  const pendingActivitiesData = [
-    { id: '1', source: 'Attendance', employee: 'Rahul Verma', activity: 'Late Check-in', date: 'Today', status: 'Pending' },
-    { id: '2', source: 'Tour Planning', employee: 'Sneha Patel', activity: 'MTP Approval for May', date: 'Today', status: 'Pending Review' },
-    { id: '3', source: 'Attendance', employee: 'Amit Kumar', activity: 'Leave Request (Sick)', date: 'Yesterday', status: 'Pending Approval' },
-    { id: '4', source: 'Target Allocation', employee: 'Vikas Singh', activity: 'Target Acknowledgment', date: '2 Days Ago', status: 'Pending' },
-  ];
+  const pendingActivitiesData = (kpis?.pendingActivities || []).map((item: any) => ({
+    id: item.id,
+    source: item.type?.includes('Tour') ? 'Tour Planning' : item.type?.includes('Leave') ? 'Attendance' : 'Daily Visit',
+    employee: item.mr,
+    activity: `${item.type} (${item.territory || '-'})`,
+    date: item.date,
+    status: item.status,
+  }));
 
   if (!kpis) return null;
 
@@ -93,42 +95,42 @@ export default function Dashboard() {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
         <SummaryCard 
           title="Active MRs" 
-          value={kpis.activeMRCount || '12'} 
+          value={String(kpis.activeMRCount ?? 0)} 
           icon={<Users className="w-6 h-6" />} 
           colorClass="text-indigo-600" 
           bgClass="bg-indigo-50" 
         />
         <SummaryCard 
           title="Assigned Target" 
-          value={`₹${(kpis.assignedTarget / 100000).toFixed(2)} L`} 
+          value={`₹${((kpis.assignedTarget || 0) / 100000).toFixed(2)} L`} 
           icon={<Target className="w-6 h-6" />} 
           colorClass="text-blue-600" 
           bgClass="bg-blue-50" 
         />
         <SummaryCard 
           title="Achieved Target" 
-          value={`₹${(kpis.allocatedTarget / 100000).toFixed(2)} L`} 
+          value={`₹${((kpis.targetAchievement || 0) / 100000).toFixed(2)} L`} 
           icon={<Activity className="w-6 h-6" />} 
           colorClass="text-emerald-600" 
           bgClass="bg-emerald-50" 
         />
         <SummaryCard 
           title="Remaining Target" 
-          value={`₹${(kpis.remainingTarget / 100000).toFixed(2)} L`} 
+          value={`₹${((kpis.remainingTarget || 0) / 100000).toFixed(2)} L`} 
           icon={<Target className="w-6 h-6" />} 
           colorClass="text-amber-600" 
           bgClass="bg-amber-50" 
         />
         <SummaryCard 
           title="Achievement %" 
-          value={`${kpis.assignedTarget ? ((kpis.allocatedTarget / kpis.assignedTarget) * 100).toFixed(1) : 0}%`} 
+          value={`${kpis.assignedTarget ? (((kpis.targetAchievement || 0) / kpis.assignedTarget) * 100).toFixed(1) : 0}%`} 
           icon={<Target className="w-6 h-6" />} 
           colorClass="text-emerald-600" 
           bgClass="bg-emerald-50" 
         />
         <SummaryCard 
           title="Pending Approvals" 
-          value={(kpis.pendingTourPlans || 0) + (kpis.pendingAttendanceExceptions || 0)} 
+          value={String(kpis.pendingApprovals ?? ((kpis.pendingTourPlans || 0) + (kpis.pendingDCRs || 0) + (kpis.pendingAttendanceExceptions || 0)))} 
           icon={<AlertTriangle className="w-6 h-6" />} 
           colorClass="text-rose-600" 
           bgClass="bg-rose-50" 

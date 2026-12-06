@@ -63,14 +63,22 @@ import { inwardStockService } from './services/inwardStockService';
 import { outwardStockService } from './services/outwardStockService';
 import { warehouseTransferService } from './services/warehouseTransferService';
 import { dashboardService } from './services/dashboardService';
+import { orderService } from './services/orderService';
+import { transportChallanService } from './services/transportChallanService';
+import { paymentService } from './services/paymentService';
+import { mrService } from './services/mrService';
+import { attendanceService } from './services/attendanceService';
+import { doctorVisitService } from './services/doctorVisitService';
+import { chemistVisitService } from './services/chemistVisitService';
+import { retailerOrderService } from './services/retailerOrderService';
 
-/* ── Mock Data ───────────────────────────────────────────────────── */
+/* ── Role KPI Templates (values populated from database) ─────────── */
 
 const primaryKpiData = [
   {
     title: 'Total Revenue',
-    value: '₹12.4M',
-    trend: '+14.5%',
+    value: '₹0.0M',
+    trend: 'Billed total',
     isPositive: true,
     icon: TrendingUp,
     iconColor: 'text-emerald-600',
@@ -81,8 +89,8 @@ const primaryKpiData = [
   },
   {
     title: 'Outstanding Receivables',
-    value: '₹3.2M',
-    trend: '-2.4%',
+    value: '₹0.0M',
+    trend: 'Pending collection',
     isPositive: false,
     icon: TrendingDown,
     iconColor: 'text-brand-primary',
@@ -93,8 +101,8 @@ const primaryKpiData = [
   },
   {
     title: 'Active Orders',
-    value: '1,284',
-    trend: '+5.2%',
+    value: '0',
+    trend: 'Live orders',
     isPositive: true,
     icon: ShoppingCart,
     iconColor: 'text-cyan-600',
@@ -105,8 +113,8 @@ const primaryKpiData = [
   },
   {
     title: 'Critical Alerts',
-    value: '12',
-    trend: 'Needs action',
+    value: '0',
+    trend: 'Action needed',
     isPositive: false,
     icon: AlertTriangle,
     iconColor: 'text-rose-600',
@@ -120,8 +128,8 @@ const primaryKpiData = [
 const secondaryKpiData = [
   {
     title: 'Inventory Value',
-    value: '₹45.6M',
-    trend: '+1.2%',
+    value: '₹0.0M',
+    trend: 'Current stock',
     isPositive: true,
     icon: Package,
     iconColor: 'text-blue-600',
@@ -132,8 +140,8 @@ const secondaryKpiData = [
   },
   {
     title: 'Expiring Products',
-    value: '84',
-    trend: '-12%',
+    value: '0',
+    trend: '<= 90 days',
     isPositive: true,
     icon: Clock,
     iconColor: 'text-amber-600',
@@ -144,8 +152,8 @@ const secondaryKpiData = [
   },
   {
     title: 'Pending Dispatches',
-    value: '156',
-    trend: '+8%',
+    value: '0',
+    trend: 'Awaiting dispatch',
     isPositive: false,
     icon: ArrowRight,
     iconColor: 'text-brand-primary',
@@ -156,8 +164,8 @@ const secondaryKpiData = [
   },
   {
     title: 'GST Payable',
-    value: '₹1.8M',
-    trend: 'Due in 5 days',
+    value: '₹0.0M',
+    trend: 'Tax liability',
     isPositive: false,
     icon: FileText,
     iconColor: 'text-pink-600',
@@ -166,69 +174,6 @@ const secondaryKpiData = [
     glowColorIdle: 'rgba(236, 72, 153, 0.22)',
     borderGradient: 'linear-gradient(135deg, #ec4899 0%, #f472b6 50%, #fbcfe8 100%)',
   },
-];
-
-const salesData = [
-  { name: 'Week 1', sales: 4000 },
-  { name: 'Week 2', sales: 3000 },
-  { name: 'Week 3', sales: 5000 },
-  { name: 'Week 4', sales: 4500 },
-  { name: 'Week 5', sales: 6000 },
-  { name: 'Week 6', sales: 5500 },
-];
-
-const inventoryData = [
-  { name: 'Stable', value: 75, color: '#10b981' },
-  { name: 'Low', value: 15, color: '#f59e0b' },
-  { name: 'Critical', value: 10, color: '#ef4444' },
-];
-
-const recentOrders = [
-  { id: 'ORD-8901', client: 'Apollo Hospitals', status: 'Shipped', amount: '₹1,24,000', date: 'Oct 12, 2026' },
-  { id: 'ORD-8902', client: 'Care Pharmacy', status: 'Pending', amount: '₹45,500', date: 'Oct 12, 2026' },
-  { id: 'ORD-8903', client: 'MediPlus Network', status: 'Failed', amount: '₹89,200', date: 'Oct 11, 2026' },
-  { id: 'ORD-8904', client: 'City Clinic', status: 'Shipped', amount: '₹12,400', date: 'Oct 10, 2026' },
-];
-
-
-
-const criticalAlertsData = [
-  { id: 'ALT-001', type: 'Payment Overdue', reference: 'INV-2026-089', priority: 'Critical', date: 'Oct 12, 2026', status: 'Pending' },
-  { id: 'ALT-002', type: 'Stock Depletion', reference: 'SKU-PARA-500', priority: 'High', date: 'Oct 12, 2026', status: 'Pending' },
-  { id: 'ALT-003', type: 'License Expiry', reference: 'DL-MH-2024', priority: 'Critical', date: 'Oct 11, 2026', status: 'In Progress' },
-  { id: 'ALT-004', type: 'Bank Sync Failed', reference: 'HDFC-ACC-109', priority: 'High', date: 'Oct 10, 2026', status: 'Resolved' },
-];
-
-/* ── Distributor Dashboard Data (DIST-001 Metro Pharma Distributors) ── */
-const distributorOrders = [
-  { id: 'ORD-2026-1001', client: 'Retail Pharmacy Hub', status: 'Submitted', amount: '₹9,100', date: '15 Oct 2026' },
-  { id: 'ORD-2026-1002', client: 'City Medical Store', status: 'Draft', amount: '₹4,500', date: '16 Oct 2026' },
-  { id: 'ORD-2026-1005', client: 'Sunrise Health Care', status: 'Fulfilled', amount: '₹12,350', date: '14 Oct 2026' },
-  { id: 'ORD-2026-1006', client: 'Apollo Sub-Depot', status: 'Submitted', amount: '₹7,200', date: '13 Oct 2026' },
-];
-
-const distributorNotifications = [
-  { id: 'N1', icon: CheckCircle2, iconColor: 'text-emerald-600', iconBg: 'bg-emerald-50', message: 'Your order ORD-2026-1001 has been dispatched.', time: '2 hours ago' },
-  { id: 'N2', icon: IndianRupee, iconColor: 'text-brand-primary', iconBg: 'bg-brand-light', message: 'Payment of ₹9,100 received for INV-2026-089.', time: '5 hours ago' },
-  { id: 'N3', icon: FileText, iconColor: 'text-blue-600', iconBg: 'bg-blue-50', message: 'Invoice INV-2026-095 has been generated for your account.', time: '1 day ago' },
-  { id: 'N4', icon: Bell, iconColor: 'text-amber-600', iconBg: 'bg-amber-50', message: 'New scheme available for your account: Monsoon Offer 2026.', time: '2 days ago' },
-  { id: 'N5', icon: AlertTriangle, iconColor: 'text-rose-600', iconBg: 'bg-rose-50', message: 'Low stock alert: Amoxicillin 500mg (PRD-001) is running low.', time: '3 days ago' },
-];
-
-/* ── Retailer Dashboard Data (RET-001 City Medical Store) ── */
-const retailerOrders = [
-  { id: 'ORD-2026-9081', status: 'Shipped', amount: '₹14,200', date: '15 Oct 2026' },
-  { id: 'ORD-2026-9082', status: 'Pending', amount: '₹8,500', date: '16 Oct 2026' },
-  { id: 'ORD-2026-9085', status: 'Delivered', amount: '₹22,150', date: '14 Oct 2026' },
-  { id: 'ORD-2026-9086', status: 'Shipped', amount: '₹11,400', date: '13 Oct 2026' },
-];
-
-const retailerNotifications = [
-  { id: 'R1', icon: Truck, iconColor: 'text-emerald-600', iconBg: 'bg-emerald-50', message: 'Your order ORD-2026-9081 has been dispatched.', time: '1 hour ago' },
-  { id: 'R2', icon: FileText, iconColor: 'text-blue-600', iconBg: 'bg-blue-50', message: 'Invoice INV-2026-550 has been generated.', time: '4 hours ago' },
-  { id: 'R3', icon: IndianRupee, iconColor: 'text-brand-primary', iconBg: 'bg-brand-light', message: 'Payment of ₹14,200 received successfully.', time: '1 day ago' },
-  { id: 'R4', icon: Bell, iconColor: 'text-amber-600', iconBg: 'bg-amber-50', message: 'New promotional scheme available: Winter Wellness.', time: '2 days ago' },
-  { id: 'R5', icon: CheckCircle2, iconColor: 'text-emerald-600', iconBg: 'bg-emerald-50', message: 'Order ORD-2026-9085 delivered successfully.', time: '3 days ago' },
 ];
 
 /* ── Animation Helpers ───────────────────────────────────────────── */
@@ -246,32 +191,86 @@ function MRDashboard() {
   const [data, setData] = useState<any>(null);
 
   useEffect(() => {
-    // Load all data from service
-    const attendance = dashboardService.getAttendanceStatus();
-    const docVisits = dashboardService.getTodayDoctorVisits();
-    const chemVisits = dashboardService.getTodayChemistVisits();
-    const orders = dashboardService.getTodayOrders();
-    const targets = dashboardService.getMonthlyTargetProgress();
-    const followUps = dashboardService.getPendingFollowUps();
-    const schedule = dashboardService.getTodaySchedule();
-    const recentOrders = dashboardService.getRecentOrders();
-    const recentVisits = dashboardService.getRecentVisits();
-    const notifications = dashboardService.getTodayNotifications();
-    const routeSummary = dashboardService.getTodayRouteSummary();
+    let active = true;
+    const loadMrDashboard = async () => {
+      const [kpisRes, attRes, docRes, chemRes, ordRes] = await Promise.allSettled([
+        mrService.getDashboardKPIs(),
+        attendanceService.getTodayStatus(),
+        doctorVisitService.loadAllDoctorVisits(),
+        chemistVisitService.loadAllChemistVisits(),
+        orderService.loadOrders(),
+      ]);
 
-    setData({
-      attendance,
-      docVisits,
-      chemVisits,
-      orders,
-      targets,
-      followUps,
-      schedule,
-      recentOrders,
-      recentVisits,
-      notifications, 
-      routeSummary 
-    });
+      const mrKpis = kpisRes.status === 'fulfilled' ? kpisRes.value : null;
+      const myMrId = mrKpis?.mr?.mrId;
+      const rawDocVisits = docRes.status === 'fulfilled' && Array.isArray(docRes.value) ? docRes.value : [];
+      const rawChemVisits = chemRes.status === 'fulfilled' && Array.isArray(chemRes.value) ? chemRes.value : [];
+      const rawOrders = ordRes.status === 'fulfilled' && Array.isArray(ordRes.value) ? ordRes.value : [];
+
+      const docVisitsList = myMrId
+        ? rawDocVisits.filter((v: any) => !v.mrId || Number(v.mrId) === Number(myMrId))
+        : rawDocVisits;
+      const chemVisitsList = myMrId
+        ? rawChemVisits.filter((v: any) => !v.mrId || Number(v.mrId) === Number(myMrId))
+        : rawChemVisits;
+      const ordersList = myMrId
+        ? rawOrders.filter((o: any) => !o.mrId || Number(o.mrId) === Number(myMrId))
+        : rawOrders;
+
+      let attendance = { status: 'Absent', checkInTime: '', checkOutTime: '', locationVerified: false };
+      if (attRes.status === 'fulfilled' && attRes.value?.todayRecord) {
+        const rec = attRes.value.todayRecord;
+        attendance = {
+          status: attRes.value.isCheckedOut ? 'Completed' : (attRes.value.isCheckedIn ? 'Present' : 'Absent'),
+          checkInTime: rec.checkInTime || '',
+          checkOutTime: rec.checkOutTime || '',
+          locationVerified: true,
+        };
+      } else if (mrKpis?.todayAttendance) {
+        const ta = mrKpis.todayAttendance;
+        attendance = {
+          status: ta.checkOutTime ? 'Completed' : (ta.checkInTime ? 'Present' : 'Absent'),
+          checkInTime: ta.checkInTime ? new Date(ta.checkInTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '',
+          checkOutTime: ta.checkOutTime ? new Date(ta.checkOutTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '',
+          locationVerified: Boolean(ta.checkInLatitude),
+        };
+      }
+
+      const docVisits = dashboardService.getTodayDoctorVisits(docVisitsList);
+      const chemVisits = dashboardService.getTodayChemistVisits(chemVisitsList);
+      const orders = dashboardService.getTodayOrders(ordersList);
+      const targets = dashboardService.getMonthlyTargetProgress(
+        docVisitsList,
+        chemVisitsList,
+        ordersList,
+        Number(mrKpis?.assignedTarget || 0)
+      );
+      const followUps = dashboardService.getPendingFollowUps(docVisitsList);
+      const schedule = dashboardService.getTodaySchedule(docVisitsList);
+      const recentOrders = dashboardService.getRecentOrders(ordersList);
+      const recentVisits = dashboardService.getRecentVisits(docVisitsList, chemVisitsList);
+      const notifications = dashboardService.getTodayNotifications(docVisitsList);
+      const routeSummary = dashboardService.getTodayRouteSummary();
+
+      if (active) {
+        setData({
+          attendance,
+          docVisits,
+          chemVisits,
+          orders,
+          targets,
+          followUps,
+          schedule,
+          recentOrders,
+          recentVisits,
+          notifications,
+          routeSummary,
+        });
+      }
+    };
+
+    loadMrDashboard();
+    return () => { active = false; };
   }, []);
 
   if (!data) return <div className="p-8 text-center text-slate-500">Loading Dashboard...</div>;
@@ -532,12 +531,21 @@ export default function Dashboard() {
   const isWarehouseManager = activeRole === ROLE_WAREHOUSE_MANAGER;
 
   // Fetch raw data — async services loaded into state
-  const allInventory = useMemo(() => inventoryService.getAll(), []);
-  const allProducts = useMemo(() => productService.getProducts(), []);
-  const allBatches = useMemo(() => batchService.getAll(), []);
+  const [allInventory, setAllInventory] = useState<any[]>(() => inventoryService.getAll());
+  const [allProducts, setAllProducts] = useState<any[]>(() => productService.getProducts());
+  const [allBatches, setAllBatches] = useState<any[]>(() => batchService.getAll());
   const [allInward, setAllInward] = useState<any[]>([]);
   const [allOutward, setAllOutward] = useState<any[]>([]);
   const [allTransfer, setAllTransfer] = useState<any[]>([]);
+  const [globalRecentOrders, setGlobalRecentOrders] = useState<Array<{ id: string; client: string; status: string; amount: string; date: string }>>([]);
+  const [globalCriticalAlerts, setGlobalCriticalAlerts] = useState<Array<{ id: string; type: string; reference: string; priority: string; date: string; status: string }>>([]);
+
+  useEffect(() => {
+    if (!isSuperAdmin && !isWarehouseManager) return;
+    inventoryService.loadInventory().then((res) => { if (Array.isArray(res)) setAllInventory(res); }).catch(() => {});
+    productService.loadProducts().then((res) => { if (Array.isArray(res)) setAllProducts(res); }).catch(() => {});
+    batchService.loadBatches().then((res) => { if (Array.isArray(res)) setAllBatches(res); }).catch(() => {});
+  }, [isSuperAdmin, isWarehouseManager]);
   // Super Admin KPIs State
   const [superAdminData, setSuperAdminData] = useState({
     totalSales: 0,
@@ -722,9 +730,9 @@ export default function Dashboard() {
     ];
   }, [isWarehouseManager, allInventory, allProducts, allBatches]);
 
-  // Calculate Chart data
+  // Calculate Chart data (Inventory Health across Super Admin & Warehouse Manager)
   const wmChartData = useMemo(() => {
-    if (!isWarehouseManager) return [];
+    if (!isWarehouseManager && !isSuperAdmin) return [];
     let healthy = 0;
     let low = 0;
     let nearExpiry = 0;
@@ -762,7 +770,14 @@ export default function Dashboard() {
       { name: 'Near Expiry', value: nearExpiry, color: '#f97316' },
       { name: 'Expired', value: expired, color: '#ef4444' },
     ].filter(d => d.value > 0);
-  }, [isWarehouseManager, allInventory, allProducts, allBatches]);
+  }, [isWarehouseManager, isSuperAdmin, allInventory, allProducts, allBatches]);
+
+  const healthyInventoryPct = useMemo(() => {
+    const total = wmChartData.reduce((s, d) => s + d.value, 0);
+    if (total === 0) return 0;
+    const healthyVal = wmChartData.find((d) => d.name === 'Healthy')?.value || 0;
+    return Math.round((healthyVal / total) * 100);
+  }, [wmChartData]);
 
   // Activities
   const wmActivities = useMemo(() => {
@@ -787,7 +802,8 @@ export default function Dashboard() {
   // ── Global Dashboard KPIs State ──
   const [globalMetrics, setGlobalMetrics] = useState({
     totalRevenue: 0,
-    outstandingReceivables: 0
+    outstandingReceivables: 0,
+    chartSalesData: [] as { name: string; sales: number }[],
   });
 
   useEffect(() => {
@@ -795,25 +811,92 @@ export default function Dashboard() {
     
     const fetchGlobalMetrics = async () => {
       try {
-        const invoices = await billingService.loadInvoices();
-        const salesTotal = invoices.reduce((sum, inv) => sum + (inv.grandTotal || 0), 0);
-        
-        // Using mock payments until payment endpoints are wired
-        const allPayments = JSON.parse(localStorage.getItem('pharma_erp_payments') || '[]');
-        const totalPaymentsReceived = allPayments.reduce((sum: number, pay: any) => sum + (pay.amount || 0), 0);
-        
+        const [invRes, payRes, ordRes] = await Promise.allSettled([
+          billingService.loadInvoices(),
+          paymentService.getAll(),
+          orderService.loadOrders(),
+        ]);
+
+        const invoices = invRes.status === 'fulfilled' && Array.isArray(invRes.value) ? invRes.value : [];
+        const allPayments = payRes.status === 'fulfilled' && Array.isArray(payRes.value) ? payRes.value : [];
+        const orders = ordRes.status === 'fulfilled' && Array.isArray(ordRes.value) ? ordRes.value : [];
+
+        const salesTotal = invoices.reduce((sum, inv) => sum + (Number(inv.grandTotal) || 0), 0);
+        const totalPaymentsReceived = allPayments.reduce((sum: number, pay: any) => sum + (Number(pay.amount) || 0), 0);
         const totalOut = Math.max(0, salesTotal - totalPaymentsReceived);
-        
+
+        const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        const now = new Date();
+        const chartSalesData: { name: string; sales: number }[] = [];
+        for (let i = 5; i >= 0; i -= 1) {
+          const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+          const m = d.getMonth();
+          const y = d.getFullYear();
+          const mSales = invoices
+            .filter((inv) => {
+              const dt = inv.invoiceDate ? new Date(inv.invoiceDate) : null;
+              return dt && dt.getMonth() === m && dt.getFullYear() === y;
+            })
+            .reduce((sum, inv) => sum + (Number(inv.grandTotal) || 0), 0);
+          chartSalesData.push({ name: monthNames[m], sales: mSales });
+        }
+
         setGlobalMetrics({
           totalRevenue: salesTotal ?? 0,
-          outstandingReceivables: totalOut ?? 0
+          outstandingReceivables: totalOut ?? 0,
+          chartSalesData,
         });
+
+        const sortedOrders = [...orders]
+          .sort((a: any, b: any) => new Date(b.date || b.orderDate || 0).getTime() - new Date(a.date || a.orderDate || 0).getTime())
+          .slice(0, 5)
+          .map((o: any) => ({
+            id: o.orderNo || o.orderNumber || `ORD-${o.id}`,
+            client: o.distributorName || o.distributor || o.customerName || 'Customer',
+            status: o.status || 'Pending',
+            amount: `₹${Number(o.totalAmount || o.amount || 0).toLocaleString('en-IN')}`,
+            date: (o.date || o.orderDate || new Date().toISOString()).split('T')[0],
+          }));
+        setGlobalRecentOrders(sortedOrders);
+
+        const alerts: Array<{ id: string; type: string; reference: string; priority: string; date: string; status: string }> = [];
+        invoices
+          .filter((inv) => ['OVERDUE', 'Overdue', 'UNPAID', 'PENDING', 'Unpaid'].includes(inv.status))
+          .slice(0, 3)
+          .forEach((inv) => {
+            alerts.push({
+              id: `INV-ALT-${inv.id}`,
+              type: 'Payment Pending',
+              reference: inv.invoiceNo || `INV-${inv.id}`,
+              priority: inv.status === 'OVERDUE' || inv.status === 'Overdue' ? 'Critical' : 'High',
+              date: (inv.invoiceDate || new Date().toISOString()).split('T')[0],
+              status: inv.status,
+            });
+          });
+        allBatches
+          .filter((b) => {
+            const st = getExpiryStatus(b.expDate);
+            return st === 'Expired' || st === 'Near Expiry';
+          })
+          .slice(0, 3)
+          .forEach((b) => {
+            const st = getExpiryStatus(b.expDate);
+            alerts.push({
+              id: `EXP-ALT-${b.id}`,
+              type: st === 'Expired' ? 'Expired Batch' : 'Near Expiry Batch',
+              reference: b.batchNo,
+              priority: st === 'Expired' ? 'Critical' : 'High',
+              date: (b.expDate || '').split('T')[0],
+              status: 'Pending',
+            });
+          });
+        setGlobalCriticalAlerts(alerts.slice(0, 6));
       } catch (err) {
         console.error("Failed to fetch global metrics for dashboard", err);
       }
     };
     fetchGlobalMetrics();
-  }, [activeRole]);
+  }, [activeRole, allBatches]);
 
   let displayPrimaryKpis = primaryKpiData;
   let displaySecondaryKpis = secondaryKpiData;
@@ -846,143 +929,160 @@ export default function Dashboard() {
 
   useEffect(() => {
     if (activeRole !== ROLE_DISTRIBUTOR) return;
+    let active = true;
 
-    const authUserRaw = localStorage.getItem('authUser');
-    const authUser = authUserRaw ? JSON.parse(authUserRaw) : null;
-    const distCode = String(authUser?.linkedDistributorCode || authUser?.employeeCode || '').toLowerCase();
-    const distName = String(authUser?.fullName || authUser?.name || '').toLowerCase();
+    const loadDistributorDashboard = async () => {
+      const authUserRaw = localStorage.getItem('authUser');
+      const authUser = authUserRaw ? JSON.parse(authUserRaw) : null;
+      const distCode = String(authUser?.linkedDistributorCode || authUser?.employeeCode || '').toLowerCase();
+      const distName = String(authUser?.fullName || authUser?.name || '').toLowerCase();
 
-    const matchesDist = (rec: any) => {
-      const rCode = String(rec?.distributorCode || rec?.code || '').toLowerCase();
-      const rName = String(rec?.distributorName || rec?.distributor || rec?.customerName || '').toLowerCase();
-      if (distCode && rCode) return rCode === distCode;
-      if (distName && rName) return rName === distName;
-      return false;
+      const matchesDist = (rec: any) => {
+        const rCode = String(rec?.distributorCode || rec?.code || rec?.customerCode || '').toLowerCase();
+        const rName = String(rec?.distributorName || rec?.distributor || rec?.customerName || '').toLowerCase();
+        if (distCode && rCode) return rCode === distCode;
+        if (distName && rName) return rName === distName;
+        return false;
+      };
+
+      const [ordRes, invRes, payRes, dispRes] = await Promise.allSettled([
+        orderService.loadOrders(),
+        billingService.loadInvoices(),
+        paymentService.getAll(),
+        transportChallanService.loadDispatches(),
+      ]);
+
+      const rawOrders = ordRes.status === 'fulfilled' && Array.isArray(ordRes.value) ? ordRes.value : [];
+      const rawInvoices = invRes.status === 'fulfilled' && Array.isArray(invRes.value) ? invRes.value : [];
+      const rawPayments = payRes.status === 'fulfilled' && Array.isArray(payRes.value) ? payRes.value : [];
+      const rawDispatches = dispRes.status === 'fulfilled' && Array.isArray(dispRes.value) ? dispRes.value : [];
+
+      const distFilter = (list: any[]) => {
+        if (!distCode && !distName) return [];
+        const matched = list.filter(matchesDist);
+        return matched;
+      };
+
+      const allOrders = distFilter(rawOrders);
+      const allInvoices = distFilter(rawInvoices);
+      const allPayments = distFilter(rawPayments);
+      const allDispatches = distFilter(rawDispatches);
+
+      const activeStatuses = ['Approved', 'Processing', 'Shipped', 'In Transit'];
+      const pendingStatuses = ['Draft', 'Pending', 'Submitted', 'Awaiting Approval'];
+
+      let activeOrdersCount = 0;
+      let pendingOrdersCount = 0;
+
+      allOrders.forEach((o: any) => {
+        if (activeStatuses.includes(o.status)) activeOrdersCount++;
+        if (pendingStatuses.includes(o.status)) pendingOrdersCount++;
+      });
+
+      let totalInvoiceAmount = 0;
+      let totalPaymentsReceived = 0;
+      let pendingInvoicesCount = 0;
+
+      allInvoices.forEach((inv: any) => {
+        totalInvoiceAmount += (Number(inv.grandTotal) || 0);
+        if (inv.paymentStatus !== 'Paid' && inv.status !== 'Completed' && inv.status !== 'PAID') {
+          pendingInvoicesCount++;
+        }
+      });
+
+      allPayments.forEach((pay: any) => {
+        if (pay.status === 'Completed' || pay.status === 'Approved') {
+          totalPaymentsReceived += (Number(pay.amount) || 0);
+        }
+      });
+
+      const outstandingAmount = Math.max(0, totalInvoiceAmount - totalPaymentsReceived);
+
+      const sortedOrders = [...allOrders].sort((a: any, b: any) => {
+        const dateA = new Date(a.date || a.orderDate || 0).getTime();
+        const dateB = new Date(b.date || b.orderDate || 0).getTime();
+        return dateB - dateA;
+      }).slice(0, 5).map(o => ({
+        id: o.orderNo || o.orderNumber || o.id,
+        client: o.customerName || o.distributorName || o.client || 'Distributor',
+        status: o.status || 'Pending',
+        amount: `₹${(Number(o.totalAmount || o.amount || 0)).toLocaleString()}`,
+        date: (o.date || o.orderDate || new Date().toISOString()).split('T')[0]
+      }));
+
+      const events: any[] = [];
+      allOrders.slice(-5).forEach((o: any) => {
+        events.push({
+          id: `ord-${o.id}`,
+          timestamp: new Date(o.date || o.orderDate || Date.now()).getTime(),
+          icon: o.status === 'Approved' ? CheckCircle2 : ShoppingCart,
+          iconColor: o.status === 'Approved' ? 'text-emerald-600' : 'text-blue-600',
+          iconBg: o.status === 'Approved' ? 'bg-emerald-50' : 'bg-blue-50',
+          message: `Order ${o.orderNo || o.orderNumber || o.id} is now ${o.status || 'Pending'}.`,
+          time: (o.date || o.orderDate || new Date().toISOString()).split('T')[0]
+        });
+      });
+      allDispatches.slice(-3).forEach((d: any) => {
+        events.push({
+          id: `disp-${d.id}`,
+          timestamp: new Date(d.createdDate || Date.now()).getTime(),
+          icon: Truck,
+          iconColor: 'text-emerald-600',
+          iconBg: 'bg-emerald-50',
+          message: `Dispatch ${d.dispatchNo} created for order ${d.orderId}.`,
+          time: (d.createdDate || new Date().toISOString()).split('T')[0]
+        });
+      });
+      allInvoices.slice(-3).forEach((i: any) => {
+        events.push({
+          id: `inv-${i.id}`,
+          timestamp: new Date(i.date || i.invoiceDate || Date.now()).getTime(),
+          icon: FileText,
+          iconColor: 'text-brand-primary',
+          iconBg: 'bg-brand-light',
+          message: `Invoice ${i.invoiceNo} generated for ₹${(Number(i.grandTotal) || 0).toLocaleString()}.`,
+          time: (i.date || i.invoiceDate || new Date().toISOString()).split('T')[0]
+        });
+      });
+      allPayments.slice(-3).forEach((p: any) => {
+        events.push({
+          id: `pay-${p.id}`,
+          timestamp: new Date(p.paymentDate || p.date || Date.now()).getTime(),
+          icon: IndianRupee,
+          iconColor: 'text-emerald-600',
+          iconBg: 'bg-emerald-50',
+          message: `Payment of ₹${(Number(p.amount) || 0).toLocaleString()} received.`,
+          time: (p.paymentDate || p.date || new Date().toISOString()).split('T')[0]
+        });
+      });
+
+      const sortedNotifications = events.sort((a, b) => b.timestamp - a.timestamp).slice(0, 5);
+      if (sortedNotifications.length === 0) {
+        sortedNotifications.push({
+          id: 'empty-notif',
+          timestamp: Date.now(),
+          icon: Bell,
+          iconColor: 'text-slate-400',
+          iconBg: 'bg-slate-50',
+          message: 'No recent notifications.',
+          time: 'Just now'
+        });
+      }
+
+      if (active) {
+        setDistributorData({
+          activeOrdersCount,
+          pendingOrdersCount,
+          outstandingAmount,
+          pendingInvoicesCount,
+          recentOrders: sortedOrders,
+          notifications: sortedNotifications
+        });
+      }
     };
 
-    const allOrders = JSON.parse(localStorage.getItem('pharma_erp_orders') || '[]').filter(matchesDist);
-    const allInvoices = JSON.parse(localStorage.getItem('pharma_erp_sales_invoices') || '[]').filter(matchesDist);
-    const allPayments = JSON.parse(localStorage.getItem('pharma_erp_payments') || '[]').filter(matchesDist);
-    const allDispatches = JSON.parse(localStorage.getItem('pharma_erp_dispatches') || '[]').filter(matchesDist);
-    
-    // 1. Orders Calculation
-    const activeStatuses = ['Approved', 'Processing', 'Shipped', 'In Transit'];
-    const pendingStatuses = ['Draft', 'Pending', 'Submitted', 'Awaiting Approval'];
-    
-    let activeOrdersCount = 0;
-    let pendingOrdersCount = 0;
-    
-    allOrders.forEach((o: any) => {
-      if (activeStatuses.includes(o.status)) activeOrdersCount++;
-      if (pendingStatuses.includes(o.status)) pendingOrdersCount++;
-    });
-
-    // 2. Outstanding Amount & Invoices
-    let totalInvoiceAmount = 0;
-    let totalPaymentsReceived = 0;
-    let pendingInvoicesCount = 0;
-
-    allInvoices.forEach((inv: any) => {
-      totalInvoiceAmount += (inv.grandTotal || 0);
-      if (inv.paymentStatus !== 'Paid' && inv.status !== 'Completed') {
-        pendingInvoicesCount++;
-      }
-    });
-
-    allPayments.forEach((pay: any) => {
-      if (pay.status === 'Completed' || pay.status === 'Approved') {
-        totalPaymentsReceived += (pay.amount || 0);
-      }
-    });
-
-    const outstandingAmount = Math.max(0, totalInvoiceAmount - totalPaymentsReceived);
-
-    // 3. Recent Orders
-    const sortedOrders = [...allOrders].sort((a: any, b: any) => {
-      const dateA = new Date(a.date || a.orderDate || 0).getTime();
-      const dateB = new Date(b.date || b.orderDate || 0).getTime();
-      return dateB - dateA;
-    }).slice(0, 5).map(o => ({
-      id: o.id || o.orderNumber,
-      client: o.customerName || o.client || 'Unknown Retailer',
-      status: o.status || 'Pending',
-      amount: `₹${(o.totalAmount || o.amount || 0).toLocaleString()}`,
-      date: (o.date || o.orderDate || new Date().toISOString()).split('T')[0]
-    }));
-
-    // 4. Notifications
-    const events: any[] = [];
-    
-    allOrders.slice(-5).forEach((o: any) => {
-      events.push({
-        id: `ord-${o.id}`,
-        timestamp: new Date(o.date || o.orderDate || Date.now()).getTime(),
-        icon: o.status === 'Approved' ? CheckCircle2 : ShoppingCart,
-        iconColor: o.status === 'Approved' ? 'text-emerald-600' : 'text-blue-600',
-        iconBg: o.status === 'Approved' ? 'bg-emerald-50' : 'bg-blue-50',
-        message: `Order ${o.id || o.orderNumber} is now ${o.status || 'Pending'}.`,
-        time: (o.date || o.orderDate || new Date().toISOString()).split('T')[0]
-      });
-    });
-
-    allDispatches.slice(-3).forEach((d: any) => {
-      events.push({
-        id: `disp-${d.id}`,
-        timestamp: new Date(d.createdDate || Date.now()).getTime(),
-        icon: Truck,
-        iconColor: 'text-emerald-600',
-        iconBg: 'bg-emerald-50',
-        message: `Dispatch ${d.dispatchNo} created for order ${d.orderId}.`,
-        time: (d.createdDate || new Date().toISOString()).split('T')[0]
-      });
-    });
-
-    allInvoices.slice(-3).forEach((i: any) => {
-      events.push({
-        id: `inv-${i.id}`,
-        timestamp: new Date(i.date || Date.now()).getTime(),
-        icon: FileText,
-        iconColor: 'text-brand-primary',
-        iconBg: 'bg-brand-light',
-        message: `Invoice ${i.invoiceNo} generated for ₹${(i.grandTotal || 0).toLocaleString()}.`,
-        time: (i.date || new Date().toISOString()).split('T')[0]
-      });
-    });
-
-    allPayments.slice(-3).forEach((p: any) => {
-      events.push({
-        id: `pay-${p.id}`,
-        timestamp: new Date(p.date || Date.now()).getTime(),
-        icon: IndianRupee,
-        iconColor: 'text-emerald-600',
-        iconBg: 'bg-emerald-50',
-        message: `Payment of ₹${(p.amount || 0).toLocaleString()} received.`,
-        time: (p.date || new Date().toISOString()).split('T')[0]
-      });
-    });
-
-    const sortedNotifications = events.sort((a, b) => b.timestamp - a.timestamp).slice(0, 5);
-
-    if (sortedNotifications.length === 0) {
-      sortedNotifications.push({
-        id: 'empty-notif',
-        timestamp: Date.now(),
-        icon: Bell,
-        iconColor: 'text-slate-400',
-        iconBg: 'bg-slate-50',
-        message: 'No recent notifications.',
-        time: 'Just now'
-      });
-    }
-
-    setDistributorData({
-      activeOrdersCount,
-      pendingOrdersCount,
-      outstandingAmount,
-      pendingInvoicesCount,
-      recentOrders: sortedOrders,
-      notifications: sortedNotifications
-    });
+    loadDistributorDashboard();
+    return () => { active = false; };
   }, [activeRole]);
 
   // Distributor KPIs — scoped to logged-in distributor
@@ -1052,144 +1152,156 @@ export default function Dashboard() {
 
   useEffect(() => {
     if (activeRole !== ROLE_RETAILER) return;
+    let active = true;
 
-    const authUserRaw = localStorage.getItem('authUser');
-    const authUser = authUserRaw ? JSON.parse(authUserRaw) : null;
-    const retCode = String(localStorage.getItem('retailerCode') || authUser?.employeeCode || '').toLowerCase();
-    const retName = String(authUser?.fullName || authUser?.name || '').toLowerCase();
+    const loadRetailerDashboard = async () => {
+      const authUserRaw = localStorage.getItem('authUser');
+      const authUser = authUserRaw ? JSON.parse(authUserRaw) : null;
+      const retCode = String(localStorage.getItem('retailerCode') || authUser?.employeeCode || '').toLowerCase();
+      const retName = String(authUser?.fullName || authUser?.name || '').toLowerCase();
 
-    const matchesRet = (rec: any) => {
-      const rCode = String(rec?.retailerCode || rec?.customerId || '').toLowerCase();
-      const rName = String(rec?.retailerName || rec?.retailer || rec?.customerName || '').toLowerCase();
-      if (retCode && rCode) return rCode === retCode;
-      if (retName && rName) return rName === retName;
-      return false;
+      const matchesRet = (rec: any) => {
+        const rCode = String(rec?.retailer?.code || rec?.retailerCode || rec?.customerId || '').toLowerCase();
+        const rName = String(rec?.retailer?.name || rec?.retailerName || rec?.retailer || rec?.customerName || '').toLowerCase();
+        if (retCode && rCode) return rCode === retCode;
+        if (retName && rName) return rName === retName;
+        return false;
+      };
+
+      const [ordRes, invRes, payRes, dispRes] = await Promise.allSettled([
+        retailerOrderService.getRetailerOrders(),
+        billingService.loadInvoices(),
+        paymentService.getAll(),
+        transportChallanService.loadDispatches(),
+      ]);
+
+      const rawOrders = ordRes.status === 'fulfilled' && Array.isArray(ordRes.value) ? ordRes.value : [];
+      const rawInvoices = invRes.status === 'fulfilled' && Array.isArray(invRes.value) ? invRes.value : [];
+      const rawPayments = payRes.status === 'fulfilled' && Array.isArray(payRes.value) ? payRes.value : [];
+      const rawDispatches = dispRes.status === 'fulfilled' && Array.isArray(dispRes.value) ? dispRes.value : [];
+
+      const retFilter = (list: any[]) => (retCode || retName ? list.filter(matchesRet) : []);
+      const allOrders = retFilter(rawOrders);
+      const allInvoices = retFilter(rawInvoices);
+      const allPayments = retFilter(rawPayments);
+      const allDispatches = retFilter(rawDispatches);
+
+      const activeStatuses = ['Approved', 'Processing', 'Shipped', 'In Transit', 'Delivered', 'APPROVED', 'PROCESSING', 'SHIPPED', 'DELIVERED'];
+      const pendingDeliveriesStatuses = ['Pending', 'Submitted', 'Processing', 'Approved', 'PENDING', 'PROCESSING', 'APPROVED'];
+
+      let activeOrdersCount = 0;
+      let pendingDeliveriesCount = 0;
+
+      allOrders.forEach((o: any) => {
+        const status = o.status || 'Pending';
+        if (activeStatuses.includes(status)) activeOrdersCount++;
+        if (pendingDeliveriesStatuses.includes(status)) pendingDeliveriesCount++;
+      });
+
+      let totalInvoiceAmount = 0;
+      let totalPaymentsMade = 0;
+      let pendingInvoicesCount = 0;
+
+      allInvoices.forEach((inv: any) => {
+        totalInvoiceAmount += (Number(inv.grandTotal) || 0);
+        if (inv.paymentStatus !== 'Paid' && inv.status !== 'Completed' && inv.status !== 'PAID') {
+          pendingInvoicesCount++;
+        }
+      });
+
+      allPayments.forEach((pay: any) => {
+        if (pay.status === 'Completed' || pay.status === 'Approved') {
+          totalPaymentsMade += (Number(pay.amount) || 0);
+        }
+      });
+
+      const outstandingBalance = Math.max(0, totalInvoiceAmount - totalPaymentsMade);
+
+      const sortedOrders = [...allOrders].sort((a: any, b: any) => {
+        const dateA = new Date(a.date || a.orderDate || 0).getTime();
+        const dateB = new Date(b.date || b.orderDate || 0).getTime();
+        return dateB - dateA;
+      }).slice(0, 5).map(o => ({
+        id: o.orderNumber || o.id,
+        client: o.stockist?.name || o.distributorName || o.distributor || 'Super Stockist',
+        status: o.status || 'Pending',
+        amount: `₹${(Number(o.totalAmount || o.amount || 0)).toLocaleString()}`,
+        date: (o.date || o.orderDate || new Date().toISOString()).split('T')[0]
+      }));
+
+      const events: any[] = [];
+      allOrders.slice(-5).forEach((o: any) => {
+        events.push({
+          id: `r-ord-${o.id}`,
+          timestamp: new Date(o.date || o.orderDate || Date.now()).getTime(),
+          icon: String(o.status).toLowerCase() === 'approved' ? CheckCircle2 : ShoppingBag,
+          iconColor: String(o.status).toLowerCase() === 'approved' ? 'text-emerald-600' : 'text-blue-600',
+          iconBg: String(o.status).toLowerCase() === 'approved' ? 'bg-emerald-50' : 'bg-blue-50',
+          message: `Your Order ${o.orderNumber || o.id} is now ${o.status || 'Pending'}.`,
+          time: (o.date || o.orderDate || new Date().toISOString()).split('T')[0]
+        });
+      });
+      allDispatches.slice(-3).forEach((d: any) => {
+        events.push({
+          id: `r-disp-${d.id}`,
+          timestamp: new Date(d.createdDate || Date.now()).getTime(),
+          icon: Truck,
+          iconColor: 'text-amber-600',
+          iconBg: 'bg-amber-50',
+          message: `Your order ${d.orderId} has been dispatched.`,
+          time: (d.createdDate || new Date().toISOString()).split('T')[0]
+        });
+      });
+      allInvoices.slice(-3).forEach((i: any) => {
+        events.push({
+          id: `r-inv-${i.id}`,
+          timestamp: new Date(i.date || i.invoiceDate || Date.now()).getTime(),
+          icon: FileText,
+          iconColor: 'text-brand-primary',
+          iconBg: 'bg-brand-light',
+          message: `New Invoice ${i.invoiceNo} generated for ₹${(Number(i.grandTotal) || 0).toLocaleString()}.`,
+          time: (i.date || i.invoiceDate || new Date().toISOString()).split('T')[0]
+        });
+      });
+      allPayments.slice(-3).forEach((p: any) => {
+        events.push({
+          id: `r-pay-${p.id}`,
+          timestamp: new Date(p.paymentDate || p.date || Date.now()).getTime(),
+          icon: IndianRupee,
+          iconColor: 'text-emerald-600',
+          iconBg: 'bg-emerald-50',
+          message: `Your payment of ₹${(Number(p.amount) || 0).toLocaleString()} was received.`,
+          time: (p.paymentDate || p.date || new Date().toISOString()).split('T')[0]
+        });
+      });
+
+      const sortedNotifications = events.sort((a, b) => b.timestamp - a.timestamp).slice(0, 5);
+      if (sortedNotifications.length === 0) {
+        sortedNotifications.push({
+          id: 'r-empty-notif',
+          timestamp: Date.now(),
+          icon: Bell,
+          iconColor: 'text-slate-400',
+          iconBg: 'bg-slate-50',
+          message: 'No recent notifications.',
+          time: 'Just now'
+        });
+      }
+
+      if (active) {
+        setRetailerData({
+          activeOrdersCount,
+          pendingDeliveriesCount,
+          outstandingBalance,
+          pendingInvoicesCount,
+          recentOrders: sortedOrders,
+          notifications: sortedNotifications
+        });
+      }
     };
 
-    const allOrders = JSON.parse(localStorage.getItem('pharma_erp_retailer_orders') || '[]').filter(matchesRet);
-    const allInvoices = JSON.parse(localStorage.getItem('pharma_erp_sales_invoices') || '[]').filter(matchesRet);
-    const allPayments = JSON.parse(localStorage.getItem('pharma_erp_payments') || '[]').filter(matchesRet);
-    const allDispatches = JSON.parse(localStorage.getItem('pharma_erp_dispatches') || '[]').filter(matchesRet);
-
-    // 1. Orders Calculation (Retailer placed orders)
-    const activeStatuses = ['Approved', 'Processing', 'Shipped', 'In Transit', 'Delivered'];
-    const pendingDeliveriesStatuses = ['Pending', 'Submitted', 'Processing', 'Approved']; 
-    
-    let activeOrdersCount = 0;
-    let pendingDeliveriesCount = 0;
-    
-    allOrders.forEach((o: any) => {
-      const status = o.status || 'Pending';
-      if (activeStatuses.includes(status)) activeOrdersCount++;
-      if (pendingDeliveriesStatuses.includes(status)) pendingDeliveriesCount++;
-    });
-
-    // 2. Outstanding Balance & Invoices
-    let totalInvoiceAmount = 0;
-    let totalPaymentsMade = 0;
-    let pendingInvoicesCount = 0;
-
-    allInvoices.forEach((inv: any) => {
-      totalInvoiceAmount += (inv.grandTotal || 0);
-      if (inv.paymentStatus !== 'Paid' && inv.status !== 'Completed') {
-        pendingInvoicesCount++;
-      }
-    });
-
-    allPayments.forEach((pay: any) => {
-      if (pay.status === 'Completed' || pay.status === 'Approved') {
-        totalPaymentsMade += (pay.amount || 0);
-      }
-    });
-
-    const outstandingBalance = Math.max(0, totalInvoiceAmount - totalPaymentsMade);
-
-    // 3. Recent Orders
-    const sortedOrders = [...allOrders].sort((a: any, b: any) => {
-      const dateA = new Date(a.date || a.orderDate || 0).getTime();
-      const dateB = new Date(b.date || b.orderDate || 0).getTime();
-      return dateB - dateA;
-    }).slice(0, 5).map(o => ({
-      id: o.id || o.orderNumber,
-      client: o.distributorName || o.distributor || 'Super Stockist',
-      status: o.status || 'Pending',
-      amount: `₹${(o.totalAmount || o.amount || 0).toLocaleString()}`,
-      date: (o.date || o.orderDate || new Date().toISOString()).split('T')[0]
-    }));
-
-    // 4. Notifications
-    const events: any[] = [];
-    
-    allOrders.slice(-5).forEach((o: any) => {
-      events.push({
-        id: `r-ord-${o.id}`,
-        timestamp: new Date(o.date || o.orderDate || Date.now()).getTime(),
-        icon: o.status === 'Approved' ? CheckCircle2 : ShoppingBag,
-        iconColor: o.status === 'Approved' ? 'text-emerald-600' : 'text-blue-600',
-        iconBg: o.status === 'Approved' ? 'bg-emerald-50' : 'bg-blue-50',
-        message: `Your Order ${o.id || o.orderNumber} is now ${o.status || 'Pending'}.`,
-        time: (o.date || o.orderDate || new Date().toISOString()).split('T')[0]
-      });
-    });
-
-    allDispatches.slice(-3).forEach((d: any) => {
-      events.push({
-        id: `r-disp-${d.id}`,
-        timestamp: new Date(d.createdDate || Date.now()).getTime(),
-        icon: Truck,
-        iconColor: 'text-amber-600',
-        iconBg: 'bg-amber-50',
-        message: `Your order ${d.orderId} has been dispatched.`,
-        time: (d.createdDate || new Date().toISOString()).split('T')[0]
-      });
-    });
-
-    allInvoices.slice(-3).forEach((i: any) => {
-      events.push({
-        id: `r-inv-${i.id}`,
-        timestamp: new Date(i.date || Date.now()).getTime(),
-        icon: FileText,
-        iconColor: 'text-brand-primary',
-        iconBg: 'bg-brand-light',
-        message: `New Invoice ${i.invoiceNo} generated for ₹${(i.grandTotal || 0).toLocaleString()}.`,
-        time: (i.date || new Date().toISOString()).split('T')[0]
-      });
-    });
-
-    allPayments.slice(-3).forEach((p: any) => {
-      events.push({
-        id: `r-pay-${p.id}`,
-        timestamp: new Date(p.date || Date.now()).getTime(),
-        icon: IndianRupee,
-        iconColor: 'text-emerald-600',
-        iconBg: 'bg-emerald-50',
-        message: `Your payment of ₹${(p.amount || 0).toLocaleString()} was received.`,
-        time: (p.date || new Date().toISOString()).split('T')[0]
-      });
-    });
-
-    const sortedNotifications = events.sort((a, b) => b.timestamp - a.timestamp).slice(0, 5);
-
-    if (sortedNotifications.length === 0) {
-      sortedNotifications.push({
-        id: 'r-empty-notif',
-        timestamp: Date.now(),
-        icon: Bell,
-        iconColor: 'text-slate-400',
-        iconBg: 'bg-slate-50',
-        message: 'No recent notifications.',
-        time: 'Just now'
-      });
-    }
-
-    setRetailerData({
-      activeOrdersCount,
-      pendingDeliveriesCount,
-      outstandingBalance,
-      pendingInvoicesCount,
-      recentOrders: sortedOrders,
-      notifications: sortedNotifications
-    });
+    loadRetailerDashboard();
+    return () => { active = false; };
   }, [activeRole]);
 
   // Retailer KPIs — scoped to logged-in retailer
@@ -1251,15 +1363,15 @@ export default function Dashboard() {
   if (activeRole === ROLE_WAREHOUSE_MANAGER) {
     displayPrimaryKpis = wmKpis;
   } else if (activeRole === ROLE_ACCOUNTANT) {
-    displayPrimaryKpis = primaryKpiData.filter(k => ['Total Revenue', 'Outstanding Receivables'].includes(k.title));
+    displayPrimaryKpis = globalKpis.filter(k => ['Total Revenue', 'Outstanding Receivables'].includes(k.title));
   } else if (activeRole === ROLE_DISTRIBUTOR) {
     displayPrimaryKpis = distributorKpis;
   } else if (activeRole === ROLE_RETAILER) {
     displayPrimaryKpis = retailerKpis;
   } else if (activeRole === ROLE_MEDICAL_REPRESENTATIVE) {
-    displayPrimaryKpis = primaryKpiData.filter(k => ['Active Orders'].includes(k.title));
+    displayPrimaryKpis = globalKpis.filter(k => ['Active Orders'].includes(k.title));
   } else if (activeRole === ROLE_TRANSPORT_STAFF) {
-    displayPrimaryKpis = primaryKpiData.filter(k => ['Active Orders', 'Critical Alerts'].includes(k.title));
+    displayPrimaryKpis = globalKpis.filter(k => ['Active Orders', 'Critical Alerts'].includes(k.title));
   }
 
   const showSalesChart = [ROLE_SUPER_ADMIN, ROLE_ACCOUNTANT].includes(activeRole);
@@ -1449,7 +1561,7 @@ export default function Dashboard() {
                 </div>
                 <div className="h-[280px] w-full">
                   <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={superAdminData.chartSalesData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                    <AreaChart data={superAdminData.chartSalesData.length > 0 ? superAdminData.chartSalesData : globalMetrics.chartSalesData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                       <defs>
                         <linearGradient id="colorSales" x1="0" y1="0" x2="0" y2="1">
                           <stop offset="5%" stopColor="#7c3aed" stopOpacity={0.3} />
@@ -1476,31 +1588,33 @@ export default function Dashboard() {
                 <div className="h-[180px] w-full relative">
                   <ResponsiveContainer width="100%" height="100%">
                     <PieChart>
-                      <Pie data={isWarehouseManager ? wmChartData : inventoryData} cx="50%" cy="50%" innerRadius={55} outerRadius={75} paddingAngle={3} dataKey="value" stroke="none">
-                        {(isWarehouseManager ? wmChartData : inventoryData).map((entry, index) => <Cell key={`cell-${index}`} fill={entry.color} />)}
+                      <Pie data={wmChartData} cx="50%" cy="50%" innerRadius={55} outerRadius={75} paddingAngle={3} dataKey="value" stroke="none">
+                        {wmChartData.map((entry, index) => <Cell key={`cell-${index}`} fill={entry.color} />)}
                       </Pie>
                       <RechartsTooltip contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 2px 4px rgb(0 0 0 / 0.1)' }} />
                     </PieChart>
                   </ResponsiveContainer>
                   <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
                     <span className="text-2xl font-bold text-slate-800">
-                      {isWarehouseManager ? (wmChartData.find(d => d.name === 'Healthy')?.value || 0).toLocaleString() : '75%'}
+                      {isWarehouseManager ? (wmChartData.find(d => d.name === 'Healthy')?.value || 0).toLocaleString() : `${healthyInventoryPct}%`}
                     </span>
                     <span className="text-xs text-slate-500 font-medium">Healthy</span>
                   </div>
                 </div>
                 <div className="mt-auto pt-4 space-y-3">
-                  {(isWarehouseManager ? wmChartData : inventoryData).map((item) => (
+                  {wmChartData.length > 0 ? wmChartData.map((item) => (
                     <div key={item.name} className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <div className="w-3 h-3 rounded-full" style={{ backgroundColor: item.color }} />
                         <span className="text-sm font-medium text-slate-600">{item.name} Stock</span>
                       </div>
                       <span className="text-sm font-bold text-slate-800">
-                        {isWarehouseManager ? item.value.toLocaleString() : `${item.value}%`}
+                        {item.value.toLocaleString()}
                       </span>
                     </div>
-                  ))}
+                  )) : (
+                    <div className="text-xs text-slate-400 text-center py-2">No inventory records yet.</div>
+                  )}
                 </div>
                 {/* ── Action Center for Warehouse Manager ── */}
                 {isWarehouseManager && wmAlertCounts && (
@@ -1739,15 +1853,15 @@ export default function Dashboard() {
                       </tr>
                     )
                   ) : (
-                    recentOrders.map((order) => {
+                    globalRecentOrders.length > 0 ? globalRecentOrders.map((order) => {
                       let StatusIcon = Clock;
                       let statusColor = 'text-amber-600';
                       let statusBg = 'bg-amber-50';
-                      if (order.status === 'Shipped') {
+                      if (['Shipped', 'Approved', 'Fulfilled', 'Delivered'].includes(order.status)) {
                         StatusIcon = CheckCircle2;
                         statusColor = 'text-emerald-600';
                         statusBg = 'bg-emerald-50';
-                      } else if (order.status === 'Failed') {
+                      } else if (['Failed', 'Cancelled', 'Rejected'].includes(order.status)) {
                         StatusIcon = XCircle;
                         statusColor = 'text-rose-600';
                         statusBg = 'bg-rose-50';
@@ -1771,7 +1885,13 @@ export default function Dashboard() {
                           </td>
                         </tr>
                       );
-                    })
+                    }) : (
+                      <tr>
+                        <td colSpan={6} className="py-8 text-center text-slate-500 text-sm bg-slate-50/50">
+                          No recent orders found.
+                        </td>
+                      </tr>
+                    )
                   )}
                 </tbody>
               </table>
@@ -1789,7 +1909,7 @@ export default function Dashboard() {
               </h2>
             </div>
             <ul className="divide-y divide-slate-100">
-              {(activeRole === ROLE_DISTRIBUTOR ? distributorData.notifications : activeRole === ROLE_RETAILER ? retailerData.notifications : retailerNotifications).map((n) => (
+              {(activeRole === ROLE_DISTRIBUTOR ? distributorData.notifications : retailerData.notifications).map((n) => (
                 <li key={n.id} className="flex items-start gap-4 px-6 py-4 hover:bg-slate-50/60 transition-colors">
                   <div className={`w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 ${n.iconBg}`}>
                     <n.icon className={`w-4 h-4 ${n.iconColor}`} />
@@ -1828,7 +1948,7 @@ export default function Dashboard() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {criticalAlertsData.map((alert) => {
+                  {globalCriticalAlerts.length > 0 ? globalCriticalAlerts.map((alert) => {
                     let priorityColor = 'bg-amber-100 text-amber-700';
                     if (alert.priority === 'Critical') priorityColor = 'bg-rose-100 text-rose-700';
                     if (alert.priority === 'High') priorityColor = 'bg-orange-100 text-orange-700';
@@ -1851,7 +1971,13 @@ export default function Dashboard() {
                         </td>
                       </tr>
                     );
-                  })}
+                  }) : (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-slate-500 text-sm bg-slate-50/50">
+                        No critical alerts found.
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
