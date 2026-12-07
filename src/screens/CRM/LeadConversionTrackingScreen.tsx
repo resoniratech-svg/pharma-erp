@@ -1,29 +1,35 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, SafeAreaView, ActivityIndicator } from 'react-native';
+import React, { useCallback, useState } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { leadService } from '../../services/leadService';
 
 const LeadConversionTrackingScreen = () => {
   const navigation = useNavigation<any>();
   const [leads, setLeads] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    fetchLeads();
-  }, []);
-
-  const fetchLeads = async () => {
+  const fetchLeads = useCallback(async () => {
     try {
       setLoading(true);
-      const data = await leadService.getLeads();
-      setLeads(Array.isArray(data) ? data : (data?.data || []));
-    } catch (error) {
+      setErrorMsg(null);
+      const data = await leadService.getScopedLeads();
+      setLeads(data);
+    } catch (error: any) {
       console.error('Error fetching leads:', error);
+      setErrorMsg(error?.response?.data?.message || 'Failed to load conversion analytics.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchLeads();
+    }, [fetchLeads])
+  );
 
   const totalLeads = leads.length;
   const wonLeads = leads.filter(l => l.status === 'WON' || l.status === 'CONVERTED').length;
@@ -44,6 +50,14 @@ const LeadConversionTrackingScreen = () => {
       </View>
 
       <ScrollView style={styles.content}>
+        {errorMsg && (
+          <View style={{ backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA', borderRadius: 10, padding: 12, marginBottom: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Text style={{ color: '#B91C1C', fontSize: 13, flex: 1, marginRight: 8 }}>{errorMsg}</Text>
+            <TouchableOpacity onPress={fetchLeads} style={{ backgroundColor: '#DC2626', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6 }}>
+              <Text style={{ color: '#FFF', fontSize: 12, fontWeight: '600' }}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        )}
         {loading ? (
           <ActivityIndicator size="large" color="#3B82F6" style={{ marginTop: 50 }} />
         ) : (

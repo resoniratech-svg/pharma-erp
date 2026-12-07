@@ -5,13 +5,13 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  SafeAreaView,
   TextInput,
   ActivityIndicator,
   Alert,
   Platform,
   KeyboardAvoidingView,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { leadService } from '../../services/leadService';
@@ -121,13 +121,16 @@ const LeadCreationScreen = () => {
         type: leadType,
         mobile: mobileNumber,
         email: '',
-        address: `${finalCity}, ${finalDistrict}, ${finalState}`,
+        address: [finalCity, finalDistrict, finalState].filter(Boolean).join(', '),
         territory: finalTerritory,
         status: status.toUpperCase(),
         source: leadSource,
         priority: priority,
-        assignedMrId: assignedMrId, 
+        assignedMrId: assignedMrId,
         contactPerson: contactPerson,
+        leadDate: formatDate(leadDate),
+        followUpDate: followUpDate ? formatDate(followUpDate) : undefined,
+        assignedTo: assignedTo || 'Self',
         state: finalState,
         district: finalDistrict,
         city: finalCity

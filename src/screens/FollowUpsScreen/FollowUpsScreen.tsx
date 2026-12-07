@@ -1,10 +1,11 @@
 import {
-  getAllFollowUps,
+  getFollowUpsByMr,
   completeFollowUp,
   cancelFollowUp,
   rescheduleFollowUp,
 } from '../../services/followUpService';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import {
   View,
   Text,
@@ -155,23 +156,19 @@ const FollowUpsScreen = () => {
     }
   };
 
-  useEffect(() => {
-    loadFollowUps();
-  }, []);
-
   // Filter logic on query or tab change
   useEffect(() => {
     filterAndCategorize();
   }, [visits, searchQuery, activeTab]);
 
-  const loadFollowUps = async () => {
+  const loadFollowUps = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const data = await getAllFollowUps();
-      console.log('Backend FollowUps:', data);
+      const data = await getFollowUpsByMr();
+      const followUpsList = Array.isArray(data) ? data : [];
 
-      const formattedData = data.map((item: any) => ({
+      const formattedData = followUpsList.map((item: any) => ({
         id: item.id,
         doctorName:
           item.doctor?.doctorName ||
@@ -213,7 +210,13 @@ const FollowUpsScreen = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadFollowUps();
+    }, [loadFollowUps])
+  );
 
   const onRefresh = async () => {
     setRefreshing(true);

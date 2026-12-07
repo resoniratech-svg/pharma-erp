@@ -71,12 +71,19 @@ const toEpoch = (raw: string | null | undefined): number => {
   return isNaN(t) ? 0 : t;
 };
 
-/** Safely call an async API function; returns fallback on error */
-async function safeCall<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
+/** Safely call an async API function; tracks 401 auth failures cleanly */
+async function safeCall<T>(
+  fn: () => Promise<T>,
+  fallback: T,
+  onUnauthorized?: () => void
+): Promise<T> {
   try {
     const result = await fn();
     return (Array.isArray(result) ? result : result ?? fallback) as T;
-  } catch {
+  } catch (err: any) {
+    if (err?.response?.status === 401 && onUnauthorized) {
+      onUnauthorized();
+    }
     return fallback;
   }
 }
@@ -127,9 +134,13 @@ const ActivityTrackingScreen = () => {
     setError(null);
     try {
       const compiled: ActivityLog[] = [];
+      let hadUnauthorized = false;
+      const markUnauthorized = () => {
+        hadUnauthorized = true;
+      };
 
       // ── 1. Doctor Visits ────────────────────────────────────────────────────
-      const doctorVisits = await safeCall(() => getDoctorVisitsByMr(), []);
+      const doctorVisits = await safeCall(() => getDoctorVisitsByMr(), [], markUnauthorized);
       const dvArr = Array.isArray(doctorVisits) ? doctorVisits : [];
       dvArr.forEach((d: any, idx: number) => {
         const doctorName =
@@ -154,7 +165,7 @@ const ActivityTrackingScreen = () => {
       });
 
       // ── 2. Chemist Visits ───────────────────────────────────────────────────
-      const chemistVisits = await safeCall(() => getChemistVisitsByMr(), []);
+      const chemistVisits = await safeCall(() => getChemistVisitsByMr(), [], markUnauthorized);
       const cvArr = Array.isArray(chemistVisits) ? chemistVisits : [];
       cvArr.forEach((c: any, idx: number) => {
         const shopName =
@@ -179,7 +190,7 @@ const ActivityTrackingScreen = () => {
       });
 
       // ── 3. Retailer Orders ──────────────────────────────────────────────────
-      const orders = await safeCall(() => getRetailerOrders(), []);
+      const orders = await safeCall(() => getRetailerOrders(), [], markUnauthorized);
       const ordArr = Array.isArray(orders) ? orders : [];
       ordArr.forEach((o: any, idx: number) => {
         const customerName =
@@ -203,7 +214,7 @@ const ActivityTrackingScreen = () => {
       });
 
       // ── 4. Expense Claims ───────────────────────────────────────────────────
-      const expenses = await safeCall(() => getExpensesByMr(), []);
+      const expenses = await safeCall(() => getExpensesByMr(), [], markUnauthorized);
       const expArr = Array.isArray(expenses) ? expenses : [];
       expArr.forEach((e: any, idx: number) => {
         const rawTs = e.submittedAt || e.expenseDate || e.createdAt;
@@ -221,7 +232,7 @@ const ActivityTrackingScreen = () => {
       });
 
       // ── 5. Attendance ───────────────────────────────────────────────────────
-      const attendance = await safeCall(() => getAttendanceLogs(), []);
+      const attendance = await safeCall(() => getAttendanceLogs(), [], markUnauthorized);
       const attArr = Array.isArray(attendance) ? attendance : [];
       attArr.forEach((a: any, idx: number) => {
         const checkInRaw = a.checkInTime || a.checkinTime || a.createdAt;
@@ -252,7 +263,7 @@ const ActivityTrackingScreen = () => {
       });
 
       // ── 6. Meetings ─────────────────────────────────────────────────────────
-      const meetings = await safeCall(() => getMeetingsByMr(), []);
+      const meetings = await safeCall(() => getMeetingsByMr(), [], markUnauthorized);
       const meetArr = Array.isArray(meetings) ? meetings : [];
       meetArr.forEach((m: any, idx: number) => {
         const rawTs = m.meetingDate || m.date || m.createdAt;
@@ -270,7 +281,7 @@ const ActivityTrackingScreen = () => {
       });
 
       // ── 7. Follow-Ups ───────────────────────────────────────────────────────
-      const followUps = await safeCall(() => getFollowUpsByMr(), []);
+      const followUps = await safeCall(() => getFollowUpsByMr(), [], markUnauthorized);
       const fupArr = Array.isArray(followUps) ? followUps : [];
       fupArr.forEach((f: any, idx: number) => {
         const rawTs = f.followUpDate || f.scheduledDate || f.createdAt;
@@ -289,7 +300,7 @@ const ActivityTrackingScreen = () => {
       });
 
       // ── 8. Daily Reports ───────────────────────────────────────────────────
-      const reports = await safeCall(() => getDailyReportsByMr(), []);
+      const reports = await safeCall(() => getDailyReportsByMr(), [], markUnauthorized);
       const repArr = Array.isArray(reports) ? reports : [];
       repArr.forEach((r: any, idx: number) => {
         const rawTs = r.reportDate || r.createdAt;
@@ -309,6 +320,9 @@ const ActivityTrackingScreen = () => {
       // ── Sort newest first ────────────────────────────────────────────────────
       compiled.sort((a, b) => b.timestamp - a.timestamp);
       setLogs(compiled);
+      if (hadUnauthorized && compiled.length === 0) {
+        setError('Session expired or unauthorized. Please sign out and log in again.');
+      }
     } catch (e) {
       console.error('Error compiling activity logs:', e);
       setError('Failed to load activity data. Please check your connection.');

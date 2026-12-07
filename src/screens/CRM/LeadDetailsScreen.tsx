@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, SafeAreaView, ActivityIndicator, TextInput, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, Alert } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { leadService } from '../../services/leadService';
@@ -8,14 +9,15 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 const LeadDetailsScreen = () => {
   const navigation = useNavigation<any>();
   const route = useRoute<any>();
-  const leadId = route.params?.leadId || route.params?.lead?.id;
+  const initialLead = route.params?.lead || null;
+  const leadId = route.params?.leadId || initialLead?.id;
   
-  const [lead, setLead] = useState<any>(null);
+  const [lead, setLead] = useState<any>(initialLead);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   
-  const [status, setStatus] = useState('');
-  const [notes, setNotes] = useState('');
+  const [status, setStatus] = useState(initialLead?.status || '');
+  const [notes, setNotes] = useState(initialLead?.notes || '');
   
   const [userRole, setUserRole] = useState('');
 
@@ -35,26 +37,34 @@ const LeadDetailsScreen = () => {
     try {
       setLoading(true);
       const data = await leadService.getLeadById(leadId);
-      setLead(data?.data || null);
-      setStatus(data?.data?.status || '');
-      setNotes(data?.data?.notes || '');
-    } catch (error) {
+      const fetched = data?.data || data || null;
+      if (fetched) {
+        setLead(fetched);
+        setStatus(fetched.status || '');
+        setNotes(fetched.notes || '');
+      }
+    } catch (error: any) {
       console.error('Error fetching lead details:', error);
-      Alert.alert('Error', 'Failed to load lead details.');
+      const msg = error?.response?.data?.message || 'Failed to load lead details.';
+      Alert.alert('Error', msg);
     } finally {
       setLoading(false);
     }
   };
 
   const handleUpdate = async () => {
+    if (!status) {
+      Alert.alert('Validation', 'Please select a pipeline stage.');
+      return;
+    }
     try {
       setSaving(true);
-      await leadService.convertLead(leadId, status, notes);
-      Alert.alert('Success', 'Lead updated successfully!');
+      await leadService.updateLead(leadId, { status });
+      Alert.alert('Success', 'Lead stage updated successfully!');
       fetchLead();
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error updating lead:', error);
-      Alert.alert('Error', 'Failed to update lead.');
+      Alert.alert('Error', error?.response?.data?.message || 'Failed to update lead.');
     } finally {
       setSaving(false);
     }

@@ -1,15 +1,32 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, SafeAreaView, TextInput, ActivityIndicator, Alert, Platform } from 'react-native';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import { useNavigation } from '@react-navigation/native';
+import React, { useState, useCallback } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  TextInput,
+  ActivityIndicator,
+  Alert,
+  RefreshControl,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { leadService } from '../../services/leadService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+
+const STATUS_FILTERS = ['ALL', 'NEW', 'CONTACTED', 'QUALIFIED', 'CONVERTED'];
 
 const MyLeadsScreen = () => {
   const navigation = useNavigation<any>();
   const [leads, setLeads] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [showFilters, setShowFilters] = useState(false);
+  const [statusFilter, setStatusFilter] = useState('ALL');
   
   // KPI Stats
   const [stats, setStats] = useState({
@@ -18,34 +35,41 @@ const MyLeadsScreen = () => {
     followUpsDue: 0
   });
 
-  const fetchLeads = async () => {
+  const fetchLeads = useCallback(async (isRefresh = false) => {
     try {
-      setLoading(true);
-      const mrIdStr = await AsyncStorage.getItem('@mrId');
-      const mrId = mrIdStr ? parseInt(mrIdStr, 10) : null;
-
-      if (!mrId) {
-        Alert.alert('Error', 'MR ID not found');
-        return;
+      if (isRefresh) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
       }
+      setErrorMsg(null);
 
-      const response = await leadService.getLeadsByMr(mrId);
-      const data = response?.data || [];
-      setLeads(data);
+      const mrIdStr = await AsyncStorage.getItem('@mrId');
+      const mrId = mrIdStr && mrIdStr !== 'null' && mrIdStr !== 'undefined' ? parseInt(mrIdStr, 10) : null;
+
+      const data = mrId
+        ? (() => leadService.getLeadsByMr(mrId).then((res: any) => (Array.isArray(res) ? res : res?.data || [])))()
+        : await leadService.getScopedLeads();
+
+      const resolvedData = Array.isArray(data) ? data : [];
+      setLeads(resolvedData);
       
       // Calculate KPIs
       let assigned = 0;
       let newCount = 0;
       let followUp = 0;
       
-      data.forEach((lead: any) => {
+      resolvedData.forEach((lead: any) => {
         if (lead.status !== 'CLOSED' && lead.status !== 'CONVERTED') {
           assigned++;
         }
         if (lead.status === 'NEW') {
           newCount++;
         }
-        if (lead.followUps && lead.followUps.some((f: any) => f.status === 'PENDING')) {
+        const hasPendingFollowUp =
+          (Array.isArray(lead.followUps) && lead.followUps.some((f: any) => f.status === 'PENDING')) ||
+          Boolean(lead.followUpDate);
+        if (hasPendingFollowUp) {
           followUp++;
         }
       });
@@ -56,24 +80,41 @@ const MyLeadsScreen = () => {
         followUpsDue: followUp
       });
 
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error fetching leads:', error);
-      Alert.alert('Error', 'Failed to fetch leads');
+      const status = error?.response?.status;
+      const msg =
+        status === 401
+          ? 'Session expired or unauthorized. Please sign out and log in again.'
+          : error?.response?.data?.message || 'Failed to fetch leads. Pull down or tap Retry.';
+      setErrorMsg(msg);
+      if (!isRefresh) {
+        Alert.alert('Error', msg);
+      }
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
-  };
-
-  useEffect(() => {
-    fetchLeads();
   }, []);
 
-  const filteredLeads = leads.filter(l => 
-    l.name?.toLowerCase().includes(searchQuery.toLowerCase()) || 
-    l.mobile?.includes(searchQuery) ||
-    l.id?.toString().includes(searchQuery) ||
-    l.territory?.toLowerCase().includes(searchQuery.toLowerCase())
+  useFocusEffect(
+    useCallback(() => {
+      fetchLeads(false);
+    }, [fetchLeads])
   );
+
+  const filteredLeads = leads.filter(l => {
+    const matchesStatus = statusFilter === 'ALL' || String(l.status || '').toUpperCase() === statusFilter;
+    const q = searchQuery.toLowerCase();
+    const matchesQuery =
+      !q ||
+      l.name?.toLowerCase().includes(q) ||
+      l.mobile?.includes(searchQuery) ||
+      l.leadCode?.toLowerCase().includes(q) ||
+      l.id?.toString().includes(searchQuery) ||
+      l.territory?.toLowerCase().includes(q);
+    return matchesStatus && matchesQuery;
+  });
 
   const renderStatusBadge = (status: string) => {
     let bgColor = '#F3F4F6';
@@ -115,7 +156,12 @@ const MyLeadsScreen = () => {
         <View style={{ width: 28 }} />
       </View>
 
-      <ScrollView style={styles.content} contentContainerStyle={{ paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        style={styles.content}
+        contentContainerStyle={{ paddingBottom: 40 }}
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => fetchLeads(true)} />}
+      >
         
         {/* KPI Cards */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.kpiContainer}>
@@ -159,11 +205,39 @@ const MyLeadsScreen = () => {
               onChangeText={setSearchQuery}
             />
           </View>
-          <TouchableOpacity style={styles.filterBtn}>
-            <Ionicons name="filter" size={20} color="#64748B" />
-            <Text style={styles.filterText}>Filters</Text>
+          <TouchableOpacity
+            style={[styles.filterBtn, showFilters && styles.filterBtnActive]}
+            onPress={() => setShowFilters(!showFilters)}
+          >
+            <Ionicons name="filter" size={20} color={showFilters ? '#1E3A8A' : '#64748B'} />
+            <Text style={[styles.filterText, showFilters && { color: '#1E3A8A', fontWeight: '700' }]}>Filters</Text>
           </TouchableOpacity>
         </View>
+
+        {showFilters && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 16 }}>
+            {STATUS_FILTERS.map((st) => (
+              <TouchableOpacity
+                key={st}
+                onPress={() => setStatusFilter(st)}
+                style={[styles.filterChip, statusFilter === st && styles.filterChipActive]}
+              >
+                <Text style={[styles.filterChipText, statusFilter === st && styles.filterChipTextActive]}>
+                  {st}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        )}
+
+        {errorMsg && (
+          <View style={styles.errorBanner}>
+            <Text style={styles.errorBannerText}>{errorMsg}</Text>
+            <TouchableOpacity onPress={() => fetchLeads(false)} style={styles.retryBtn}>
+              <Text style={styles.retryBtnText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* List */}
         {loading ? (
@@ -175,12 +249,13 @@ const MyLeadsScreen = () => {
           </View>
         ) : (
           filteredLeads.map((lead, index) => {
-            const nextFollowUp = lead.followUps?.find((f:any) => f.status === 'PENDING')?.date;
+            const pendingFollowUp = lead.followUps?.find((f: any) => f.status === 'PENDING');
+            const nextFollowUp = pendingFollowUp?.followUpDate || pendingFollowUp?.date || lead.followUpDate;
             
             return (
               <View key={lead.id?.toString() || index.toString()} style={styles.leadCard}>
                 <View style={styles.cardHeader}>
-                  <Text style={styles.leadId}>LD-{lead.id || '17865245'}</Text>
+                  <Text style={styles.leadId}>{lead.leadCode || `LD-${lead.id || '0'}`}</Text>
                   {renderStatusBadge(lead.status)}
                 </View>
                 
@@ -193,7 +268,7 @@ const MyLeadsScreen = () => {
                   </View>
                   <View style={styles.infoCol}>
                     <Text style={styles.infoLabel}>CONTACT</Text>
-                    <Text style={styles.infoValue}>{lead.mobile}</Text>
+                    <Text style={styles.infoValue}>{lead.mobile || 'N/A'}</Text>
                   </View>
                 </View>
                 
@@ -204,7 +279,13 @@ const MyLeadsScreen = () => {
                   </View>
                   <View style={styles.infoCol}>
                     <Text style={styles.infoLabel}>NEXT FOLLOW-UP</Text>
-                    <Text style={styles.infoValue}>{nextFollowUp ? new Date(nextFollowUp).toLocaleDateString() : 'None'}</Text>
+                    <Text style={styles.infoValue}>
+                      {nextFollowUp
+                        ? isNaN(new Date(nextFollowUp).getTime())
+                          ? String(nextFollowUp)
+                          : new Date(nextFollowUp).toLocaleDateString()
+                        : 'None'}
+                    </Text>
                   </View>
                 </View>
                 
@@ -323,12 +404,68 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     height: 44,
     borderRadius: 8,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  filterBtnActive: {
+    borderColor: '#1E3A8A',
+    backgroundColor: '#EFF6FF',
   },
   filterText: {
     marginLeft: 6,
     fontSize: 14,
     color: '#64748B',
     fontWeight: '500',
+  },
+  filterChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 20,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    marginRight: 8,
+  },
+  filterChipActive: {
+    backgroundColor: '#1E3A8A',
+    borderColor: '#1E3A8A',
+  },
+  filterChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  filterChipTextActive: {
+    color: '#FFFFFF',
+  },
+  errorBanner: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  errorBannerText: {
+    flex: 1,
+    fontSize: 13,
+    color: '#B91C1C',
+  },
+  retryBtn: {
+    backgroundColor: '#DC2626',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 6,
+  },
+  retryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '600',
   },
   emptyContainer: {
     alignItems: 'center',
