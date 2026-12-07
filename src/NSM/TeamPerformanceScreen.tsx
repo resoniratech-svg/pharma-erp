@@ -26,16 +26,52 @@ const NSMTeamPerformanceScreen = () => {
   const [dropdownTarget, setDropdownTarget] = useState<'target' | 'region' | 'state' | null>(null);
 
   
-  const [teamPerformanceData, setTeamPerformanceData] = useState<any>([]);
+  const [teamPerformanceData, setTeamPerformanceData] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
     const fetchData = async () => {
       try {
         const res = await api.get('/dashboard/nsm/team-performance', { headers: { Authorization: `Bearer ${await AsyncStorage.getItem('@token')}` } });
-        if (res?.data?.data) {
-          setTeamPerformanceData(res.data.data);
-        }
+        const rows = Array.isArray(res?.data?.data) ? res.data.data : [];
+        const formatCr = (amt: number) => `₹${(amt / 10000000).toFixed(2)} Cr`;
+        const mapped = rows.map((r: any, idx: number) => {
+          const rawTarget = Number(r.target || 0);
+          const rawAchieved = Number(r.achievement || 0);
+          const achvVal = rawTarget > 0 ? (rawAchieved / rawTarget) * 100 : 0;
+          const activeAsms = Number(r.activeAsms || 0);
+          const activeMrs = Number(r.activeMrs || 0);
+          const status =
+            achvVal >= 90
+              ? 'Excellent'
+              : achvVal >= 70
+                ? 'Good'
+                : achvVal >= 40
+                  ? 'Average'
+                  : 'Needs Attention';
+
+          return {
+            ...r,
+            id: String(r.id || r.empCode || `rsm-${idx}`),
+            empCode: r.empCode || `RSM-${idx + 1}`,
+            empName: r.name || r.empName || 'Unknown',
+            state: r.state || 'N/A',
+            rawTarget,
+            rawAchieved,
+            target: formatCr(rawTarget),
+            achieved: formatCr(rawAchieved),
+            achvPctVal: achvVal,
+            achvPct: `${achvVal.toFixed(1)}%`,
+            activeAsms,
+            activeMrs,
+            teamStrength: `${activeAsms} ASM | ${activeMrs} MR`,
+            attdPct: `${Number(r.attendancePct || 0)}%`,
+            orders: String(Number(r.orders || 0)),
+            drVisits: String(Number(r.docVisits || 0)),
+            status,
+          };
+        });
+        setTeamPerformanceData(mapped);
       } catch (e) {
         console.log('Failed to fetch teamPerformanceData', e);
       } finally {
@@ -111,24 +147,23 @@ const NSMTeamPerformanceScreen = () => {
   };
 
   // Dynamic Summary Stats Calculations
-  const parseCr = (val: string) => parseFloat((val ? String(val) : '0').replace(/[^\d.]/g, '')) || 0;
-  const parsePct = (val: string) => parseFloat((val ? String(val) : '0').replace('%', '')) || 0;
-  const parseMembers = (val: string) => parseInt((val ? String(val) : '0').replace(/[^\d]/g, '')) || 0;
-
   const activeRSMs = filteredData.length;
-  
-  const totalFieldForce = filteredData.reduce((sum, row) => sum + parseMembers(row.teamStrength), 0);
-  
-  let topRsmRow = filteredData[0];
-  if (filteredData.length > 0) {
-    topRsmRow = filteredData.length > 0 ? filteredData.reduce((prev: any, current: any) => 
-      parsePct(prev.achvPct) > parsePct(current.achvPct) ? prev : current
-    ) : { name: 'N/A', achvPct: '0%' };
-  }
+  const totalAsms = filteredData.reduce((sum, row) => sum + Number(row.activeAsms || 0), 0);
+  const totalMrs = filteredData.reduce((sum, row) => sum + Number(row.activeMrs || 0), 0);
+  const totalFieldForce = totalAsms + totalMrs;
 
-  const totalTarget = filteredData.reduce((sum, row) => sum + parseCr(row.target), 0);
-  const totalAchieved = filteredData.reduce((sum, row) => sum + parseCr(row.achieved), 0);
-  const overallAchvPct = totalTarget > 0 ? ((totalAchieved / totalTarget) * 100).toFixed(1) : '0.0';
+  const topRsmRow =
+    filteredData.length > 0
+      ? filteredData.reduce((prev: any, current: any) =>
+          (prev.achvPctVal || 0) >= (current.achvPctVal || 0) ? prev : current
+        )
+      : null;
+
+  const totalTargetRaw = filteredData.reduce((sum, row) => sum + Number(row.rawTarget || 0), 0);
+  const totalAchievedRaw = filteredData.reduce((sum, row) => sum + Number(row.rawAchieved || 0), 0);
+  const totalTarget = totalTargetRaw / 10000000;
+  const totalAchieved = totalAchievedRaw / 10000000;
+  const overallAchvPct = totalTargetRaw > 0 ? ((totalAchievedRaw / totalTargetRaw) * 100).toFixed(1) : '0.0';
 
   const getDropdownOptions = () => {
     if (dropdownTarget === 'target') return targetOptions;
@@ -194,7 +229,7 @@ const NSMTeamPerformanceScreen = () => {
             <View style={styles.iconCircleBlue}><Ionicons name="people-outline" size={18} color="#1E3A8A" /></View>
             <Text style={styles.summaryLabel}>Total Field Force</Text>
             <Text style={styles.summaryValue}>{totalFieldForce}</Text>
-            <Text style={styles.summarySubtext}>{activeRSMs} ASM | {totalFieldForce - activeRSMs} MR</Text>
+            <Text style={styles.summarySubtext}>{totalAsms} ASM | {totalMrs} MR</Text>
           </View>
 
           <View style={styles.summaryCard}>
@@ -230,10 +265,10 @@ const NSMTeamPerformanceScreen = () => {
                 <Text style={[styles.th, { width: 60, textAlign: 'center' }]}>ACTION</Text>
               </View>
 
-              {filteredData.map((row) => {
+              {filteredData.map((row, idx) => {
                 const statusStyle = getStatusStyle(row.status);
                 return (
-                <View key={row.id} style={styles.tableRow}>
+                <View key={row.id || row.empCode || String(idx)} style={styles.tableRow}>
                   <Text style={[styles.td, { width: 110 }]}>{row.empCode || row.role || 'N/A'}</Text>
                   <Text style={[styles.td, { width: 110, fontWeight: 'bold' }]}>{row.empName || row.name || 'N/A'}</Text>
                   <Text style={[styles.td, { width: 90 }]}>{row.state || row.role || 'N/A'}</Text>
