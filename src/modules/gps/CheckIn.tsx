@@ -223,6 +223,7 @@ export default function CheckIn() {
         const st = await attendanceService.getTodayStatus();
         setStatusState(st);
         await attendanceService.loadAttendance();
+        window.dispatchEvent(new Event('attendanceUpdated'));
       } catch (e) {
         console.error("Failed to load status on checkin mount:", e);
       }

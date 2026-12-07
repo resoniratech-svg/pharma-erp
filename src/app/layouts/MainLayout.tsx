@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -557,26 +557,37 @@ export function MainLayout() {
   const location = useLocation();
   const navigate = useNavigate();
 
-  // Check live attendance status for field force enforcement
+  // Check live attendance status for field force enforcement (syncs across web & mobile check-ins)
+  const verifyAttendance = useCallback(async () => {
+    try {
+      const st = await attendanceService.getTodayStatus();
+      setAttendanceStatus({
+        isCheckedIn: st.isCheckedIn,
+        isCheckedOut: st.isCheckedOut
+      });
+    } catch (e) {
+      console.warn("Could not check live attendance status:", e);
+    }
+  }, []);
+
   useEffect(() => {
-    const verifyAttendance = async () => {
-      try {
-        const st = await attendanceService.getTodayStatus();
-        setAttendanceStatus({
-          isCheckedIn: st.isCheckedIn,
-          isCheckedOut: st.isCheckedOut
-        });
-      } catch (e) {
-        console.warn("Could not check live attendance status:", e);
-      }
-    };
     verifyAttendance();
 
+    const handleVisibilityOrFocus = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        verifyAttendance();
+      }
+    };
+
     window.addEventListener('attendanceUpdated', verifyAttendance);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
     return () => {
       window.removeEventListener('attendanceUpdated', verifyAttendance);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
     };
-  }, []);
+  }, [verifyAttendance]);
 
   // Load backend database records in parallel on mount to populate the cache globally
   useEffect(() => {
@@ -669,6 +680,11 @@ export function MainLayout() {
       setShowCheckInModal(false);
     }
   }, [location.pathname, attendanceStatus, activeRole, authUser]);
+
+  // Re-verify live attendance from backend on route navigation so mobile check-ins unlock web immediately
+  useEffect(() => {
+    verifyAttendance();
+  }, [location.pathname, verifyAttendance]);
   
   const getRoleTitle = (roleIdOrName?: string) => {
     if (!roleIdOrName) return activeRoleData.title;
@@ -1266,22 +1282,20 @@ const activeStyle =
               <h3 className="text-xl font-bold text-slate-900 mb-2">Check-In Required</h3>
               <p className="text-slate-600 text-sm mb-6 leading-relaxed">
                 {attendanceStatus.isCheckedOut ? 
-                  "Your work shift for today has already ended (Checked-Out). Field operations are locked until your next shift." :
+                  "Your previous session today has been checked out. Please Check-In again to resume field operations." :
                   "Before performing any operational activities or accessing CRM features, you must record your starting attendance for the day."
                 }
               </p>
               <div className="flex flex-col gap-3">
-                {!attendanceStatus.isCheckedOut && (
-                  <button
-                    onClick={() => {
-                      setShowCheckInModal(false);
-                      navigate('/workspace/gps/check-in');
-                    }}
-                    className="w-full py-3 bg-[#163c78] hover:bg-[#112d5a] text-white font-semibold rounded-xl transition-colors shadow-sm"
-                  >
-                    Go to Check-In Now
-                  </button>
-                )}
+                <button
+                  onClick={() => {
+                    setShowCheckInModal(false);
+                    navigate('/workspace/gps/check-in');
+                  }}
+                  className="w-full py-3 bg-[#163c78] hover:bg-[#112d5a] text-white font-semibold rounded-xl transition-colors shadow-sm"
+                >
+                  Go to Check-In Now
+                </button>
                 <button
                   onClick={() => {
                     setShowCheckInModal(false);

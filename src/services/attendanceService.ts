@@ -21,6 +21,13 @@ export interface AttendanceRecord {
 
 let attendanceRecords: AttendanceRecord[] = [];
 
+const getLocalDateStr = (d: Date = new Date()) => {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
 const getUserPrefix = () => {
   const user = authService.getCurrentUser();
   return user ? user.id : 'default';
@@ -106,15 +113,17 @@ export const attendanceService = {
       } catch (e) {}
     }
 
-    const todayStr = new Date().toISOString().split('T')[0];
-    const todayLog = recs.find(r => r.date === todayStr);
-    const isCheckedIn = !!todayLog && (!todayLog.checkOutTime || todayLog.checkOutTime === '-');
-    const isCheckedOut = !!todayLog && (!!todayLog.checkOutTime && todayLog.checkOutTime !== '-');
+    const todayStr = getLocalDateStr();
+    const todayLogs = recs.filter(r => r.date === todayStr);
+    const activeLog = todayLogs.find(r => !r.checkOutTime || r.checkOutTime === '-');
+    const todayLog = activeLog || todayLogs[0];
+    const isCheckedIn = !!activeLog;
+    const isCheckedOut = !isCheckedIn && !!todayLog && (!!todayLog.checkOutTime && todayLog.checkOutTime !== '-');
 
     return {
       isCheckedIn,
       isCheckedOut,
-      activeRecord: isCheckedIn ? todayLog : null,
+      activeRecord: activeLog || null,
       todayRecord: todayLog || null
     };
   },
@@ -188,7 +197,7 @@ export const attendanceService = {
           };
         });
 
-        const todayStr = new Date().toISOString().split('T')[0];
+        const todayStr = getLocalDateStr();
         const localToday = attendanceRecords.find(r => r.date === todayStr);
         const mappedToday = mappedRecords.find(r => r.date === todayStr);
 
@@ -202,15 +211,17 @@ export const attendanceService = {
         localStorage.setItem(getRecordsKey(), JSON.stringify(attendanceRecords));
         localStorage.setItem('web_attendance_records', JSON.stringify(attendanceRecords));
 
-        // Sync today_checkin logic
-        const todayRecord = attendanceRecords.find(r => r.date === todayStr);
+        // Sync today_checkin logic (prefer any active session over completed ones)
+        const todayRecords = attendanceRecords.filter(r => r.date === todayStr);
+        const activeTodayRecord = todayRecords.find(r => r.dayStatus === 'In-Progress');
+        const todayRecord = activeTodayRecord || todayRecords[0];
         if (todayRecord) {
           const checkedIn = todayRecord.dayStatus === 'In-Progress';
           const checkinPayload = {
             checkedIn,
             user: todayRecord.repName,
             time: todayRecord.checkInDateTime,
-            checkedOut: todayRecord.dayStatus === 'Completed'
+            checkedOut: !checkedIn && todayRecord.dayStatus === 'Completed'
           };
           localStorage.setItem(getCheckinKey(), JSON.stringify(checkinPayload));
           localStorage.setItem('today_checkin', JSON.stringify(checkinPayload));

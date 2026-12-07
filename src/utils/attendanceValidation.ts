@@ -69,12 +69,6 @@ export const validateCheckIn = (): boolean => {
       return false;
     }
 
-    // Prevent action after checkout
-    if (todayCheckin.checkedOut) {
-      alert("You have already checked out for today. You cannot log new activities.");
-      return false;
-    }
-
     return true;
   } catch (error) {
     console.error("Error validating attendance", error);
