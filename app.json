@@ -43,6 +43,12 @@
         "projectId": "ac2186cc-f645-49fb-a4e0-7d5f980089ef"
       }
     },
+    "updates": {
+      "url": "https://u.expo.dev/ac2186cc-f645-49fb-a4e0-7d5f980089ef"
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
     "owner": "resonira_technologies"
   }
 }
