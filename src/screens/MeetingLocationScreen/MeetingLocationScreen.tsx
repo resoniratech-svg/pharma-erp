@@ -12,6 +12,8 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import * as Location from 'expo-location';
+import { getMeetingsByMr, completeMeeting } from '../../services/meetingService';
+import { api } from '../../services/api';
 
 interface Meeting {
   id: number;
@@ -49,47 +51,33 @@ const MeetingLocationScreen = () => {
 
   const loadMeetingsAndLogs = async () => {
     try {
-      const stored = await AsyncStorage.getItem('@meetings');
-      const allMeetings = safeJsonParse(stored, []);
-      
+      const serverMeetings = await getMeetingsByMr();
+      const allMeetings = (Array.isArray(serverMeetings) ? serverMeetings : []).map((m: any) => {
+        const dt = m.meetingDate ? new Date(m.meetingDate) : null;
+        return {
+          id: m.id,
+          topic: m.title || m.topic || 'Scheduled Meeting',
+          venue: m.location || m.venue || 'Field Location',
+          date: dt && !isNaN(dt.getTime()) ? dt.toISOString().split('T')[0] : (m.date || ''),
+          time: dt && !isNaN(dt.getTime()) ? dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : (m.time || '-'),
+          status: m.status || 'SCHEDULED',
+        };
+      });
+
       const todayDate = new Date();
       todayDate.setHours(0, 0, 0, 0);
 
       const activeMeetings = allMeetings.filter((m: any) => {
+        if (String(m.status).toUpperCase() === 'CANCELLED') return false;
         if (!m.date) return true;
-        
-        let mDate = new Date();
-        const datePart = m.date.split(' ')[0];
-        const parts = datePart.split('-');
-        if (parts.length === 3) {
-           if (parts[0].length === 4) {
-              mDate = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
-           } else {
-              const day = parseInt(parts[0], 10);
-              const year = parseInt(parts[2], 10);
-              let monthStr = parts[1];
-              let monthNum = 0;
-              
-              if (!isNaN(parseInt(monthStr, 10))) {
-                 monthNum = parseInt(monthStr, 10) - 1;
-              } else {
-                 const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-                 monthNum = months.indexOf(monthStr.toLowerCase());
-              }
-              mDate = new Date(year, monthNum, day);
-           }
-        } else {
-          mDate = new Date(m.date);
-        }
-
+        const mDate = new Date(m.date);
         if (isNaN(mDate.getTime())) return true;
-        
         mDate.setHours(0, 0, 0, 0);
         return mDate.getTime() >= todayDate.getTime();
       });
 
       setMeetings(activeMeetings);
-      
+
       const storedLogs = await AsyncStorage.getItem('@meeting_gps_logs');
       setLogs(safeJsonParse(storedLogs, []));
     } catch (e) {
@@ -165,6 +153,17 @@ const MeetingLocationScreen = () => {
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         status: type,
       };
+
+      try {
+        await api.put(`/meetings/${meet.id}`, {
+          location: `${meet.venue} (${lat.toFixed(5)}, ${lng.toFixed(5)})`,
+        });
+        if (type === 'Checked-Out') {
+          await completeMeeting(meet.id);
+        }
+      } catch (apiErr) {
+        console.log('Failed to sync meeting GPS to backend:', apiErr);
+      }
 
       // Functional state update avoids stale closures and race conditions
       setLogs((prevLogs) => {

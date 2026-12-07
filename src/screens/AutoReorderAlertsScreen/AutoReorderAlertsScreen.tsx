@@ -14,6 +14,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
+import { getLowStockAlerts } from '../../services/productService';
 
 interface ReorderAlert {
   id: string;
@@ -60,12 +61,29 @@ const AutoReorderAlertsScreen = () => {
     }
     setError(null);
     try {
-      const stored = await AsyncStorage.getItem('@reorder_alerts');
-      if (stored) {
-        setAlerts(safeJsonParse(stored, []));
-      } else {
-        setAlerts([]);
-      }
+      const data = await getLowStockAlerts();
+      const mapped: ReorderAlert[] = (Array.isArray(data) ? data : []).map((item: any, idx: number) => {
+        const currentStock = Number(item.currentStock ?? 0);
+        const minStock = Number(item.minStock ?? 0);
+        const suggestedQty = Math.max(10, minStock * 2 - currentStock);
+        const priority: 'High' | 'Medium' | 'Low' =
+          currentStock <= 0 || currentStock <= minStock * 0.5
+            ? 'High'
+            : currentStock <= minStock
+              ? 'Medium'
+              : 'Low';
+
+        return {
+          id: String(item.inventoryId || idx + 1),
+          productName: item.productName || 'Unknown Product',
+          currentStock,
+          reorderLevel: minStock,
+          suggestedQty,
+          priority,
+          sku: item.warehouseId ? `WH-${item.warehouseId}` : undefined,
+        };
+      });
+      setAlerts(mapped);
     } catch (e) {
       console.log('Failed to load reorder alerts', e);
       setError('Failed to load reorder alerts.');

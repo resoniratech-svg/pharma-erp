@@ -1,12 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useNavigation } from '@react-navigation/native';
-import React, { useEffect, useState } from 'react';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
+import React, { useCallback, useState } from 'react';
 import { Alert, Modal, Platform, SafeAreaView, ScrollView, Share, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
-// // REMOVED JSPDF
-// // REMOVED JSPDF
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
-import { getASMTargetSummary } from '../services/targetService';
+import {
+  getASMTargetSummary,
+  allocateTarget,
+  updateTargetAllocation,
+} from '../services/targetService';
+import { getMyTeam } from '../services/employeeService';
 
 const ASMTargetAllocationScreen = () => {
   const navigation = useNavigation<any>();
@@ -15,41 +18,84 @@ const ASMTargetAllocationScreen = () => {
 
   const [targetOverview, setTargetOverview] = useState<any[]>([]);
   const [mrAllocations, setMrAllocations] = useState<any[]>([]);
+  const [activeParentAllocation, setActiveParentAllocation] = useState<any>(null);
+  const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    fetchTargets();
-  }, []);
-
-  const fetchTargets = async () => {
+  const fetchTargets = useCallback(async () => {
     try {
-      const data = await getASMTargetSummary();
-      if (data && data.length > 0) {
-        setTargetOverview(data.map((d: any) => ({
-           id: d.id || Math.random().toString(),
-           financialYear: d.financialYear || 'FY 2026-27',
-           planningPeriod: 'Full Year',
-           startDate: new Date().toLocaleDateString(),
-           status: 'Partially Allocated',
-           receivedAmount: (d.targetAmount || 0).toLocaleString(),
-           allocatedDown: (d.allocatedAmount || 0).toLocaleString(),
-           remainingBalance: (d.remainingAmount || 0).toLocaleString()
-        })));
-        
-        const team = data[0].teamAllocations || [];
-        setMrAllocations(team.map((a: any) => ({
-           id: a.employeeId?.toString() || Math.random().toString(),
-           code: a.employeeCode || '-',
-           name: a.employeeName || 'Unknown',
-           hq: a.headquarters || '-',
-           territory: a.territory || '-',
-           allocated: a.amount || '0',
-           status: (a.amount && a.amount > 0) ? 'Allocated' : 'Pending'
-        })));
-      }
+      const [summaryRes, teamRes] = await Promise.all([
+        getASMTargetSummary().catch(() => []),
+        getMyTeam().catch(() => []),
+      ]);
+      const summaries = Array.isArray(summaryRes) ? summaryRes : [];
+      const team = Array.isArray(teamRes) ? teamRes : [];
+      const reportingMRs = team.filter(
+        (e: any) => !e.designation || e.designation === 'Medical Representative'
+      );
+
+      setTargetOverview(
+        summaries.map((d: any) => {
+          const p = d.parentAllocation || {};
+          const total = Number(p.targetAmount || 0);
+          const alloc = Number(d.allocatedAmount || 0);
+          const rem = Number(d.remainingAmount ?? Math.max(0, total - alloc));
+          const status =
+            rem === 0 && total > 0
+              ? 'Fully Allocated'
+              : alloc > 0
+                ? 'Partially Allocated'
+                : 'Pending Allocation';
+
+          return {
+            id: String(p.id || Math.random()),
+            financialYear: p.financialYear || '2026-27',
+            planningPeriod: p.allocationPeriod || 'Annual',
+            startDate: p.startDate ? String(p.startDate).split('T')[0] : '-',
+            status,
+            rawTargetAmount: total,
+            receivedAmount: total.toLocaleString('en-IN'),
+            allocatedDown: alloc.toLocaleString('en-IN'),
+            remainingBalance: rem.toLocaleString('en-IN'),
+          };
+        })
+      );
+
+      const firstSummary = summaries[0] || null;
+      const parentAlloc = firstSummary?.parentAllocation || null;
+      setActiveParentAllocation(parentAlloc);
+
+      const existingAllocs: any[] = Array.isArray(firstSummary?.allocations)
+        ? firstSummary.allocations
+        : [];
+
+      const rows = reportingMRs.map((mr: any) => {
+        const match = existingAllocs.find(
+          (a: any) => Number(a.allocatedToEmployeeId) === Number(mr.id)
+        );
+        const amt = match ? Math.round(Number(match.targetAmount || 0)) : 0;
+        return {
+          id: String(mr.id),
+          allocationId: match?.id || null,
+          code: mr.employeeCode || `EMP-${mr.id}`,
+          name: mr.name || 'Unknown',
+          hq: mr.headquarters || '-',
+          territory: mr.territory || mr.area || '-',
+          allocated: amt > 0 ? String(amt) : '',
+          status: amt > 0 ? 'Allocated' : 'Pending',
+          remarks: match?.remarks || '',
+        };
+      });
+      setMrAllocations(rows);
     } catch (error) {
       console.error('Failed to fetch targets', error);
     }
-  };
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchTargets();
+    }, [fetchTargets])
+  );
 
   const [viewingMR, setViewingMR] = useState<any>(null);
   const [showExportMenu, setShowExportMenu] = useState(false);
@@ -75,7 +121,7 @@ const ASMTargetAllocationScreen = () => {
     ));
   };
 
-  const TERRITORY_OPTIONS = ['All Territories', 'South Mumbai', 'Navi Mumbai', 'Thane', 'Andheri', 'Pune East', 'Pune West', 'Nashik Central', 'Nagpur North'];
+  const TERRITORY_OPTIONS = ['All Territories', ...Array.from(new Set(mrAllocations.map(m => m.territory).filter(t => t && t !== '-')))];
   const STATUS_OPTIONS = ['All Status', 'Allocated', 'Pending', 'Draft'];
 
   const getDropdownOptions = () => {
@@ -90,15 +136,64 @@ const ASMTargetAllocationScreen = () => {
     setDropdownTarget(null);
   };
 
-  // Dynamic Calculations
+  // Dynamic Calculations from backend data
   const totalActiveMRs = mrAllocations.length;
   const allocatedMRsCount = mrAllocations.filter(m => m.status === 'Allocated').length;
   const pendingMRsCount = totalActiveMRs - allocatedMRsCount;
 
-  const assignedTargetStr = '15000000';
-  const assignedTarget = parseInt(assignedTargetStr);
-  const totalAllocated = mrAllocations.reduce((sum, mr) => sum + (parseInt(mr.allocated?.replace(/,/g, '') || '0') || 0), 0);
-  const remainingTarget = assignedTarget - totalAllocated;
+  const assignedTarget = targetOverview.reduce((sum, t) => sum + Number(t.rawTargetAmount || 0), 0);
+  const totalAllocated = mrAllocations.reduce((sum, mr) => sum + (parseInt(String(mr.allocated || '0').replace(/,/g, ''), 10) || 0), 0);
+  const remainingTarget = Math.max(0, assignedTarget - totalAllocated);
+
+  const handleSubmitMRAllocations = async () => {
+    if (!activeParentAllocation) {
+      Alert.alert('No Target Assigned', 'You do not have an active RSM target assigned to allocate.');
+      return;
+    }
+    const pool = Number(activeParentAllocation.targetAmount || 0);
+    if (totalAllocated > pool) {
+      Alert.alert(
+        'Validation Error',
+        `Total MR allocation (${formatCurrency(totalAllocated)}) exceeds your assigned target (${formatCurrency(pool)}).`
+      );
+      return;
+    }
+
+    try {
+      setSaving(true);
+      let savedCount = 0;
+      for (const mr of mrAllocations) {
+        const amt = Number(String(mr.allocated || '').replace(/[^0-9.]/g, ''));
+        if (!amt || amt <= 0) continue;
+
+        if (mr.allocationId) {
+          await updateTargetAllocation(mr.allocationId, { targetAmount: amt, status: 'Active' });
+          savedCount++;
+        } else {
+          await allocateTarget({
+            sourceAllocationId: Number(activeParentAllocation.id),
+            allocatedToEmployeeId: Number(mr.id),
+            targetAmount: amt,
+            financialYear: activeParentAllocation.financialYear || '2026-27',
+            allocationPeriod: activeParentAllocation.allocationPeriod || 'Annual',
+            startDate: activeParentAllocation.startDate,
+            endDate: activeParentAllocation.endDate,
+          });
+          savedCount++;
+        }
+      }
+      if (savedCount === 0) {
+        Alert.alert('No Changes', 'Please enter at least one valid MR target amount.');
+        return;
+      }
+      Alert.alert('Success', 'MR target allocations saved to database.');
+      await fetchTargets();
+    } catch (err: any) {
+      Alert.alert('Error', err?.response?.data?.message || err?.message || 'Failed to save MR allocations.');
+    } finally {
+      setSaving(false);
+    }
+  };
   
   const formatCurrency = (val: number) => {
     return '₹' + new Intl.NumberFormat('en-IN').format(val);
@@ -245,8 +340,8 @@ const ASMTargetAllocationScreen = () => {
                   <Ionicons name="calendar-outline" size={18} color="#8B5CF6" />
                 </View>
                 <Text style={styles.cardLabel}>Planning Period</Text>
-                <Text style={styles.cardValue}>{'Q2 (Jul - Sep)'}</Text>
-                <Text style={styles.cardSubtitle}>Current active cycle</Text>
+                <Text style={styles.cardValue}>{activeParentAllocation?.allocationPeriod || 'Annual'}</Text>
+                <Text style={styles.cardSubtitle}>{activeParentAllocation?.financialYear || 'FY 2026-27'}</Text>
               </View>
               
               {/* Card 5 */}
@@ -519,6 +614,23 @@ const ASMTargetAllocationScreen = () => {
                 )}
               </View>
             </ScrollView>
+
+            <TouchableOpacity
+              onPress={handleSubmitMRAllocations}
+              disabled={saving}
+              style={{
+                marginTop: 16,
+                backgroundColor: '#4F46E5',
+                paddingVertical: 12,
+                borderRadius: 10,
+                alignItems: 'center',
+                opacity: saving ? 0.6 : 1,
+              }}
+            >
+              <Text style={{ color: '#FFF', fontWeight: '700', fontSize: 14 }}>
+                {saving ? 'Saving Allocations...' : 'Submit MR Allocations'}
+              </Text>
+            </TouchableOpacity>
           </View>
         )}
 
@@ -565,7 +677,7 @@ const ASMTargetAllocationScreen = () => {
               
               <View style={styles.panelFieldGroup}>
                 <Text style={styles.panelFieldLabel}>ASSIGNED TARGET (RSM)</Text>
-                <Text style={styles.panelFieldValue}>₹1,50,00,000</Text>
+                <Text style={styles.panelFieldValue}>{formatCurrency(assignedTarget)}</Text>
               </View>
 
               <View style={styles.panelFieldGroup}>

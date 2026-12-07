@@ -16,7 +16,8 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { getMyTeam, createEmployee } from '../services/employeeService';
+import { getMyTeam, createEmployee, updateEmployee } from '../services/employeeService';
+import { loadLoggedInUserMeta } from '../services/attendanceService';
 
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const generateCalendarDays = (month: number, year: number) => {
@@ -26,31 +27,6 @@ const generateCalendarDays = (month: number, year: number) => {
   for (let i = 1; i <= daysInMonth; i++) days.push(i);
   return days;
 };
-
-// Expanded Dummy data 
-const INITIAL_ASM_DATA = [
-  { 
-    id: '1', code: 'ASM012', name: 'Vikas Sharma', state: 'Maharashtra', hq: 'Pune', status: 'Active',
-    mobile: '9876543210', email: 'vikas.sharma@pharmaerp.com', gender: 'Male', dob: '15-08-1985', 
-    designation: 'Area Sales Manager', reportingRsm: 'Amitabh Verma (Regional Sales Manager)', 
-    territory: 'Pune West', password: 'password123', confirmPassword: 'password123', 
-    joiningDate: '10-01-2020', employmentStatus: 'Active', remarks: 'Excellent performer.' 
-  },
-  { 
-    id: '2', code: 'ASM015', name: 'Amit Desai', state: 'Gujarat', hq: 'Ahmedabad', status: 'Active',
-    mobile: '9123456789', email: 'amit.desai@pharmaerp.com', gender: 'Male', dob: '22-11-1988', 
-    designation: 'Area Sales Manager', reportingRsm: 'Amitabh Verma (Regional Sales Manager)', 
-    territory: 'Ahmedabad Central', password: 'password123', confirmPassword: 'password123', 
-    joiningDate: '05-06-2021', employmentStatus: 'Active', remarks: '' 
-  },
-  { 
-    id: '3', code: 'ASM018', name: 'Kiran Rao', state: 'Maharashtra', hq: 'Mumbai', status: 'Inactive',
-    mobile: '9988776655', email: 'kiran.rao@pharmaerp.com', gender: 'Female', dob: '30-03-1990', 
-    designation: 'Area Sales Manager', reportingRsm: 'Amitabh Verma (Regional Sales Manager)', 
-    territory: 'Mumbai South', password: 'password123', confirmPassword: 'password123', 
-    joiningDate: '12-09-2019', employmentStatus: 'Inactive', remarks: 'On long leave.' 
-  },
-];
 
 const STATES = [
   'All States',
@@ -99,9 +75,13 @@ const ASMManagementScreen = () => {
   const [loading, setLoading] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [reportingRsmName, setReportingRsmName] = useState('Regional Sales Manager');
 
   // Load Data on Mount
   useEffect(() => {
+    loadLoggedInUserMeta('Regional Sales Manager', 'Regional Sales Manager').then((meta) => {
+      setReportingRsmName(`${meta.userName} (Regional Sales Manager)`);
+    });
     fetchTeam();
   }, []);
 
@@ -110,7 +90,7 @@ const ASMManagementScreen = () => {
       setLoading(true);
       const teamData = await getMyTeam();
       
-      const mappedData = teamData.map((emp: any) => ({
+      const mappedData = (Array.isArray(teamData) ? teamData : []).map((emp: any) => ({
           id: emp.id?.toString() || Math.random().toString(),
           code: emp.employeeCode || `EMP-${emp.id}`,
           name: emp.user?.name || emp.name || 'Unknown',
@@ -118,10 +98,11 @@ const ASMManagementScreen = () => {
           hq: emp.headquarters || 'N/A',
           status: emp.status || 'Active',
           mobile: emp.user?.mobile || emp.mobile || 'N/A',
-          email: emp.user?.email || 'N/A',
+          email: emp.email || emp.user?.email || 'N/A',
           gender: emp.gender || 'N/A',
           dob: emp.dob ? new Date(emp.dob).toISOString().split('T')[0] : 'N/A',
           designation: emp.designation || 'Area Sales Manager',
+          reportingRsm: emp.reportsTo || reportingRsmName,
           joiningDate: emp.joiningDate ? new Date(emp.joiningDate).toISOString().split('T')[0] : 'N/A',
           employmentStatus: emp.status || 'Active',
           territory: emp.territory || '',
@@ -130,8 +111,7 @@ const ASMManagementScreen = () => {
       setAsmData(mappedData);
     } catch (error) {
       console.error('Failed to load team data', error);
-      Alert,
-    useWindowDimensions.alert('Error', 'Could not load your ASMs. Please try again.');
+      Alert.alert('Error', 'Could not load your ASMs. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -140,14 +120,14 @@ const ASMManagementScreen = () => {
   // Form State
   const emptyForm = {
     id: '',
-    code: `ASM0${Math.floor(Math.random() * 100) + 20}`,
+    code: 'Auto-generated',
     name: '',
     mobile: '',
     email: '',
     gender: 'Male',
     dob: '',
     designation: 'Area Sales Manager',
-    reportingRsm: 'Amitabh Verma (Regional Sales Manager)',
+    reportingRsm: reportingRsmName,
     state: '',
     hq: '',
     territory: '',
@@ -204,7 +184,7 @@ const ASMManagementScreen = () => {
 
   const handleOpenAddForm = () => {
     setFormMode('add');
-    setFormData({...emptyForm, code: `ASM0${Math.floor(Math.random() * 100) + 20}`});
+    setFormData({...emptyForm, code: 'Auto-generated', reportingRsm: reportingRsmName});
     setFormErrors({});
     setIsFormModalVisible(true);
   };
@@ -221,7 +201,7 @@ const ASMManagementScreen = () => {
       gender: item.gender === 'N/A' ? 'Male' : item.gender,
       dob: item.dob === 'N/A' ? '' : item.dob,
       designation: item.designation || 'Area Sales Manager',
-      reportingRsm: item.reportingRsm || 'Amitabh Verma (Regional Sales Manager)',
+      reportingRsm: item.reportingRsm || reportingRsmName,
       state: item.state === 'N/A' ? '' : item.state,
       hq: item.hq === 'N/A' ? '' : item.hq,
       territory: item.territory || '',
@@ -250,8 +230,9 @@ const ASMManagementScreen = () => {
     if (!formData.mobile.trim()) errors.mobile = 'Mobile Number is required';
     else if (formData.mobile.length < 10) errors.mobile = 'Mobile must be 10 digits';
     
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!formData.email.trim()) errors.email = 'Email Address is required';
-    else if (!formData.email.includes('@') || !formData.email.includes('.com')) errors.email = 'Valid email is required (must contain @ and .com)';
+    else if (!emailRegex.test(formData.email.trim())) errors.email = 'Valid email is required';
 
     if (!formData.gender) errors.gender = 'Gender is required';
     if (!formData.dob) errors.dob = 'Date of Birth is required';
@@ -259,9 +240,13 @@ const ASMManagementScreen = () => {
     if (!formData.hq.trim()) errors.hq = 'Headquarters (HQ) is required';
     if (!formData.status) errors.status = 'Account Status is required';
     
-    if (!formData.password) errors.password = 'Password is required';
-    if (!formData.confirmPassword) errors.confirmPassword = 'Confirm Password is required';
-    else if (formData.password !== formData.confirmPassword) errors.confirmPassword = 'Passwords do not match';
+    if (formMode === 'add') {
+      if (!formData.password) errors.password = 'Password is required';
+      if (!formData.confirmPassword) errors.confirmPassword = 'Confirm Password is required';
+      else if (formData.password !== formData.confirmPassword) errors.confirmPassword = 'Passwords do not match';
+    } else if (formData.password && formData.password !== formData.confirmPassword) {
+      errors.confirmPassword = 'Passwords do not match';
+    }
 
     if (!formData.joiningDate) errors.joiningDate = 'Joining Date is required';
     if (!formData.employmentStatus) errors.employmentStatus = 'Employment Status is required';
@@ -277,13 +262,15 @@ const ASMManagementScreen = () => {
         const currentUser = currentUserStr ? JSON.parse(currentUserStr) : null;
         
         await createEmployee({
-          name: formData.name,
-          email: formData.email,
-          mobile: formData.mobile,
+          name: formData.name.trim(),
+          email: formData.email.trim(),
+          mobile: formData.mobile.trim(),
           password: formData.password,
           designation: 'Area Sales Manager',
           state: formData.state,
-          hq: formData.hq,
+          states: formData.state ? [formData.state] : [],
+          hq: formData.hq.trim(),
+          headquarters: formData.hq.trim(),
           gender: formData.gender,
           dob: formData.dob,
           territory: formData.territory,
@@ -295,11 +282,25 @@ const ASMManagementScreen = () => {
         
         Alert.alert('Success', 'ASM created successfully!');
       } else {
-        Alert.alert('Notice', 'Edit ASM API integration coming soon');
+        await updateEmployee(formData.id, {
+          name: formData.name.trim(),
+          email: formData.email.trim(),
+          mobile: formData.mobile.trim(),
+          state: formData.state,
+          states: formData.state ? [formData.state] : [],
+          headquarters: formData.hq.trim(),
+          gender: formData.gender,
+          dob: formData.dob,
+          territory: formData.territory,
+          status: formData.status,
+          joiningDate: formData.joiningDate,
+          remarks: formData.remarks,
+        });
+        Alert.alert('Success', 'ASM updated successfully!');
       }
 
       setIsFormModalVisible(false);
-      fetchTeam();
+      await fetchTeam();
     } catch (e: any) {
       console.error('Failed to save ASM data', e);
       Alert.alert('Error', e.response?.data?.message || 'Failed to save ASM');

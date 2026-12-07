@@ -15,3 +15,13 @@ export const getProducts = async () => {
 
   return response.data.data;
 };
+
+export const getLowStockAlerts = async () => {
+  const response = await api.get('/alerts/low-stock');
+  return response.data?.data || response.data || [];
+};
+
+export const getExpiringBatchAlerts = async () => {
+  const response = await api.get('/alerts/expiring-batches');
+  return response.data?.data || response.data || [];
+};

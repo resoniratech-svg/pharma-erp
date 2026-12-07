@@ -14,6 +14,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
+import { getExpiringBatchAlerts } from '../../services/productService';
 
 interface ExpiryAlert {
   id: string;
@@ -62,13 +63,31 @@ const ExpiryAlertsScreen = () => {
     }
     setError(null);
     try {
-      const stored = await AsyncStorage.getItem('@expiry_alerts');
-      if (stored) {
-        setAlerts(safeJsonParse(stored, []));
-      } else {
-        // No data yet — show empty state, do not seed mock data
-        setAlerts([]);
-      }
+      const data = await getExpiringBatchAlerts();
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+
+      const mapped: ExpiryAlert[] = (Array.isArray(data) ? data : []).map((b: any, idx: number) => {
+        const exp = b.expiryDate ? new Date(b.expiryDate) : null;
+        const diffDays = exp ? Math.ceil((exp.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)) : 30;
+        const priority: 'Expired' | 'Critical' | 'Warning' =
+          diffDays <= 0 ? 'Expired' : diffDays <= 15 ? 'Critical' : 'Warning';
+        const formattedDate =
+          exp && !isNaN(exp.getTime())
+            ? `${String(exp.getDate()).padStart(2, '0')}-${String(exp.getMonth() + 1).padStart(2, '0')}-${exp.getFullYear()}`
+            : '-';
+
+        return {
+          id: `${b.batchNumber || 'BATCH'}-${idx}`,
+          productName: b.productName || 'Unknown Product',
+          batchNo: b.batchNumber || '-',
+          expiryDate: formattedDate,
+          stockQty: Number(b.quantity ?? 0),
+          value: Number(b.value ?? 0),
+          priority,
+        };
+      });
+      setAlerts(mapped);
     } catch (e) {
       console.log('Failed to load expiry alerts', e);
       setError('Failed to load expiry alerts.');

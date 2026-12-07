@@ -10,16 +10,13 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
+import { forgotPassword } from '../../services/authService';
 
 const ForgotPasswordScreen = () => {
   const navigation = useNavigation<any>();
   const [step, setStep] = useState(1);
   const [emailOrMobile, setEmailOrMobile] = useState('');
-  const [otp, setOtp] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [showNewPassword, setShowNewPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   // Web safe alert
   const customAlert = (title: string, message: string) => {
@@ -30,39 +27,21 @@ const ForgotPasswordScreen = () => {
     }
   };
 
-  const handleSendOTP = () => {
-    if (!emailOrMobile.trim()) {
-      customAlert('Error', 'Please enter your Email or Mobile Number');
+  const handleSendResetLink = async () => {
+    const email = emailOrMobile.trim();
+    if (!email || !email.includes('@')) {
+      customAlert('Error', 'Please enter your registered email address');
       return;
     }
-    // TODO: Connect to backend API: POST /api/auth/send-otp
-    setStep(2);
-  };
-
-  const handleVerifyOTP = () => {
-    if (!otp.trim() || otp.length !== 6) {
-      customAlert('Error', 'Please enter a valid 6-digit OTP');
-      return;
+    try {
+      setSubmitting(true);
+      await forgotPassword(email);
+      setStep(4);
+    } catch (error: any) {
+      customAlert('Error', error?.response?.data?.message || 'Failed to send password reset link');
+    } finally {
+      setSubmitting(false);
     }
-    // TODO: Connect to backend API: POST /api/auth/verify-otp
-    setStep(3);
-  };
-
-  const handleResetPassword = () => {
-    if (!newPassword || newPassword.length < 6) {
-      customAlert('Error', 'Password must be at least 6 characters long');
-      return;
-    }
-    if (!confirmPassword) {
-      customAlert('Error', 'Please confirm your new password');
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      customAlert('Error', 'Passwords do not match');
-      return;
-    }
-    // TODO: Connect to backend API: POST /api/auth/reset-password
-    setStep(4);
   };
 
   return (
@@ -73,82 +52,29 @@ const ForgotPasswordScreen = () => {
 
       <Text style={styles.title}>Forgot Password</Text>
       <Text style={styles.subtitle}>
-        {step === 1 && 'Enter your email or mobile number to receive an OTP.'}
-        {step === 2 && 'Enter the OTP sent to your email or mobile.'}
-        {step === 3 && 'Create a new password for your account.'}
-        {step === 4 && 'Your password has been updated successfully.'}
+        {step === 1 && 'Enter your registered email address to receive a password reset link.'}
+        {step === 4 && `A password reset link has been sent to ${emailOrMobile.trim()}. Please check your inbox.`}
       </Text>
 
-      {/* Step 1: Request OTP */}
+      {/* Step 1: Request Reset Link */}
       {step === 1 && (
         <View style={styles.formContainer}>
           <TextInput
-            placeholder="Email or Mobile Number"
+            placeholder="Registered Email Address"
             style={styles.input}
             value={emailOrMobile}
             onChangeText={setEmailOrMobile}
             keyboardType="email-address"
             autoCapitalize="none"
           />
-          <TouchableOpacity style={styles.primaryButton} onPress={handleSendOTP}>
-            <Text style={styles.primaryButtonText}>Send OTP</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
-      {/* Step 2: Verify OTP */}
-      {step === 2 && (
-        <View style={styles.formContainer}>
-          <TextInput
-            style={[styles.input, styles.disabledInput]}
-            value={emailOrMobile}
-            editable={false}
-          />
-          <TextInput
-            placeholder="Enter OTP"
-            style={styles.input}
-            value={otp}
-            onChangeText={setOtp}
-            keyboardType="number-pad"
-            maxLength={6}
-          />
-          <TouchableOpacity style={styles.primaryButton} onPress={handleVerifyOTP}>
-            <Text style={styles.primaryButtonText}>Verify OTP</Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
-      {/* Step 3: Reset Password */}
-      {step === 3 && (
-        <View style={styles.formContainer}>
-          <View style={styles.passwordContainer}>
-            <TextInput
-              placeholder="New Password"
-              style={styles.passwordInput}
-              secureTextEntry={!showNewPassword}
-              value={newPassword}
-              onChangeText={setNewPassword}
-            />
-            <TouchableOpacity onPress={() => setShowNewPassword(!showNewPassword)}>
-              <Ionicons name={showNewPassword ? 'eye-off' : 'eye'} size={24} color="gray" />
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.passwordContainer}>
-            <TextInput
-              placeholder="Confirm New Password"
-              style={styles.passwordInput}
-              secureTextEntry={!showConfirmPassword}
-              value={confirmPassword}
-              onChangeText={setConfirmPassword}
-            />
-            <TouchableOpacity onPress={() => setShowConfirmPassword(!showConfirmPassword)}>
-              <Ionicons name={showConfirmPassword ? 'eye-off' : 'eye'} size={24} color="gray" />
-            </TouchableOpacity>
-          </View>
-
-          <TouchableOpacity style={styles.primaryButton} onPress={handleResetPassword}>
-            <Text style={styles.primaryButtonText}>Reset Password</Text>
+          <TouchableOpacity
+            style={[styles.primaryButton, submitting && { opacity: 0.6 }]}
+            onPress={handleSendResetLink}
+            disabled={submitting}
+          >
+            <Text style={styles.primaryButtonText}>
+              {submitting ? 'Sending Link...' : 'Send Reset Link'}
+            </Text>
           </TouchableOpacity>
         </View>
       )}

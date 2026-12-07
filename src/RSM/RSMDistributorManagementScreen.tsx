@@ -43,26 +43,30 @@ const RSMDistributorManagementScreen = () => {
       setLoading(true);
       const data = await getDistributors();
       if (data && data.length > 0) {
-        setDistributorData(data.map((dist: any) => ({
-          id: dist.id?.toString(),
-          code: dist.code || `DIST00${dist.id}`,
-          name: dist.name || 'Unknown Distributor',
-          state: dist.state || 'N/A',
-          asmName: 'Unknown ASM', // Not returned by generic distributor API
-          outstanding: `₹${((dist.id * 150000) || 450000).toLocaleString('en-IN')}`, // Mocking derived stats
-          rawOutstanding: (dist.id * 150000) || 450000,
-          lastOrder: '2026-08-12',
-          status: dist.status || 'Active',
-          contactPerson: dist.contactPerson || 'N/A',
-          phone: dist.mobile || 'N/A',
-          email: dist.email || 'N/A',
-          address: dist.state || 'N/A',
-          ytdSales: `₹${((dist.id * 2500000) || 12400000).toLocaleString('en-IN')}`,
-          creditLimit: '₹15,00,000',
-          recentOrders: [],
-          recentPayments: [],
-          recentVisits: []
-        })));
+        setDistributorData(data.map((dist: any) => {
+          const rawOut = Number(dist.outstanding || 0);
+          const rawYtd = Number(dist.ytdSales || 0);
+          return {
+            id: dist.id?.toString(),
+            code: dist.code || `DIST-${dist.id}`,
+            name: dist.name || 'Unknown Distributor',
+            state: dist.state || 'N/A',
+            asmName: dist.asmName || '-',
+            outstanding: `₹${rawOut.toLocaleString('en-IN')}`,
+            rawOutstanding: rawOut,
+            lastOrder: dist.lastOrder || '-',
+            status: dist.status || 'Active',
+            contactPerson: dist.contactPerson || 'N/A',
+            phone: dist.mobile || 'N/A',
+            email: dist.email || 'N/A',
+            address: dist.address || dist.state || 'N/A',
+            ytdSales: `₹${rawYtd.toLocaleString('en-IN')}`,
+            creditLimit: dist.creditLimit ? `₹${Number(dist.creditLimit).toLocaleString('en-IN')}` : '-',
+            recentOrders: Array.isArray(dist.recentOrders) ? dist.recentOrders : [],
+            recentPayments: Array.isArray(dist.recentPayments) ? dist.recentPayments : [],
+            recentVisits: Array.isArray(dist.recentVisits) ? dist.recentVisits : []
+          };
+        }));
       } else {
         setDistributorData([]);
       }

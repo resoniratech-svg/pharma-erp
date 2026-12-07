@@ -21,27 +21,37 @@ const ASMDailyActivitiesScreen = () => {
       setLoading(true);
       const data = await getASMDailyReports();
       if (data && data.length > 0) {
-        setActivities(data.map((report: any) => ({
-          id: report.id?.toString() || Math.random().toString(),
-          date: report.reportDate ? new Date(report.reportDate).toLocaleDateString() : new Date().toLocaleDateString(),
-          mrName: (report.mr?.user?.employee || report.mr).name || 'Unknown',
-          activityType: 'Daily Report',
-          customer: '-',
-          territory: report.territory || '-',
-          status: 'Completed',
-          activityTime: report.checkInTime || '-',
-          mrCode: (report.mr?.user?.employee || report.mr).employeeCode || '-',
-          headquarters: (report.mr?.user?.employee || report.mr).headquarters || '-',
-          customerType: 'N/A',
-          specialty: 'N/A',
-          clinicName: 'N/A',
-          productsDiscussed: 'N/A',
-          samplesGiven: report.samplesDistributed?.toString() || '0',
-          remarks: report.remarks || '-',
-          gpsLocation: 'Verified',
-          checkInTime: report.checkInTime || '-',
-          checkOutTime: report.checkOutTime || '-'
-        })));
+        setActivities(data.map((report: any) => {
+          const repDate = report.reportDate ? new Date(report.reportDate) : null;
+          const actType =
+            Number(report.doctorVisits || 0) > 0
+              ? 'Doctor Visit'
+              : Number(report.chemistVisits || 0) > 0
+                ? 'Chemist Visit'
+                : 'Daily Report';
+          return {
+            id: report.id?.toString() || Math.random().toString(),
+            rawDate: repDate && !isNaN(repDate.getTime()) ? repDate.toISOString().split('T')[0] : null,
+            date: repDate && !isNaN(repDate.getTime()) ? repDate.toLocaleDateString() : '-',
+            mrName: (report.mr?.user?.employee || report.mr)?.name || 'Unknown',
+            activityType: actType,
+            customer: report.doctorVisits ? `${report.doctorVisits} Doctors` : (report.chemistVisits ? `${report.chemistVisits} Chemists` : '-'),
+            territory: report.territory || '-',
+            status: report.status || 'Completed',
+            activityTime: report.checkInTime || '-',
+            mrCode: (report.mr?.user?.employee || report.mr)?.employeeCode || '-',
+            headquarters: (report.mr?.user?.employee || report.mr)?.headquarters || '-',
+            customerType: 'Field Report',
+            specialty: '-',
+            clinicName: '-',
+            productsDiscussed: '-',
+            samplesGiven: report.samplesDistributed?.toString() || '0',
+            remarks: report.remarks || '-',
+            gpsLocation: 'Verified',
+            checkInTime: report.checkInTime || '-',
+            checkOutTime: report.checkOutTime || '-'
+          };
+        }));
       } else {
         setActivities([]);
       }
@@ -74,9 +84,27 @@ const ASMDailyActivitiesScreen = () => {
                           (act.customer || '').toLowerCase().includes((searchQuery || '').toLowerCase());
     
     const matchesActivity = selectedActivityFilter === 'All' || selectedActivityFilter === 'All Activities' || act.activityType === selectedActivityFilter;
-    
-    // For date filter, since it's mock data, we just assume it matches 'Today'
-    return matchesSearch && matchesActivity;
+
+    let matchesDate = true;
+    if (act.rawDate && selectedDateFilter !== 'All' && selectedDateFilter !== 'All Dates') {
+      const today = new Date();
+      const todayStr = today.toISOString().split('T')[0];
+      const yesterday = new Date(today);
+      yesterday.setDate(today.getDate() - 1);
+      const yesterdayStr = yesterday.toISOString().split('T')[0];
+
+      if (selectedDateFilter === 'Today') {
+        matchesDate = act.rawDate === todayStr;
+      } else if (selectedDateFilter === 'Yesterday') {
+        matchesDate = act.rawDate === yesterdayStr;
+      } else if (selectedDateFilter === 'This Week') {
+        const weekAgo = new Date(today);
+        weekAgo.setDate(today.getDate() - 7);
+        matchesDate = new Date(act.rawDate) >= weekAgo;
+      }
+    }
+
+    return matchesSearch && matchesActivity && matchesDate;
   });
 
   const handleExportCSV = async () => {

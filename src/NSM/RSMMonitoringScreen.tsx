@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -10,10 +10,14 @@ import {
   Alert,
   Modal,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { api } from '../services/api';
-import { getRSMList, saveRSMList, addRSMRecord } from '../services/nsmStorageService';
+import { useFocusEffect } from '@react-navigation/native';
+import { getEmployees, createEmployee, updateEmployee } from '../services/employeeService';
+import { getTargetAllocations } from '../services/targetService';
+import { loadLoggedInUserMeta } from '../services/attendanceService';
+import { forgotPassword } from '../services/authService';
 
 const INDIAN_STATES = [
   'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh', 'Delhi', 'Goa', 'Gujarat',
@@ -36,13 +40,14 @@ const NSMRSMMonitoringScreen = () => {
 
   const [rsmList, setRsmList] = useState<any[]>([]);
   const [selectedRSM, setSelectedRSM] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [nsmName, setNsmName] = useState('National Sales Head');
 
   // Add / Edit RSM Form State
-  const [empCode] = useState('RSM004'); // Usually auto-generated from backend
   const [empName, setEmpName] = useState('');
   const [mobile, setMobile] = useState('');
   const [designation] = useState('Regional Sales Manager');
-  const [reportsTo] = useState('Rajesh Sharma (National Sales Head)');
+  const [reportsTo, setReportsTo] = useState('National Sales Head');
 
   const [stateTerritory, setStateTerritory] = useState('');
   const [headquarters, setHeadquarters] = useState('');
@@ -63,11 +68,11 @@ const NSMRSMMonitoringScreen = () => {
     if (activeTab === 'Add') {
       if (selectedRSM) {
         setEmpName(selectedRSM.name || '');
-        setMobile(selectedRSM.mobile || '');
-        setStateTerritory(selectedRSM.state || selectedRSM.territory || '');
-        setHeadquarters(selectedRSM.hq || selectedRSM.headquarters || '');
-        setArea(selectedRSM.area || '');
-        setEmail(selectedRSM.email || '');
+        setMobile(selectedRSM.mobile === '-' ? '' : (selectedRSM.mobile || ''));
+        setStateTerritory(selectedRSM.state || selectedRSM.stateTerritory || '');
+        setHeadquarters(selectedRSM.hq === '-' ? '' : (selectedRSM.hq || selectedRSM.headquarters || ''));
+        setArea(selectedRSM.area === '-' ? '' : (selectedRSM.area || ''));
+        setEmail(selectedRSM.email === '-' ? '' : (selectedRSM.email || ''));
         setAccountStatus(selectedRSM.status || 'Active');
         setPassword('');
         setConfirmPassword('');
@@ -85,39 +90,68 @@ const NSMRSMMonitoringScreen = () => {
     }
   }, [selectedRSM, activeTab]);
 
-  useEffect(() => {
-    loadRSMs();
-  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      loadRSMs();
+    }, [])
+  );
 
   const loadRSMs = async () => {
-    const data = await getRSMList();
-    if (data && data.length > 0) {
-      const enriched = data.map((item: any, i: number) => ({
-        ...item,
-        empName: item.name || `Employee ${i + 1}`,
-        mobile: item.mobile || `+91 98765 4321${i}`,
-        email: item.email || `${item.name?.toLowerCase().replace(' ', '.')}@pharmaerp.com`,
-        stateTerritory: item.state || (i === 0 ? 'Maharashtra' : i === 1 ? 'Gujarat' : 'Karnataka'),
-        hq: item.hq || (i === 0 ? 'Mumbai' : i === 1 ? 'Ahmedabad' : 'Bangalore'),
-        status: item.status || 'Active',
-        area: item.area || 'Metro Area',
-        
-        // As requested: professional summary is 0 at start
-        salesTarget: item.salesTarget || '₹0',
-        salesAchievedPct: item.salesAchievedPct || '0%',
-        attendancePct: item.attendancePct || '0%',
-        activeASM: item.activeASM || '0',
-        
-        designation: 'Regional Sales Manager',
-        reportsTo: 'Rajesh Sharma (National Sales Head)',
-        
-        // Creation dates and Audit details mapped to current date if missing
-        createdDate: item.createdDate || '10-01-2026',
-        lastModified: item.lastModified || '15-01-2026',
-        lastLogin: item.lastLogin || 'Never',
-        password: item.password || '********'
-      }));
-      setRsmList(enriched);
+    try {
+      setLoading(true);
+      const meta = await loadLoggedInUserMeta('National Sales Head', 'National Sales Head');
+      setNsmName(meta.userName);
+      setReportsTo(`${meta.userName} (National Sales Head)`);
+
+      const [employees, allocations] = await Promise.all([
+        getEmployees({ designation: 'Regional Sales Manager' }),
+        getTargetAllocations({ status: 'Active' }).catch(() => []),
+      ]);
+
+      const allocsList = Array.isArray(allocations) ? allocations : [];
+      const formatINR = (val: number) =>
+        new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(val);
+
+      const enriched = (Array.isArray(employees) ? employees : []).map((emp: any) => {
+        const empAllocs = allocsList.filter((a: any) => Number(a.allocatedToEmployeeId) === Number(emp.id));
+        const totalTrg = empAllocs.reduce((sum: number, a: any) => sum + Number(a.targetAmount || 0), 0);
+        const totalAch = empAllocs.reduce((sum: number, a: any) => sum + Number(a.achievedAmount || 0), 0);
+        const pct = totalTrg > 0 ? `${((totalAch / totalTrg) * 100).toFixed(1)}%` : '0%';
+        const statesArr = Array.isArray(emp.states) && emp.states.length > 0 ? emp.states : (emp.area ? [emp.area] : []);
+        const stateText = statesArr.join(', ') || '-';
+        const formatDate = (d?: string) => (d ? new Date(d).toLocaleDateString('en-GB') : '-');
+
+        return {
+          id: String(emp.id),
+          code: emp.employeeCode || `EMP-${emp.id}`,
+          name: emp.name || 'Unknown',
+          empName: emp.name || 'Unknown',
+          mobile: emp.mobile || '-',
+          email: emp.email || emp.user?.email || '-',
+          state: statesArr[0] || '',
+          stateTerritory: stateText,
+          hq: emp.headquarters || '-',
+          headquarters: emp.headquarters || '-',
+          status: emp.status || 'Active',
+          area: emp.area || emp.territory || '',
+          salesTarget: formatINR(totalTrg),
+          salesAchievedPct: pct,
+          attendancePct: '-',
+          activeASM: String(Array.isArray(emp.subordinates) ? emp.subordinates.length : 0),
+          designation: emp.designation || 'Regional Sales Manager',
+          reportsTo: emp.reportsTo || `${meta.userName} (National Sales Head)`,
+          createdDate: formatDate(emp.joiningDate || emp.createdAt),
+          lastModified: formatDate(emp.updatedAt || emp.createdAt),
+          lastLogin: '-',
+        };
+      });
+
+      setRsmList(enriched.reverse());
+    } catch (error) {
+      console.error('Failed to load RSMs from backend:', error);
+      Alert.alert('Error', 'Failed to load RSM list from server.');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -160,7 +194,7 @@ const NSMRSMMonitoringScreen = () => {
       newErrors.email = "Please enter a valid email";
     }
 
-    if (!password.trim()) newErrors.password = "Password is required";
+    if (!selectedRSM && !password.trim()) newErrors.password = "Password is required";
     if (password.trim() && password !== confirmPassword) {
       newErrors.confirmPassword = "Passwords do not match";
     }
@@ -171,80 +205,44 @@ const NSMRSMMonitoringScreen = () => {
     }
     
     setErrors({});
-    const currentDate = getCurrentFormattedDate();
 
     try {
       if (selectedRSM) {
-        // Edit flow
-        const updatedRecord = {
-          ...selectedRSM,
-          name: empName,
-          mobile,
-          email,
+        await updateEmployee(selectedRSM.id, {
+          name: empName.trim(),
+          mobile: mobile.trim(),
+          email: email.trim(),
           state: stateTerritory,
-          hq: headquarters,
-          area,
+          states: stateTerritory ? [stateTerritory] : [],
+          headquarters: headquarters.trim(),
+          area: area.trim() || headquarters.trim(),
           status: accountStatus,
-          lastModified: currentDate
-        };
-
-        const currentList = [...rsmList];
-        const index = currentList.findIndex(r => r.id === selectedRSM.id);
-        if (index > -1) {
-          currentList[index] = updatedRecord;
-          setRsmList(currentList);
-          await saveRSMList(currentList);
-        }
+        });
         Alert.alert('Success', 'RSM updated successfully!');
       } else {
-        // Add flow
-        const registerPayload = {
-          name: empName,
-          email: email,
-          password: password,
-          role: "REGIONAL_SALES_MANAGER",
-          mobile: mobile,
-          state: stateTerritory,
-          hq: headquarters,
-          area: area
-        };
-
-        // Call real backend API
-        const response = await api.post('/auth/register', registerPayload);
-        
-        const newRecord = {
-          id: response.data?.data?.id?.toString() || Date.now().toString(),
-          code: `RSM-00${response.data?.data?.id || rsmList.length + 1}`,
-          name: empName,
-          mobile,
-          email,
-          state: stateTerritory,
-          hq: headquarters,
-          area,
-          status: accountStatus,
+        await createEmployee({
+          name: empName.trim(),
+          email: email.trim(),
           password,
-          
-          salesTarget: '₹0',
-          salesAchievedPct: '0%',
-          attendancePct: '0%',
-          activeASM: '0',
-          
-          createdDate: currentDate,
-          lastModified: currentDate,
-          lastLogin: 'Never'
-        };
-
-        const updated = await addRSMRecord(newRecord);
-        if (updated) setRsmList(updated);
-        Alert.alert('✅ RSM Created', `Regional Sales Manager ${newRecord.name} saved successfully.`);
+          mobile: mobile.trim(),
+          designation: 'Regional Sales Manager',
+          state: stateTerritory,
+          states: stateTerritory ? [stateTerritory] : [],
+          hq: headquarters.trim(),
+          headquarters: headquarters.trim(),
+          area: area.trim() || headquarters.trim(),
+          status: accountStatus,
+        });
+        Alert.alert('RSM Created', `Regional Sales Manager ${empName.trim()} saved successfully.`);
       }
 
       setEmpName(''); setMobile(''); setEmail(''); setStateTerritory(''); setHeadquarters(''); setArea(''); setPassword(''); setConfirmPassword(''); setAccountStatus('Active');
       setSelectedRSM(null);
       setActiveTab('List');
+      await loadRSMs();
     } catch (error: any) {
       console.log("Error saving RSM:", error);
-      Alert.alert('Error', error?.response?.data?.message || 'Failed to save RSM');
+      Alert.alert('Error', error?.response?.data?.message || error?.message || 'Failed to save RSM');
     }
   };
 
@@ -503,7 +501,22 @@ const NSMRSMMonitoringScreen = () => {
                        <Text style={styles.formSectionTitle}>Security</Text>
                        <View style={styles.detailRow}><Text style={styles.detailLabel}>Email Address:</Text><Text style={styles.detailValue}>{selectedRSM.email}</Text></View>
                        <View style={styles.detailRow}><Text style={styles.detailLabel}>Password:</Text><Text style={styles.detailValue}>********</Text></View>
-                       <TouchableOpacity onPress={() => Alert.alert('🔑 Password Link sent')}><Text style={{color: '#4F46E5', fontSize: 13, marginTop: 4}}>Send Password Reset Link</Text></TouchableOpacity>
+                       <TouchableOpacity
+                         onPress={async () => {
+                           if (!selectedRSM?.email || selectedRSM.email === '-') {
+                             Alert.alert('Unavailable', 'No valid email address is saved for this RSM.');
+                             return;
+                           }
+                           try {
+                             await forgotPassword(selectedRSM.email);
+                             Alert.alert('Password Reset Sent', `Reset link sent to ${selectedRSM.email}`);
+                           } catch (err: any) {
+                             Alert.alert('Error', err?.response?.data?.message || 'Failed to send reset link');
+                           }
+                         }}
+                       >
+                         <Text style={{color: '#4F46E5', fontSize: 13, marginTop: 4}}>Send Password Reset Link</Text>
+                       </TouchableOpacity>
                     </View>
 
                     <View style={styles.sectionCard}>

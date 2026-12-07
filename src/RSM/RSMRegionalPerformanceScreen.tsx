@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
-import { getRSMTargetSummary } from '../services/targetService';
+import { getRSMDashboard } from '../services/dashboardService';
 
 const STATES = [
   'All States', 'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh',
@@ -39,38 +39,33 @@ const RSMRegionalPerformanceScreen = () => {
   const fetchData = async () => {
     try {
       setLoading(true);
-      const data = await getRSMTargetSummary();
-      if (data && data.length > 0) {
-        let asmStats: any[] = [];
-        data.forEach((summary: any) => {
-          if (summary.allocations && summary.allocations.length > 0) {
-            summary.allocations.forEach((alloc: any) => {
-              if (alloc.allocatedToEmployee && alloc.allocatedToEmployee.designation === 'Area Sales Manager') {
-                const trg = Number(alloc.targetAmount) || 0;
-                const ach = Number(alloc.achievedAmount) || 0;
-                const pct = trg > 0 ? (ach / trg) * 100 : 0;
-                let status = 'On Track';
-                if (pct >= 80) status = 'Achieved';
-                else if (pct < 40) status = 'At Risk';
+      const data = await getRSMDashboard();
+      const asms = Array.isArray(data?.reportingAsms) ? data.reportingAsms : [];
+      const asmStats = asms.map((asm: any, idx: number) => {
+        const trg = Number(asm.allocatedTarget || 0);
+        const ach = Number(asm.achievedTarget || 0);
+        const pct = trg > 0 ? (ach / trg) * 100 : Number(asm.achievementPercentage || 0);
+        let status = 'On Track';
+        if (pct >= 80) status = 'Achieved';
+        else if (pct < 40) status = 'At Risk';
 
-                asmStats.push({
-                  id: alloc.id.toString(),
-                  state: alloc.allocatedToEmployee.state || 'N/A',
-                  asm: alloc.allocatedToEmployee.name || 'Unknown',
-                  target: `₹${(trg / 100000).toFixed(2)} L`,
-                  achievement: `₹${(ach / 100000).toFixed(2)} L`,
-                  percentage: pct.toFixed(1),
-                  orders: Math.floor(Math.random() * 50) + 10, // Mocking orders count as we don't have it directly mapped to target
-                  status
-                });
-              }
-            });
-          }
-        });
-        setRegionalData(asmStats);
-      } else {
-        setRegionalData([]);
-      }
+        const stateName =
+          Array.isArray(asm.states) && asm.states.length > 0
+            ? asm.states[0]
+            : (asm.area || asm.headquarters || 'N/A');
+
+        return {
+          id: String(asm.employeeId || asm.id || idx + 1),
+          state: stateName,
+          asm: asm.name || 'Unknown',
+          target: `₹${(trg / 100000).toFixed(2)} L`,
+          achievement: `₹${(ach / 100000).toFixed(2)} L`,
+          percentage: pct.toFixed(1),
+          orders: Number(asm.ordersCount || 0),
+          status,
+        };
+      });
+      setRegionalData(asmStats);
     } catch (error) {
       console.error(error);
       Alert.alert('Error', 'Failed to load regional performance');

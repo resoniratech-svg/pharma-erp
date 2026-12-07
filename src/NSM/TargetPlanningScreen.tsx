@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -10,9 +10,18 @@ import {
   Alert,
   Modal,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { getRecentTargetPlans, addRecentTargetPlan, saveTargetPlanningData, getTargetPlanningData } from '../services/nsmStorageService';
+import { useFocusEffect } from '@react-navigation/native';
+import {
+  getNationalTargets,
+  createNationalTarget,
+  getTargetAllocations,
+  allocateTarget,
+  updateTargetAllocation,
+} from '../services/targetService';
+import { getEmployees } from '../services/employeeService';
 
 // Constants for Mock Data & Dropdowns
 const FINANCIAL_YEARS = ['2025-26', '2026-27', '2027-28', '2028-29'];
@@ -39,14 +48,26 @@ const generateCalendarDays = (month: number, year: number) => {
   return days;
 };
 
-const RSM_LIST = [
-  { id: '1', code: 'RSM001', name: 'Arun Kumar', state: 'Maharashtra', prevTarget: '₹1,20,00,000', currAchv: '85%', effectiveFrom: '2026-04-01', effectiveTo: '2027-03-31', status: 'Pending' },
-  { id: '2', code: 'RSM002', name: 'Rajesh Singh', state: 'Gujarat', prevTarget: '₹1,50,00,000', currAchv: '92%', effectiveFrom: '2026-04-01', effectiveTo: '2027-03-31', status: 'Pending' },
-  { id: '3', code: 'RSM003', name: 'Priya Sharma', state: 'Karnataka', prevTarget: '₹1,10,00,000', currAchv: '88%', effectiveFrom: '2026-04-01', effectiveTo: '2027-03-31', status: 'Pending' },
-];
+const parseDisplayDateToISO = (dateStr: string): string => {
+  const parts = dateStr.split('-');
+  if (parts.length === 3 && parts[0].length === 2) {
+    return `${parts[2]}-${parts[1]}-${parts[0]}`;
+  }
+  return dateStr;
+};
+
+const formatISOToDisplayDate = (dateStr?: string): string => {
+  if (!dateStr) return '-';
+  const d = dateStr.split('T')[0];
+  const parts = d.split('-');
+  if (parts.length === 3) return `${parts[2]}-${parts[1]}-${parts[0]}`;
+  return d;
+};
 
 const NSMTargetPlanningScreen = () => {
   const [activeTab, setActiveTab] = useState<'Overview' | 'Define' | 'Allocation'>('Overview');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
 
   // Form State (Define National Target)
   const [financialYear, setFinancialYear] = useState('2026-27');
@@ -56,6 +77,11 @@ const NSMTargetPlanningScreen = () => {
   const [startDate, setStartDate] = useState('01-04-2026');
   const [endDate, setEndDate] = useState('31-03-2027');
   const [remarks, setRemarks] = useState('');
+
+  // Backend Data State
+  const [nationalTargetsList, setNationalTargetsList] = useState<any[]>([]);
+  const [rsmList, setRsmList] = useState<any[]>([]);
+  const [rsmAllocationsList, setRsmAllocationsList] = useState<any[]>([]);
 
   // Allocation State
   const [allocations, setAllocations] = useState<{ [key: string]: string }>({});
@@ -79,30 +105,107 @@ const NSMTargetPlanningScreen = () => {
   const [calYear, setCalYear] = useState(2026);
   const [calMode, setCalMode] = useState<'date' | 'month' | 'year'>('date');
 
-  // Load from Local Storage on Mount
-  useEffect(() => {
-    getTargetPlanningData().then(data => {
-      if (data) {
-        setFinancialYear(data.financialYear || '2026-27');
-        setPlanningPeriod(data.planningPeriod || 'Annual');
-        setNationalTarget(data.nationalTargetInput || '');
-        setTargetType(data.targetType || 'Sales Value');
-        setStartDate(data.startDate || '01-04-2026');
-        setEndDate(data.endDate || '31-03-2027');
-        
-        if (data.allocationsMap) setAllocations(data.allocationsMap);
-        if (data.rowStatusesMap) setRowStatuses(data.rowStatusesMap);
-      }
-    });
+  const formatINR = (val: number) =>
+    new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(val);
+
+  const loadPlanningData = useCallback(async () => {
+    try {
+      setLoading(true);
+      const [targets, allocs, rsms] = await Promise.all([
+        getNationalTargets(),
+        getTargetAllocations(),
+        getEmployees({ designation: 'Regional Sales Manager', status: 'Active' }),
+      ]);
+
+      const targetsArr = Array.isArray(targets) ? targets : [];
+      const allocsArr = Array.isArray(allocs) ? allocs : [];
+      const rsmsArr = Array.isArray(rsms) ? rsms : [];
+
+      setNationalTargetsList(targetsArr);
+      setRsmAllocationsList(allocsArr);
+
+      const activeNT = targetsArr.find((t: any) => t.status === 'Active') || targetsArr[0] || null;
+      const activeNTId = activeNT ? Number(activeNT.id) : null;
+
+      // Map plans for Overview table
+      const mappedPlans = targetsArr.map((t: any) => {
+        const planAllocs = allocsArr.filter((a: any) => Number(a.nationalTargetId) === Number(t.id) && a.status === 'Active');
+        const allocatedAmt = planAllocs.reduce((sum: number, a: any) => sum + Number(a.targetAmount || 0), 0);
+        const totalAmt = Number(t.targetAmount || 0);
+        const remAmt = Math.max(0, totalAmt - allocatedAmt);
+        return {
+          id: String(t.id),
+          fy: t.financialYear || '2026-27',
+          period: t.planningPeriod || 'Annual',
+          created: t.createdAt ? t.createdAt.split('T')[0] : formatISOToDisplayDate(t.startDate),
+          status: t.status || 'Active',
+          allocated: formatINR(allocatedAmt),
+          remaining: formatINR(remAmt),
+          targetAmount: totalAmt,
+        };
+      });
+      setRecentPlans(mappedPlans);
+
+      // Map RSMs & existing allocations
+      const nextAllocInputs: Record<string, string> = {};
+      const nextStatuses: Record<string, string> = {};
+
+      const mappedRsms = rsmsArr.map((emp: any) => {
+        const empIdStr = String(emp.id);
+        const matchingAlloc = allocsArr.find(
+          (a: any) =>
+            Number(a.allocatedToEmployeeId) === Number(emp.id) &&
+            (!activeNTId || Number(a.nationalTargetId) === activeNTId) &&
+            a.status !== 'Cancelled'
+        );
+
+        if (matchingAlloc) {
+          nextAllocInputs[empIdStr] = String(Math.round(Number(matchingAlloc.targetAmount || 0)));
+          nextStatuses[empIdStr] = matchingAlloc.status === 'Draft' ? 'Draft' : 'Allocated';
+        } else {
+          nextStatuses[empIdStr] = 'Pending';
+        }
+
+        const statesArr = Array.isArray(emp.states) && emp.states.length > 0 ? emp.states : (emp.area ? [emp.area] : []);
+        const trg = Number(matchingAlloc?.targetAmount || 0);
+        const ach = Number(matchingAlloc?.achievedAmount || 0);
+        const pct = trg > 0 ? `${((ach / trg) * 100).toFixed(1)}%` : '0%';
+
+        return {
+          id: empIdStr,
+          code: emp.employeeCode || `EMP-${emp.id}`,
+          name: emp.name || 'Unknown',
+          state: statesArr.join(', ') || '-',
+          prevTarget: trg > 0 ? formatINR(trg) : '₹0',
+          currAchv: pct,
+          effectiveFrom: matchingAlloc?.startDate
+            ? matchingAlloc.startDate.split('T')[0]
+            : (activeNT?.startDate ? activeNT.startDate.split('T')[0] : '2026-04-01'),
+          effectiveTo: matchingAlloc?.endDate
+            ? matchingAlloc.endDate.split('T')[0]
+            : (activeNT?.endDate ? activeNT.endDate.split('T')[0] : '2027-03-31'),
+          status: nextStatuses[empIdStr],
+          allocationId: matchingAlloc?.id || null,
+          remarks: matchingAlloc?.remarks || '',
+        };
+      });
+
+      setRsmList(mappedRsms);
+      setAllocations(nextAllocInputs);
+      setRowStatuses(nextStatuses);
+    } catch (error) {
+      console.error('Failed to load target planning data:', error);
+      Alert.alert('Error', 'Failed to load target planning data from server.');
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  React.useEffect(() => {
-    const loadPlans = async () => {
-      const plans = await getRecentTargetPlans();
-      setRecentPlans(plans);
-    };
-    loadPlans();
-  }, []);
+  useFocusEffect(
+    useCallback(() => {
+      loadPlanningData();
+    }, [loadPlanningData])
+  );
 
   const openCalendar = (target: 'start' | 'end') => {
     setCalendarTarget(target);
@@ -144,125 +247,179 @@ const NSMTargetPlanningScreen = () => {
     setAllocations({});
   };
 
-  const handleSubmitNationalTarget = () => {
-    if (!nationalTarget) {
-      Alert.alert('Validation Error', 'Please enter a National Sales Target amount.');
+  const saveNationalTargetWithStatus = async (status: 'Draft' | 'Active') => {
+    const numericTarget = Number(String(nationalTarget).replace(/[^0-9.]/g, ''));
+    if (!numericTarget || numericTarget <= 0) {
+      Alert.alert('Validation Error', 'Please enter a valid National Sales Target amount.');
       return;
     }
-    
-    // Date Validation
+
     const parseDateStr = (dateStr: string) => {
       const parts = dateStr.split('-');
       return new Date(parseInt(parts[2]), parseInt(parts[1]) - 1, parseInt(parts[0]));
     };
-    
+
     const startObj = parseDateStr(startDate);
     const endObj = parseDateStr(endDate);
     if (endObj < startObj) {
       Alert.alert('Validation Error', 'End Date cannot be earlier than Start Date.');
       return;
     }
-    
-    // Add to recent plans dynamically
-    const newPlan = {
-      id: Date.now().toString(),
-      fy: financialYear,
-      period: planningPeriod,
-      created: new Date().toISOString().split('T')[0],
-      status: 'Active',
-      allocated: '₹0',
-      remaining: `₹${nationalTarget}`
-    };
-    
-    // Save to Local Storage and Update State
-    addRecentTargetPlan(newPlan).then(updatedPlans => {
-      if (updatedPlans) setRecentPlans(updatedPlans);
-    });
-    
-    Alert.alert('✅ Target Submitted', 'The National Target has been securely saved to local storage and added to the Overview table.');
-    resetForm();
-    setActiveTab('Overview');
-  };
 
-  const handleSaveDraft = async () => {
-    const updatedStatuses = { ...rowStatuses };
-    let changed = false;
-    Object.keys(allocations).forEach(id => {
-      if (allocations[id] && (!rowStatuses[id] || rowStatuses[id] === 'Pending')) {
-        updatedStatuses[id] = 'Draft';
-        changed = true;
-      }
-    });
-    setRowStatuses(updatedStatuses);
-    
-    saveTargetPlanningData({
-      financialYear, planningPeriod, nationalTargetInput: nationalTarget, targetType, startDate, endDate,
-      allocationsMap: allocations, rowStatusesMap: updatedStatuses
-    });
-
-    if (changed) {
-      Alert.alert('Draft saved!', 'Your target allocation draft has been saved successfully.');
+    try {
+      setSaving(true);
+      await createNationalTarget({
+        financialYear,
+        planningPeriod,
+        targetType,
+        targetAmount: numericTarget,
+        startDate: parseDisplayDateToISO(startDate),
+        endDate: parseDisplayDateToISO(endDate),
+        remarks: remarks.trim() || undefined,
+        status,
+      });
+      Alert.alert(
+        status === 'Draft' ? 'Draft Saved' : 'Target Submitted',
+        status === 'Draft'
+          ? 'The National Target draft has been saved to the server.'
+          : 'The National Target has been saved and activated.'
+      );
+      resetForm();
+      setActiveTab('Overview');
+      await loadPlanningData();
+    } catch (error: any) {
+      Alert.alert('Error', error?.response?.data?.message || 'Failed to save National Target.');
+    } finally {
+      setSaving(false);
     }
   };
+
+  const handleSubmitNationalTarget = () => saveNationalTargetWithStatus('Active');
+  const handleSaveNationalDraft = () => saveNationalTargetWithStatus('Draft');
+
+  const activeNationalTarget =
+    nationalTargetsList.find((t: any) => t.status === 'Active') || nationalTargetsList[0] || null;
+  const activeNationalAmount = Number(activeNationalTarget?.targetAmount || 0);
+
+  const persistRsmAllocations = async (targetStatus: 'Draft' | 'Active') => {
+    if (!activeNationalTarget) {
+      Alert.alert('No National Target', 'Please create an Active National Target first.');
+      return;
+    }
+
+    const totalEntered = Object.values(allocations).reduce(
+      (sum, val) => sum + (Number(String(val).replace(/[^0-9.]/g, '')) || 0),
+      0
+    );
+    if (totalEntered > activeNationalAmount) {
+      Alert.alert(
+        'Validation Error',
+        `Total allocated (${formatINR(totalEntered)}) exceeds National Target (${formatINR(activeNationalAmount)}).`
+      );
+      return;
+    }
+
+    try {
+      setSaving(true);
+      let updatedCount = 0;
+
+      for (const rsm of rsmList) {
+        const amt = Number(String(allocations[rsm.id] || '').replace(/[^0-9.]/g, ''));
+        if (!amt || amt <= 0) continue;
+
+        if (rsm.allocationId) {
+          await updateTargetAllocation(rsm.allocationId, {
+            targetAmount: amt,
+            status: targetStatus,
+          });
+          updatedCount++;
+        } else {
+          await allocateTarget({
+            nationalTargetId: Number(activeNationalTarget.id),
+            allocatedToEmployeeId: Number(rsm.id),
+            targetAmount: amt,
+            financialYear: activeNationalTarget.financialYear || financialYear,
+            allocationPeriod: activeNationalTarget.planningPeriod || planningPeriod,
+            startDate: activeNationalTarget.startDate,
+            endDate: activeNationalTarget.endDate,
+            status: targetStatus,
+          });
+          updatedCount++;
+        }
+      }
+
+      if (updatedCount === 0) {
+        Alert.alert('No Changes', 'Please enter at least one valid RSM target amount.');
+        return;
+      }
+
+      Alert.alert(
+        targetStatus === 'Draft' ? 'Draft Saved' : 'Plan Submitted',
+        targetStatus === 'Draft'
+          ? 'RSM target allocation drafts saved to the server.'
+          : 'RSM target allocations have been saved to the database.'
+      );
+      await loadPlanningData();
+    } catch (error: any) {
+      Alert.alert('Error', error?.response?.data?.message || error?.message || 'Failed to save allocations.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveDraft = () => persistRsmAllocations('Draft');
 
   const handleValidateAllocation = () => {
-    const updatedStatuses = { ...rowStatuses };
-    let changed = false;
-    Object.keys(rowStatuses).forEach(id => {
-      if (rowStatuses[id] === 'Draft') {
-        updatedStatuses[id] = 'Validated';
-        changed = true;
-      }
-    });
-    setRowStatuses(updatedStatuses);
-
-    saveTargetPlanningData({
-      financialYear, planningPeriod, nationalTargetInput: nationalTarget, targetType, startDate, endDate,
-      allocationsMap: allocations, rowStatusesMap: updatedStatuses
-    });
-
-    if (changed) {
-      Alert.alert('Validation Successful!', 'Amounts are within target limits and set to Validated.');
+    if (!activeNationalTarget) {
+      Alert.alert('No National Target', 'Please define an Active National Target first.');
+      return;
     }
+    if (totalAllocated > activeNationalAmount) {
+      Alert.alert(
+        'Validation Failed',
+        `Total allocated (${formatINR(totalAllocated)}) exceeds National Target (${formatINR(activeNationalAmount)}).`
+      );
+      return;
+    }
+    Alert.alert('Validation Successful!', 'Amounts are within the National Target pool limits.');
   };
 
-  const handleSubmitAllocation = () => {
-    const updatedStatuses = { ...rowStatuses };
-    let changed = false;
-    Object.keys(rowStatuses).forEach(id => {
-      if (rowStatuses[id] === 'Validated') {
-        updatedStatuses[id] = 'Allocated';
-        changed = true;
-      }
-    });
-    // Fallback: If they go straight from Pending/Draft -> Submit
-    Object.keys(allocations).forEach(id => {
-      if (allocations[id] && updatedStatuses[id] !== 'Allocated') {
-        updatedStatuses[id] = 'Allocated';
-        changed = true;
-      }
-    });
-    setRowStatuses(updatedStatuses);
+  const handleSubmitAllocation = () => persistRsmAllocations('Active');
 
-    saveTargetPlanningData({
-      financialYear, planningPeriod, nationalTargetInput: nationalTarget, targetType, startDate, endDate,
-      allocationsMap: allocations, rowStatusesMap: updatedStatuses
-    });
-
-    if (changed) {
-      Alert.alert('Plan Submitted Successfully!', 'The final allocation plan has been successfully submitted and saved.');
+  const handleUpdateAllocation = async () => {
+    if (!editModalData) return;
+    const amt = Number(String(allocations[editModalData.id] || '').replace(/[^0-9.]/g, ''));
+    if (!amt || amt <= 0) {
+      Alert.alert('Validation Error', 'Please enter a valid positive target amount.');
+      return;
     }
-  };
-
-  const handleUpdateAllocation = () => {
-    // Save to Local Storage
-    saveTargetPlanningData({
-      financialYear, planningPeriod, nationalTargetInput: nationalTarget, targetType, startDate, endDate,
-      allocationsMap: allocations, rowStatusesMap: rowStatuses
-    });
-
-    setEditModalData(null);
-    Alert.alert('Success', 'Allocation updated successfully.');
+    try {
+      setSaving(true);
+      if (editModalData.allocationId) {
+        await updateTargetAllocation(editModalData.allocationId, {
+          targetAmount: amt,
+          remarks: editModalRemarks.trim() || undefined,
+          status: 'Active',
+        });
+      } else if (activeNationalTarget) {
+        await allocateTarget({
+          nationalTargetId: Number(activeNationalTarget.id),
+          allocatedToEmployeeId: Number(editModalData.id),
+          targetAmount: amt,
+          financialYear: activeNationalTarget.financialYear || financialYear,
+          allocationPeriod: activeNationalTarget.planningPeriod || planningPeriod,
+          remarks: editModalRemarks.trim() || undefined,
+          status: 'Active',
+        });
+      }
+      setEditModalData(null);
+      Alert.alert('Success', 'Allocation updated successfully.');
+      await loadPlanningData();
+    } catch (error: any) {
+      Alert.alert('Error', error?.response?.data?.message || 'Failed to update allocation.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const getStatusPillStyle = (status: string) => {
@@ -283,9 +440,16 @@ const NSMTargetPlanningScreen = () => {
     }
   };
 
-  // Derived Calculations
-  const totalAllocated = Object.values(allocations).reduce((sum, val) => sum + (parseInt(val) || 0), 0);
-  const remainingBalance = (parseInt(nationalTarget.replace(/[^0-9]/g, '')) || 0) - totalAllocated;
+  // Derived Calculations from live backend state
+  const totalAllocated = Object.values(allocations).reduce(
+    (sum, val) => sum + (Number(String(val).replace(/[^0-9.]/g, '')) || 0),
+    0
+  );
+  const remainingBalance = activeNationalAmount - totalAllocated;
+  const allocatedPct = activeNationalAmount > 0 ? ((totalAllocated / activeNationalAmount) * 100).toFixed(1) : '0.0';
+  const activeRsmCount = rsmList.length;
+  const allocatedRsmCount = rsmList.filter((r) => (rowStatuses[r.id] || r.status) === 'Allocated').length;
+  const pendingRsmCount = Math.max(0, activeRsmCount - allocatedRsmCount);
 
   // Helper to determine which list to render in the modal
   const getDropdownOptions = () => {
@@ -337,47 +501,48 @@ const NSMTargetPlanningScreen = () => {
         {/* ── TAB 1: OVERVIEW ── */}
         {activeTab === 'Overview' && (
           <View>
+            {loading && <ActivityIndicator size="small" color="#1E3A8A" style={{ marginBottom: 12 }} />}
             {/* Summary Cards */}
             <View style={styles.summaryGrid}>
               <View style={styles.summaryCard}>
                 <View style={styles.iconCircleBlue}><Ionicons name="analytics-outline" size={18} color="#1E3A8A" /></View>
                 <Text style={styles.summaryLabel}>National Target</Text>
-                <Text style={styles.summaryValue}>₹10,00,000</Text>
-                <Text style={styles.summarySubtext}>FY 2026-27</Text>
+                <Text style={styles.summaryValue}>{formatINR(activeNationalAmount)}</Text>
+                <Text style={styles.summarySubtext}>FY {activeNationalTarget?.financialYear || financialYear}</Text>
               </View>
               <View style={styles.summaryCard}>
                 <View style={styles.iconCircleGreen}><Ionicons name="trending-up" size={18} color="#15803D" /></View>
                 <Text style={styles.summaryLabel}>Total Allocated</Text>
-                <Text style={styles.summaryValue}>₹0</Text>
-                <Text style={styles.summarySubtext}>0.0% Distributed</Text>
+                <Text style={styles.summaryValue}>{formatINR(totalAllocated)}</Text>
+                <Text style={styles.summarySubtext}>{allocatedPct}% Distributed</Text>
               </View>
               <View style={styles.summaryCard}>
                 <View style={styles.iconCircleOrange}><Ionicons name="alert-circle-outline" size={18} color="#D97706" /></View>
                 <Text style={styles.summaryLabel}>Remaining Target</Text>
-                <Text style={styles.summaryValueOrange}>₹10,00,000</Text>
+                <Text style={styles.summaryValueOrange}>{formatINR(Math.max(0, remainingBalance))}</Text>
                 <Text style={styles.summarySubtext}>Available for allocation</Text>
               </View>
               <View style={styles.summaryCard}>
                 <View style={styles.iconCirclePurple}><Ionicons name="calendar" size={18} color="#7E22CE" /></View>
                 <Text style={styles.summaryLabel}>Planning Period</Text>
-                <Text style={styles.summaryValue}>Annual</Text>
+                <Text style={styles.summaryValue}>{activeNationalTarget?.planningPeriod || planningPeriod}</Text>
                 <Text style={styles.summarySubtext}>Current active cycle</Text>
               </View>
               
               <View style={styles.summaryCard}>
                 <View style={styles.iconCircleBlue}><Ionicons name="people" size={18} color="#1E3A8A" /></View>
                 <Text style={styles.summaryLabel}>Total Active RSMs</Text>
-                <Text style={styles.summaryValue}>3</Text>
+                <Text style={styles.summaryValue}>{activeRsmCount}</Text>
               </View>
               <View style={styles.summaryCard}>
                 <View style={styles.iconCircleGreen}><Ionicons name="checkmark-circle" size={18} color="#15803D" /></View>
                 <Text style={styles.summaryLabel}>Allocated RSMs</Text>
-                <Text style={styles.summaryValue}>0</Text>
+                <Text style={styles.summaryValue}>{allocatedRsmCount}</Text>
               </View>
               <View style={styles.summaryCard}>
                 <View style={styles.iconCircleOrange}><Ionicons name="time" size={18} color="#D97706" /></View>
                 <Text style={styles.summaryLabel}>Pending Allocation</Text>
-                <Text style={styles.summaryValue}>3</Text>
+                <Text style={styles.summaryValue}>{pendingRsmCount}</Text>
               </View>
             </View>
 
@@ -503,11 +668,11 @@ const NSMTargetPlanningScreen = () => {
              </View>
 
              <View style={styles.formFooter}>
-               <TouchableOpacity style={styles.btnOutline} onPress={handleSaveDraft}>
+               <TouchableOpacity style={styles.btnOutline} onPress={handleSaveNationalDraft} disabled={saving}>
                  <Ionicons name="document-text-outline" size={16} color="#475569" />
                  <Text style={styles.btnOutlineText}>Save Draft</Text>
                </TouchableOpacity>
-               <TouchableOpacity style={styles.btnSolidPrimary} onPress={handleSubmitNationalTarget}>
+               <TouchableOpacity style={styles.btnSolidPrimary} onPress={handleSubmitNationalTarget} disabled={saving}>
                  <Ionicons name="paper-plane-outline" size={16} color="#FFF" />
                  <Text style={styles.btnSolidPrimaryText}>Submit National Target</Text>
                </TouchableOpacity>
@@ -525,23 +690,23 @@ const NSMTargetPlanningScreen = () => {
                   <View style={styles.summaryHeaderRow}>
                     <View style={styles.summaryHeaderCol}>
                       <Text style={styles.summaryHeaderLabel}>National Target</Text>
-                      <Text style={styles.summaryHeaderValueBlue}>₹10,00,000</Text>
+                      <Text style={styles.summaryHeaderValueBlue}>{formatINR(activeNationalAmount)}</Text>
                     </View>
                     <View style={styles.summaryHeaderCol}>
                       <Text style={styles.summaryHeaderLabel}>Allocated Amount</Text>
-                      <Text style={styles.summaryHeaderValueGreen}>₹0</Text>
+                      <Text style={styles.summaryHeaderValueGreen}>{formatINR(totalAllocated)}</Text>
                     </View>
                     <View style={styles.summaryHeaderCol}>
                       <Text style={styles.summaryHeaderLabel}>Remaining Amount</Text>
-                      <Text style={styles.summaryHeaderValueOrange}>₹10,00,000</Text>
+                      <Text style={styles.summaryHeaderValueOrange}>{formatINR(Math.max(0, remainingBalance))}</Text>
                     </View>
                     <View style={styles.summaryHeaderCol}>
                       <Text style={styles.summaryHeaderLabel}>Active RSM Count</Text>
-                      <Text style={styles.summaryHeaderValueDark}>3</Text>
+                      <Text style={styles.summaryHeaderValueDark}>{activeRsmCount}</Text>
                     </View>
                     <View style={styles.summaryHeaderCol}>
                       <Text style={styles.summaryHeaderLabel}>Pending Allocation</Text>
-                      <Text style={styles.summaryHeaderValueDark}>3</Text>
+                      <Text style={styles.summaryHeaderValueDark}>{pendingRsmCount}</Text>
                     </View>
                   </View>
                 </ScrollView>
@@ -592,11 +757,11 @@ const NSMTargetPlanningScreen = () => {
                     </View>
                     {
                       (() => {
-                        const filteredRSMList = RSM_LIST.filter(rsm => {
+                        const filteredRSMList = rsmList.filter(rsm => {
                           const currentStatus = rowStatuses[rsm.id] || rsm.status;
                           const matchesStatus = filterStatus === 'All Status' || currentStatus === filterStatus;
                           const matchesSearch = (rsm.name || "").toLowerCase().includes(searchQuery.toLowerCase()) || (rsm.code || "").toLowerCase().includes(searchQuery.toLowerCase());
-                          const matchesState = filterState === 'All States' || rsm.state === filterState;
+                          const matchesState = filterState === 'All States' || (rsm.state || '').includes(filterState);
                           return matchesStatus && matchesSearch && matchesState;
                         });
 

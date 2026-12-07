@@ -1,7 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useNavigation } from '@react-navigation/native';
-import React, { useEffect, useState } from 'react';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
+import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -17,11 +16,9 @@ import {
   TouchableOpacity,
   View
 } from 'react-native';
-// // REMOVED JSPDF
-// // REMOVED JSPDF
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
-import { getMyTeam } from '../services/employeeService';
+import { getMyTeam, createEmployee, updateEmployee } from '../services/employeeService';
 
 const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
@@ -34,28 +31,48 @@ const generateCalendarDays = (month: number, year: number) => {
   return days;
 };
 
-const STORAGE_KEY = '@asm_mr_list';
+const parseDDMMYYYYToISO = (val: string) => {
+  if (!val) return undefined;
+  const parts = val.split('-');
+  if (parts.length === 3 && parts[0].length === 2) {
+    return `${parts[2]}-${parts[1]}-${parts[0]}`;
+  }
+  return val;
+};
+
+const formatISOToDDMMYYYY = (val?: string) => {
+  if (!val) return '';
+  const d = val.split('T')[0];
+  const parts = d.split('-');
+  if (parts.length === 3 && parts[0].length === 4) {
+    return `${parts[2]}-${parts[1]}-${parts[0]}`;
+  }
+  return d;
+};
 
 const ASMMRManagementScreen = () => {
   const navigation = useNavigation<any>();
   const [mrList, setMrList] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    fetchTeam();
-  }, []);
-
-  const fetchTeam = async () => {
+  const fetchTeam = useCallback(async () => {
     try {
       setLoading(true);
       const team = await getMyTeam();
-      const formatted = team.map((item: any) => ({
+      const formatted = (Array.isArray(team) ? team : []).map((item: any) => ({
         id: item.id.toString(),
         code: item.employeeCode || '-',
         name: item.name || 'Unknown',
         hq: item.headquarters || '-',
-        territory: item.area || '-',
+        territory: item.territory || item.area || '-',
         mobile: item.mobile || '-',
+        email: item.email || item.user?.email || '',
+        dob: formatISOToDDMMYYYY(item.dob),
+        gender: item.gender || 'Male',
+        state: Array.isArray(item.states) && item.states.length > 0 ? item.states[0] : (item.state || ''),
+        joiningDate: formatISOToDDMMYYYY(item.joiningDate),
+        employmentStatus: item.status || 'Active',
+        remarks: item.remarks || '',
         status: item.status || 'Active',
       }));
       setMrList(formatted);
@@ -65,7 +82,13 @@ const ASMMRManagementScreen = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchTeam();
+    }, [fetchTeam])
+  );
   const [searchQuery, setSearchQuery] = useState('');
   
   // Dropdown state
@@ -222,63 +245,71 @@ const ASMMRManagementScreen = () => {
     }
   };
 
-  const handleSubmitMR = () => {
+  const handleSubmitMR = async () => {
     let newErrors: any = {};
-    if (!fullName) newErrors.fullName = 'Full Name is required';
-    if (!mobile) newErrors.mobile = 'Mobile Number is required';
+    if (!fullName.trim()) newErrors.fullName = 'Full Name is required';
+    if (!mobile.trim()) newErrors.mobile = 'Mobile Number is required';
     
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!email) newErrors.email = 'Email Address is required';
-    else if (!emailRegex.test(email)) newErrors.email = 'Please enter a valid email';
+    if (!email.trim()) newErrors.email = 'Email Address is required';
+    else if (!emailRegex.test(email.trim())) newErrors.email = 'Please enter a valid email';
     
     if (!dob) newErrors.dob = 'Date of Birth is required';
-    if (!state) newErrors.state = 'State is required';
-    if (!hq) newErrors.hq = 'Headquarters (HQ) is required';
-    if (!password) newErrors.password = 'Password is required';
-    if (!confirmPassword) newErrors.confirmPassword = 'Confirm Password is required';
-    else if (password !== confirmPassword) newErrors.confirmPassword = 'Passwords do not match';
+    if (!state.trim()) newErrors.state = 'State is required';
+    if (!hq.trim()) newErrors.hq = 'Headquarters (HQ) is required';
+
+    if (!editingMRId) {
+      if (!password) newErrors.password = 'Password is required';
+      if (!confirmPassword) newErrors.confirmPassword = 'Confirm Password is required';
+      else if (password !== confirmPassword) newErrors.confirmPassword = 'Passwords do not match';
+    } else if (password && password !== confirmPassword) {
+      newErrors.confirmPassword = 'Passwords do not match';
+    }
+
     if (!joiningDate) newErrors.joiningDate = 'Joining Date is required';
 
     if (Object.keys(newErrors).length > 0) {
       setErrors(newErrors);
-    } else {
-      let updatedList = [];
+      return;
+    }
+
+    try {
+      const payload = {
+        name: fullName.trim(),
+        mobile: mobile.trim(),
+        email: email.trim(),
+        gender,
+        dob: parseDDMMYYYYToISO(dob),
+        state: state.trim(),
+        states: state.trim() ? [state.trim()] : [],
+        hq: hq.trim(),
+        headquarters: hq.trim(),
+        territory: territory.trim() || hq.trim(),
+        area: territory.trim() || hq.trim(),
+        status: accountStatus,
+        joiningDate: parseDDMMYYYYToISO(joiningDate),
+        remarks: remarks.trim(),
+      };
+
       if (editingMRId) {
-        // Edit existing MR
-        updatedList = mrList.map(mr => 
-          mr.id === editingMRId ? {
-            ...mr,
-            name: fullName,
-            hq: hq,
-            territory: territory || '-',
-            mobile: mobile,
-            status: accountStatus,
-            email, dob, gender, state, password, joiningDate, employmentStatus, remarks
-          } : mr
-        );
-        Alert.alert('✅ Success', 'MR has been updated successfully.');
+        await updateEmployee(editingMRId, payload);
+        Alert.alert('Success', 'MR has been updated successfully.');
       } else {
-        // Create new MR
-        const newMR = {
-          id: Math.random().toString(),
-          code: `EMP-MR-00${mrList.length + 1}`,
-          name: fullName,
-          hq: hq,
-          territory: territory || '-',
-          mobile: mobile,
-          status: accountStatus,
-          email, dob, gender, state, password, joiningDate, employmentStatus, remarks
-        };
-        updatedList = [...mrList, newMR];
-        Alert.alert('✅ Success', 'New MR has been created successfully.');
+        await createEmployee({
+          ...payload,
+          designation: 'Medical Representative',
+          password,
+        });
+        Alert.alert('Success', 'New MR has been created successfully.');
       }
-      
-      setMrList(updatedList);
-      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updatedList)).catch(e => console.log('Error saving MR', e));
-      
+
       setErrors({});
       setIsAddMRModalOpen(false);
       setEditingMRId(null);
+      await fetchTeam();
+    } catch (error: any) {
+      console.error('Failed to save MR:', error);
+      Alert.alert('Error', error?.response?.data?.message || error?.message || 'Failed to save MR.');
     }
   };
 
