@@ -16,7 +16,9 @@ import {
   checkInAttendance,
   checkOutAttendance,
   checkAttendanceStatus,
-  getAttendanceLogs
+  getAttendanceLogs,
+  getCurrentCoordsSafe,
+  syncAttendanceStorageFromResponse,
 } from '../services/attendanceService';
 
 const ASMAttendanceScreen = () => {
@@ -25,6 +27,7 @@ const ASMAttendanceScreen = () => {
 
   // Self Attendance State
   const [isCheckedIn, setIsCheckedIn] = useState(false);
+  const [hasCheckedOut, setHasCheckedOut] = useState(false);
   const [checkInTime, setCheckInTime] = useState<string | null>(null);
   const [checkOutTime, setCheckOutTime] = useState<string | null>(null);
   const [activeAttendanceId, setActiveAttendanceId] = useState<number | null>(null);
@@ -39,6 +42,7 @@ const ASMAttendanceScreen = () => {
     try {
       const status = await checkAttendanceStatus();
       setIsCheckedIn(status.isCheckedInToday);
+      setHasCheckedOut(status.isCheckedOutToday);
       if (status.activeRecord) {
         setActiveAttendanceId(status.activeRecord.id);
         if (status.activeRecord.checkInTime) {
@@ -142,16 +146,22 @@ const ASMAttendanceScreen = () => {
   const handleCheckIn = async () => {
     try {
       const rawMrId = await AsyncStorage.getItem('@mrId');
-      const mrId = rawMrId ? Number(rawMrId) : 1;
-      const res = await checkInAttendance(mrId, 19.0760, 72.8777);
+      const mrId = rawMrId ? Number(rawMrId) : 0;
+      const coords = await getCurrentCoordsSafe();
+      const res = await checkInAttendance(mrId, coords.latitude, coords.longitude);
+      await syncAttendanceStorageFromResponse(res, false);
       const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       setIsCheckedIn(true);
+      setHasCheckedOut(false);
       setCheckInTime(time);
       setCheckOutTime(null);
       if (res?.data?.id || res?.id) {
         setActiveAttendanceId(res?.data?.id || res?.id);
       }
-      Alert.alert('🟢 Checked In Successfully', `Recorded Check-In at ${time} with GPS Location.`);
+      Alert.alert(
+        '🟢 Checked In Successfully',
+        `Recorded Check-In at ${time} (Lat: ${coords.latitude.toFixed(4)}, Lng: ${coords.longitude.toFixed(4)}).`
+      );
       loadSelfStatus();
     } catch (e: any) {
       Alert.alert('Check-In', e?.response?.data?.message || e?.message || 'Check-In failed');
@@ -162,9 +172,12 @@ const ASMAttendanceScreen = () => {
     try {
       const storedId = await AsyncStorage.getItem('@attendanceId');
       const idToCheckout = activeAttendanceId || (storedId ? Number(storedId) : 0);
-      await checkOutAttendance(idToCheckout, 19.0760, 72.8777);
+      const coords = await getCurrentCoordsSafe();
+      await checkOutAttendance(idToCheckout, coords.latitude, coords.longitude);
+      await syncAttendanceStorageFromResponse(null, true);
       const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       setIsCheckedIn(false);
+      setHasCheckedOut(true);
       setCheckOutTime(time);
       Alert.alert('🔴 Checked Out Successfully', `Recorded Check-Out at ${time}.`);
       loadSelfStatus();
@@ -212,21 +225,21 @@ const ASMAttendanceScreen = () => {
             <View style={styles.punchCard}>
               <View style={{ alignItems: 'center', marginBottom: 14 }}>
                 <Text style={styles.punchStatusTitle}>
-                  {isCheckedIn ? '🟢 Currently Checked-In' : '⚪ Not Checked-In Today'}
+                  {isCheckedIn ? '🟢 Currently Checked-In' : hasCheckedOut ? '🔴 Shift Completed Today' : '⚪ Not Checked-In Today'}
                 </Text>
                 <Text style={styles.punchStatusSub}>
-                  {isCheckedIn ? `In since ${checkInTime}` : 'Tap Check-In button to record today’s attendance'}
+                  {isCheckedIn ? `In since ${checkInTime}` : hasCheckedOut ? `Checked out at ${checkOutTime || '--'}` : 'Tap Check-In button to record today’s attendance'}
                 </Text>
                 <View style={styles.gpsPill}>
                   <Ionicons name="location-outline" size={13} color="#4F46E5" />
-                  <Text style={styles.gpsPillText}>GPS Location: Chennai Office (13.0827° N, 80.2707° E)</Text>
+                  <Text style={styles.gpsPillText}>GPS Location: Live Device Tracking</Text>
                 </View>
               </View>
 
               <View style={styles.punchBtnRow}>
                 <TouchableOpacity
-                  style={[styles.punchBtn, isCheckedIn ? styles.disabledBtn : styles.checkInBtn]}
-                  disabled={isCheckedIn}
+                  style={[styles.punchBtn, (isCheckedIn || hasCheckedOut) ? styles.disabledBtn : styles.checkInBtn]}
+                  disabled={isCheckedIn || hasCheckedOut}
                   onPress={handleCheckIn}
                 >
                   <Ionicons name="location-outline" size={20} color="#FFF" />

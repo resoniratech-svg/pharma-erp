@@ -17,7 +17,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api } from '../services/api';
-import { checkAttendanceStatus } from '../services/attendanceService';
+import { checkAttendanceStatus, clearAttendanceSessionStorage } from '../services/attendanceService';
+import CheckInGateModal from '../components/CheckInGateModal';
+import { useCheckInGate } from '../hooks/useCheckInGate';
 
 const { width, height } = Dimensions.get('window');
 const DRAWER_WIDTH = width * 0.50; // Keep 50% width exactly like NSM/RSM
@@ -50,6 +52,13 @@ const ASMDashboardScreen = () => {
 
   const [dynamicTargets, setDynamicTargets] = useState({ sales: 50000, docs: 30, chemists: 20 });
   const navigation = useNavigation<any>();
+  const {
+    isCheckedOut: gateCheckedOut,
+    showCheckInModal,
+    openCheckIn,
+    openAttendanceLog,
+    handleGateLogout,
+  } = useCheckInGate('AREA_SALES_MANAGER');
   const [isSalesOpsOpen, setIsSalesOpsOpen] = useState(false);
   const [isCRMOpen, setIsCRMOpen] = useState(false);
   const [isMenuVisible, setIsMenuVisible] = useState(false);
@@ -91,10 +100,15 @@ const ASMDashboardScreen = () => {
     setIsMenuVisible(false);
     
     if (routeKey === ASM_ROUTES.AUTH) {
+      const performLogout = async () => {
+        await clearAttendanceSessionStorage(true);
+        await AsyncStorage.multiRemove(['@token', '@user', '@user_name', '@designation']);
+        navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
+      };
       if (Platform.OS === 'web') {
         const confirmLogout = window.confirm('Are you sure you want to log out of the ASM Portal?');
         if (confirmLogout) {
-          navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
+          await performLogout();
         }
       } else {
         Alert.alert(
@@ -102,7 +116,7 @@ const ASMDashboardScreen = () => {
           'Are you sure you want to log out of the ASM Portal?',
           [
             { text: 'Cancel', style: 'cancel' },
-            { text: 'Logout', onPress: () => navigation.reset({ index: 0, routes: [{ name: 'Login' }] }), style: 'destructive' }
+            { text: 'Logout', onPress: performLogout, style: 'destructive' }
           ]
         );
       }
@@ -112,7 +126,14 @@ const ASMDashboardScreen = () => {
         ASM_ROUTES.TARGET_ALLOCATION,
         ASM_ROUTES.TARGET_ACHIEVEMENT,
         ASM_ROUTES.DAILY_ACTIVITIES,
-        ASM_ROUTES.TOUR_PLANNING
+        ASM_ROUTES.TOUR_PLANNING,
+        'LeadCreation',
+        'Leads',
+        'LeadPipelineTracking',
+        'FollowUps',
+        'MeetingScheduler',
+        'ActivityTracking',
+        'LeadConversionTracking',
       ];
 
       if (OPERATIONAL_ROUTES.includes(routeKey)) {
@@ -315,9 +336,9 @@ const ASMDashboardScreen = () => {
                     if (item.source === 'Attendance') {
                       navigation.navigate(ASM_ROUTES.ATTENDANCE);
                     } else if (item.source === 'Tour Planning') {
-                      navigation.navigate(ASM_ROUTES.TOUR_PLANNING);
+                      handleNavigate(ASM_ROUTES.TOUR_PLANNING);
                     } else if (item.source === 'Target Allocation') {
-                      navigation.navigate(ASM_ROUTES.TARGET_ALLOCATION);
+                      handleNavigate(ASM_ROUTES.TARGET_ALLOCATION);
                     }
                   }}
                 >
@@ -396,31 +417,31 @@ const ASMDashboardScreen = () => {
 
           {isCRMOpen && (
             <View style={{ paddingLeft: 18, marginVertical: 2 }}>
-              <TouchableOpacity style={styles.subMenuItem} onPress={() => { setIsMenuVisible(false); navigation.navigate('LeadCreation'); }}>
+              <TouchableOpacity style={styles.subMenuItem} onPress={() => handleNavigate('LeadCreation')}>
                 <Text style={styles.subMenuItemText}>Lead Creation</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity style={styles.subMenuItem} onPress={() => { setIsMenuVisible(false); navigation.navigate('Leads'); }}>
+              <TouchableOpacity style={styles.subMenuItem} onPress={() => handleNavigate('Leads')}>
                 <Text style={styles.subMenuItemText}>Lead Assignment</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity style={styles.subMenuItem} onPress={() => { setIsMenuVisible(false); navigation.navigate('LeadPipelineTracking'); }}>
+              <TouchableOpacity style={styles.subMenuItem} onPress={() => handleNavigate('LeadPipelineTracking')}>
                 <Text style={styles.subMenuItemText}>Lead Pipeline</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity style={styles.subMenuItem} onPress={() => { setIsMenuVisible(false); navigation.navigate('FollowUps'); }}>
+              <TouchableOpacity style={styles.subMenuItem} onPress={() => handleNavigate('FollowUps')}>
                 <Text style={styles.subMenuItemText}>Follow-Up Management</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity style={styles.subMenuItem} onPress={() => { setIsMenuVisible(false); navigation.navigate('MeetingScheduler'); }}>
+              <TouchableOpacity style={styles.subMenuItem} onPress={() => handleNavigate('MeetingScheduler')}>
                 <Text style={styles.subMenuItemText}>Meeting Scheduling</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity style={styles.subMenuItem} onPress={() => { setIsMenuVisible(false); navigation.navigate('ActivityTracking'); }}>
+              <TouchableOpacity style={styles.subMenuItem} onPress={() => handleNavigate('ActivityTracking')}>
                 <Text style={styles.subMenuItemText}>Activity Timeline</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity style={styles.subMenuItem} onPress={() => { setIsMenuVisible(false); navigation.navigate('LeadConversionTracking'); }}>
+              <TouchableOpacity style={styles.subMenuItem} onPress={() => handleNavigate('LeadConversionTracking')}>
                 <Text style={styles.subMenuItemText}>Lead Conversion</Text>
               </TouchableOpacity>
             </View>
@@ -455,6 +476,14 @@ const ASMDashboardScreen = () => {
           </TouchableOpacity>
         </View>
       </Animated.View>
+
+      <CheckInGateModal
+        visible={showCheckInModal}
+        isCheckedOut={gateCheckedOut}
+        onGoToCheckIn={openCheckIn}
+        onViewAttendance={openAttendanceLog}
+        onLogout={handleGateLogout}
+      />
     </SafeAreaView>
   );
 };

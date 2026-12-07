@@ -15,6 +15,7 @@ import {
   View,
 } from 'react-native';
 import { loginUser } from '../../services/authService';
+import { clearAttendanceSessionStorage } from '../../services/attendanceService';
 
 const LoginScreen = () => {
   const navigation = useNavigation<any>();
@@ -41,17 +42,24 @@ const LoginScreen = () => {
 
       console.log('Login Response:', response);
 
+      await clearAttendanceSessionStorage(true);
+
       await AsyncStorage.setItem(
         '@token',
         response.data.token
       );
 
       if (response.data.mr && response.data.mr.id) {
-  await AsyncStorage.setItem(
-    '@mrId',
-    response.data.mr.id.toString()
-  );
-}
+        await AsyncStorage.setItem(
+          '@mrId',
+          response.data.mr.id.toString()
+        );
+      } else if (response.data.user?.mrId) {
+        await AsyncStorage.setItem(
+          '@mrId',
+          String(response.data.user.mrId)
+        );
+      }
 
       await AsyncStorage.setItem(
         '@user',

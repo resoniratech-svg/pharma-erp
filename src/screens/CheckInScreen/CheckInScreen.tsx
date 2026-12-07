@@ -1,4 +1,4 @@
-import { checkInAttendance } from '../../services/attendanceService';
+import { checkAttendanceStatus, checkInAttendance, getRoleDashboardRoute } from '../../services/attendanceService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useNavigation } from '@react-navigation/native';
 import * as Location from 'expo-location';
@@ -25,16 +25,36 @@ const CheckInScreen = () => {
     fetchCurrentLocation();
   }, []);
 
+  const navigateAfterCheckIn = async () => {
+    if (navigation.canGoBack()) {
+      navigation.goBack();
+      return;
+    }
+    const userJson = await AsyncStorage.getItem('@user');
+    const parsedUser = userJson ? JSON.parse(userJson) : null;
+    const role = parsedUser?.role || (await AsyncStorage.getItem('@designation'));
+    navigation.replace(getRoleDashboardRoute(role));
+  };
+
   const checkAlreadyCheckedIn = async () => {
     try {
-      const isCheckedIn = await AsyncStorage.getItem('@checked_in');
-      if (isCheckedIn === 'true') {
+      const status = await checkAttendanceStatus();
+      if (status.isCheckedInToday) {
         if (Platform.OS === 'web') {
           window.alert('Already Checked In\n\nYou are already checked in for today.');
-          navigation.goBack();
+          navigateAfterCheckIn();
         } else {
           Alert.alert('Already Checked In', 'You are already checked in for today.', [
-            { text: 'OK', onPress: () => navigation.goBack() }
+            { text: 'OK', onPress: () => navigateAfterCheckIn() }
+          ]);
+        }
+      } else if (status.isCheckedOutToday) {
+        if (Platform.OS === 'web') {
+          window.alert('Shift Completed\n\nYou have already checked out for today.');
+          navigateAfterCheckIn();
+        } else {
+          Alert.alert('Shift Completed', 'You have already checked out for today.', [
+            { text: 'OK', onPress: () => navigateAfterCheckIn() }
           ]);
         }
       }
@@ -240,10 +260,10 @@ const CheckInScreen = () => {
 
       if (Platform.OS === 'web') {
         window.alert(`🟢 Checked In!\n\nDay started at ${time}`);
-        navigation.goBack();
+        await navigateAfterCheckIn();
       } else {
         Alert.alert('🟢 Checked In!', `Day started at ${time}`, [
-          { text: 'OK', onPress: () => navigation.goBack() }
+          { text: 'OK', onPress: () => navigateAfterCheckIn() }
         ]);
       }
     } catch (error: any) {

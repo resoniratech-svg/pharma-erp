@@ -1,5 +1,28 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Location from 'expo-location';
 import { api } from './api';
+
+export const getCurrentCoordsSafe = async (): Promise<{ latitude: number; longitude: number }> => {
+  try {
+    const { status } = await Location.requestForegroundPermissionsAsync();
+    if (status === 'granted') {
+      try {
+        const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        if (loc?.coords) {
+          return { latitude: loc.coords.latitude, longitude: loc.coords.longitude };
+        }
+      } catch {
+        const lastLoc = await Location.getLastKnownPositionAsync();
+        if (lastLoc?.coords) {
+          return { latitude: lastLoc.coords.latitude, longitude: lastLoc.coords.longitude };
+        }
+      }
+    }
+  } catch (e) {
+    console.log('GPS location fallback in attendanceService:', e);
+  }
+  return { latitude: 19.076, longitude: 72.8777 };
+};
 
 export const checkInAttendance = async (
   mrId: number,
@@ -103,6 +126,100 @@ export const getLocalDateStr = (d = new Date()) => {
   return `${year}-${month}-${day}`;
 };
 
+const FIELD_ROLE_NAMES = new Set([
+  'NATIONAL_SALES_HEAD',
+  'NATIONAL SALES HEAD',
+  'NATIONAL SALES MANAGER',
+  'NSM',
+  'REGIONAL_SALES_MANAGER',
+  'REGIONAL SALES MANAGER',
+  'RSM',
+  'AREA_SALES_MANAGER',
+  'AREA SALES MANAGER',
+  'ASM',
+  'MEDICAL_REPRESENTATIVE',
+  'MEDICAL REPRESENTATIVE',
+  'MR',
+]);
+
+export const isFieldAttendanceRole = (role?: string | null): boolean => {
+  if (!role) return true; // Mobile app portals default to field roles
+  return FIELD_ROLE_NAMES.has(String(role).trim().toUpperCase());
+};
+
+export const getRoleDashboardRoute = (role?: string | null): string => {
+  const upper = String(role || '').trim().toUpperCase();
+  if (upper === 'NATIONAL_SALES_HEAD' || upper === 'NATIONAL SALES HEAD' || upper === 'NATIONAL SALES MANAGER' || upper === 'NSM') {
+    return 'NSMDashboard';
+  }
+  if (upper === 'REGIONAL_SALES_MANAGER' || upper === 'REGIONAL SALES MANAGER' || upper === 'RSM') {
+    return 'RSMDashboard';
+  }
+  if (upper === 'AREA_SALES_MANAGER' || upper === 'AREA SALES MANAGER' || upper === 'ASM') {
+    return 'ASMDashboard';
+  }
+  return 'Dashboard';
+};
+
+export const getRoleAttendanceRoute = (role?: string | null): string => {
+  const upper = String(role || '').trim().toUpperCase();
+  if (upper === 'NATIONAL_SALES_HEAD' || upper === 'NATIONAL SALES HEAD' || upper === 'NATIONAL SALES MANAGER' || upper === 'NSM') {
+    return 'NSMAttendanceMonitoring';
+  }
+  if (upper === 'REGIONAL_SALES_MANAGER' || upper === 'REGIONAL SALES MANAGER' || upper === 'RSM') {
+    return 'RSMAttendance';
+  }
+  if (upper === 'AREA_SALES_MANAGER' || upper === 'AREA SALES MANAGER' || upper === 'ASM') {
+    return 'ASMAttendance';
+  }
+  return 'Attendance';
+};
+
+export const clearAttendanceSessionStorage = async (clearMrId = true) => {
+  const keys = [
+    '@checked_in',
+    '@attendanceId',
+    '@check_in_date',
+    '@check_in_time',
+    '@check_in_lat',
+    '@check_in_lng',
+    '@check_in_address',
+    '@attendance_date',
+  ];
+  if (clearMrId) keys.push('@mrId');
+  try {
+    await AsyncStorage.multiRemove(keys);
+  } catch (e) {
+    console.log('Failed clearing attendance session keys:', e);
+  }
+};
+
+export const syncAttendanceStorageFromResponse = async (
+  attendanceResponse: any,
+  isCheckout = false
+) => {
+  const rec = attendanceResponse?.data?.data || attendanceResponse?.data || attendanceResponse;
+  const todayDateStr = getLocalDateStr();
+  if (isCheckout) {
+    await AsyncStorage.setItem('@checked_in', 'false');
+    await AsyncStorage.removeItem('@attendanceId');
+    await AsyncStorage.setItem('@check_in_date', todayDateStr);
+    return;
+  }
+
+  const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  await AsyncStorage.setItem('@checked_in', 'true');
+  await AsyncStorage.setItem('@check_in_date', todayDateStr);
+  await AsyncStorage.setItem('@check_in_time', time);
+  await AsyncStorage.setItem('@attendance_date', new Date().toISOString());
+  if (rec?.id) {
+    await AsyncStorage.setItem('@attendanceId', String(rec.id));
+  }
+  if (rec?.mrId) {
+    await AsyncStorage.setItem('@mrId', String(rec.mrId));
+  }
+};
+
 // Live Backend Attendance Status Verifier
 export const checkAttendanceStatus = async (): Promise<{
   isCheckedInToday: boolean;
@@ -141,9 +258,20 @@ export const checkAttendanceStatus = async (): Promise<{
 
   const todayLocalStr = getLocalDateStr();
   
-  // Call live Easypanel backend API
+  // Call live backend API fallback scoped to logged-in user
+  const userJson = await AsyncStorage.getItem('@user');
+  const parsedUser = userJson ? JSON.parse(userJson) : null;
+  const currentUserId = parsedUser?.id ? Number(parsedUser.id) : null;
+  const storedMrId = await AsyncStorage.getItem('@mrId');
+  const numericMrId = storedMrId && storedMrId !== 'null' && storedMrId !== 'undefined' ? Number(storedMrId) : null;
+
   const serverLogs = await getAttendanceLogs();
-  const logsList = Array.isArray(serverLogs) ? serverLogs : (serverLogs?.data || []);
+  const rawLogsList = Array.isArray(serverLogs) ? serverLogs : (serverLogs?.data || []);
+  const logsList = rawLogsList.filter((log: any) => {
+    if (numericMrId) return Number(log.mrId) === numericMrId;
+    if (currentUserId && log.mr?.userId) return Number(log.mr.userId) === currentUserId;
+    return false;
+  });
 
   let isCheckedInToday = false;
   let isCheckedOutToday = false;

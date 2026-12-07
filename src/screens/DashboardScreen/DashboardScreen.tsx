@@ -3,6 +3,8 @@ import { useIsFocused, useNavigation } from '@react-navigation/native';
 import React, { useEffect, useState } from 'react';
 import { Alert, Image, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { getAttendanceLogs, checkAttendanceStatus } from '../../services/attendanceService';
+import CheckInGateModal from '../../components/CheckInGateModal';
+import { useCheckInGate } from '../../hooks/useCheckInGate';
 import { getChemistVisitsByMr } from '../../services/chemistService';
 import { getMrDashboardAnalytics } from '../../services/dashboardService';
 import { getDoctorVisitsByMr } from '../../services/doctorService';
@@ -17,6 +19,13 @@ interface RecentOrder {
 const DashboardScreen = () => {
   const navigation = useNavigation<any>();
   const isFocused = useIsFocused();
+  const {
+    isCheckedOut: gateCheckedOut,
+    showCheckInModal,
+    openCheckIn,
+    openAttendanceLog,
+    handleGateLogout,
+  } = useCheckInGate('MEDICAL_REPRESENTATIVE');
 
   // Helper for GPS distance calculation
   const calculateDistance = (lat1: number, lon1: number, lat2: number, lon2: number) => {
@@ -710,8 +719,10 @@ const DashboardScreen = () => {
     const OPERATIONAL_ROUTES = [
       'DoctorVisit', 'ChemistVisit', 'BookOrder', 'DailyReport',
       'TargetTracking', 'TourPlanning', 'CustomerDirectory',
-      'MyLeads', 'LeadCreation', 'LeadPipelineTracking', 'FollowUps',
-      'MeetingScheduler', 'ActivityTracking', 'GeoTaggedDoctorVisits', 'GeoTaggedChemistVisits'
+      'MyLeads', 'LeadCreation', 'Leads', 'LeadPipelineTracking', 'LeadConversionTracking',
+      'FollowUps', 'MeetingScheduler', 'ActivityTracking',
+      'GeoTaggedDoctorVisits', 'GeoTaggedChemistVisits',
+      'RouteHistory', 'TerritoryTracking', 'DailyMovementTracking', 'MeetingLocation'
     ];
     if (OPERATIONAL_ROUTES.includes(route)) {
       try {
@@ -1162,6 +1173,14 @@ const DashboardScreen = () => {
           </TouchableOpacity>
         </TouchableOpacity>
       </Modal>
+
+      <CheckInGateModal
+        visible={showCheckInModal}
+        isCheckedOut={gateCheckedOut}
+        onGoToCheckIn={openCheckIn}
+        onViewAttendance={openAttendanceLog}
+        onLogout={handleGateLogout}
+      />
     </View>
   );
 };

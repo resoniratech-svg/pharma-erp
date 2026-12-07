@@ -18,7 +18,9 @@ import {
   ActivityIndicator
 } from 'react-native';
 import { getRSMDashboard } from '../services/dashboardService';
-import { checkAttendanceStatus } from '../services/attendanceService';
+import { checkAttendanceStatus, clearAttendanceSessionStorage } from '../services/attendanceService';
+import CheckInGateModal from '../components/CheckInGateModal';
+import { useCheckInGate } from '../hooks/useCheckInGate';
 
 const { width, height } = Dimensions.get('window');
 const DRAWER_WIDTH = width * 0.50; // Keep 50% width exactly like NSM
@@ -39,6 +41,13 @@ export const RSM_ROUTES = {
 
 const RSMDashboardScreen = () => {
   const navigation = useNavigation<any>();
+  const {
+    isCheckedOut: gateCheckedOut,
+    showCheckInModal,
+    openCheckIn,
+    openAttendanceLog,
+    handleGateLogout,
+  } = useCheckInGate('REGIONAL_SALES_MANAGER');
   const [unreadCount, setUnreadCount] = useState(0);
   const [isSalesOpsOpen, setIsSalesOpsOpen] = useState(false);
   const [isCRMOpen, setIsCRMOpen] = useState(false);
@@ -125,15 +134,20 @@ const RSMDashboardScreen = () => {
   const handleNavigate = async (routeKey: string, keepSalesOpsOpen: boolean = false) => {
     setIsMenuVisible(false);
     if (routeKey === 'Login') {
+      const performLogout = async () => {
+        await clearAttendanceSessionStorage(true);
+        await AsyncStorage.multiRemove(['@token', '@user', '@user_name', '@designation']);
+        navigation.replace('Login');
+      };
       if (Platform.OS === 'web') {
         const confirmLogout = window.confirm('Are you sure you want to log out?');
         if (confirmLogout) {
-          navigation.replace('Login');
+          await performLogout();
         }
       } else {
         Alert.alert('Logout', 'Are you sure you want to log out?', [
           { text: 'Cancel', style: 'cancel' },
-          { text: 'Logout', onPress: () => navigation.replace('Login'), style: 'destructive' }
+          { text: 'Logout', onPress: performLogout, style: 'destructive' }
         ]);
       }
     } else {
@@ -143,7 +157,14 @@ const RSMDashboardScreen = () => {
         RSM_ROUTES.REGIONAL,
         RSM_ROUTES.TEAM_PERFORMANCE,
         RSM_ROUTES.TEAM_VISITS,
-        RSM_ROUTES.DISTRIBUTOR_MANAGEMENT
+        RSM_ROUTES.DISTRIBUTOR_MANAGEMENT,
+        'LeadCreation',
+        'Leads',
+        'LeadPipelineTracking',
+        'FollowUps',
+        'MeetingScheduler',
+        'ActivityTracking',
+        'LeadConversionTracking',
       ];
 
       if (OPERATIONAL_ROUTES.includes(routeKey)) {
@@ -188,9 +209,9 @@ const RSMDashboardScreen = () => {
     if (src === 'Attendance') {
       navigation.navigate(RSM_ROUTES.ATTENDANCE);
     } else if (src === 'Team Visit') {
-      navigation.navigate(RSM_ROUTES.TEAM_VISITS);
+      handleNavigate(RSM_ROUTES.TEAM_VISITS);
     } else if (src === 'Distributor') {
-      navigation.navigate(RSM_ROUTES.DISTRIBUTOR_MANAGEMENT);
+      handleNavigate(RSM_ROUTES.DISTRIBUTOR_MANAGEMENT);
     }
   };
 
@@ -388,31 +409,31 @@ const RSMDashboardScreen = () => {
 
           {isCRMOpen && (
             <View style={{ paddingLeft: 18, marginVertical: 2 }}>
-              <TouchableOpacity style={styles.subMenuItem} onPress={() => { setIsMenuVisible(false); navigation.navigate('LeadCreation'); }}>
+              <TouchableOpacity style={styles.subMenuItem} onPress={() => handleNavigate('LeadCreation')}>
                 <Text style={styles.subMenuItemText}>Lead Creation</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity style={styles.subMenuItem} onPress={() => { setIsMenuVisible(false); navigation.navigate('Leads'); }}>
+              <TouchableOpacity style={styles.subMenuItem} onPress={() => handleNavigate('Leads')}>
                 <Text style={styles.subMenuItemText}>Lead Assignment</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity style={styles.subMenuItem} onPress={() => { setIsMenuVisible(false); navigation.navigate('LeadPipelineTracking'); }}>
+              <TouchableOpacity style={styles.subMenuItem} onPress={() => handleNavigate('LeadPipelineTracking')}>
                 <Text style={styles.subMenuItemText}>Lead Pipeline</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity style={styles.subMenuItem} onPress={() => { setIsMenuVisible(false); navigation.navigate('FollowUps'); }}>
+              <TouchableOpacity style={styles.subMenuItem} onPress={() => handleNavigate('FollowUps')}>
                 <Text style={styles.subMenuItemText}>Follow-Up Management</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity style={styles.subMenuItem} onPress={() => { setIsMenuVisible(false); navigation.navigate('MeetingScheduler'); }}>
+              <TouchableOpacity style={styles.subMenuItem} onPress={() => handleNavigate('MeetingScheduler')}>
                 <Text style={styles.subMenuItemText}>Meeting Scheduling</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity style={styles.subMenuItem} onPress={() => { setIsMenuVisible(false); navigation.navigate('ActivityTracking'); }}>
+              <TouchableOpacity style={styles.subMenuItem} onPress={() => handleNavigate('ActivityTracking')}>
                 <Text style={styles.subMenuItemText}>Activity Timeline</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity style={styles.subMenuItem} onPress={() => { setIsMenuVisible(false); navigation.navigate('LeadConversionTracking'); }}>
+              <TouchableOpacity style={styles.subMenuItem} onPress={() => handleNavigate('LeadConversionTracking')}>
                 <Text style={styles.subMenuItemText}>Lead Conversion</Text>
               </TouchableOpacity>
             </View>
@@ -446,6 +467,14 @@ const RSMDashboardScreen = () => {
           </TouchableOpacity>
         </View>
       </Animated.View>
+
+      <CheckInGateModal
+        visible={showCheckInModal}
+        isCheckedOut={gateCheckedOut}
+        onGoToCheckIn={openCheckIn}
+        onViewAttendance={openAttendanceLog}
+        onLogout={handleGateLogout}
+      />
     </SafeAreaView>
   );
 };

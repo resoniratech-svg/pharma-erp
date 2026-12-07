@@ -1,6 +1,12 @@
 // ── NSM Module Screens ──
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import React from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  checkAttendanceStatus,
+  getRoleDashboardRoute,
+  isFieldAttendanceRole,
+} from '../services/attendanceService';
 import NSMAttendanceMonitoringScreen from '../NSM/AttendanceMonitoringScreen';
 import NSMDashboardScreen from '../NSM/DashboardScreen';
 import NSMSalesOperationsScreen from '../NSM/SalesOperationsScreen';
@@ -83,9 +89,54 @@ import TourPlanningScreen from '../screens/TourPlanningScreen/TourPlanningScreen
 
 const Stack = createNativeStackNavigator();
 
+const EXEMPT_MOBILE_ROUTES = new Set([
+  'Dashboard',
+  'NSMDashboard',
+  'RSMDashboard',
+  'ASMDashboard',
+  'CheckIn',
+  'CheckOut',
+  'Attendance',
+  'NSMAttendanceMonitoring',
+  'RSMAttendance',
+  'ASMAttendance',
+  'Profile',
+  'NSMSettings',
+  'RSMSettings',
+  'ASMSettings',
+  'Notifications',
+  'NSMNotifications',
+  'RSMNotifications',
+  'ASMNotifications',
+  'ActivityNotifications',
+  'MeetingReminders',
+  'ExpiryAlerts',
+  'FollowUpReminders',
+]);
+
 const AppNavigator = () => {
   return (
-    <Stack.Navigator>
+    <Stack.Navigator
+      screenListeners={({ navigation, route }) => ({
+        focus: async () => {
+          try {
+            if (EXEMPT_MOBILE_ROUTES.has(route.name)) return;
+            const userJson = await AsyncStorage.getItem('@user');
+            const parsedUser = userJson ? JSON.parse(userJson) : null;
+            const role = parsedUser?.role || (await AsyncStorage.getItem('@designation'));
+            if (!isFieldAttendanceRole(role)) return;
+
+            const status = await checkAttendanceStatus();
+            if (!status.isCheckedInToday) {
+              const targetDashboard = getRoleDashboardRoute(role);
+              navigation.navigate(targetDashboard);
+            }
+          } catch (e) {
+            console.log('AppNavigator Check-In gate error:', e);
+          }
+        },
+      })}
+    >
       <Stack.Screen
         name="Dashboard"
         component={DashboardScreen}
