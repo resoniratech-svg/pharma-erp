@@ -508,6 +508,11 @@ const NSMDashboardScreen = () => {
             <Text style={styles.activePillMenuText}>Dashboard</Text>
           </TouchableOpacity>
 
+          <TouchableOpacity style={styles.menuItem} onPress={() => handleNavigate(NSM_ROUTES.ATTENDANCE)}>
+            <Ionicons name="time-outline" size={20} color="#475569" />
+            <Text style={styles.menuItemText}>Attendance</Text>
+          </TouchableOpacity>
+
           <TouchableOpacity style={styles.menuItemHeader} onPress={() => setIsSalesOpsOpen(!isSalesOpsOpen)}>
             <Ionicons name="trending-up-outline" size={20} color="#475569" />
             <Text style={styles.menuItemHeaderText}>Sales Operations</Text>
@@ -575,11 +580,6 @@ const NSMDashboardScreen = () => {
               </TouchableOpacity>
             </View>
           )}
-
-          <TouchableOpacity style={styles.menuItem} onPress={() => handleNavigate(NSM_ROUTES.ATTENDANCE)}>
-            <Ionicons name="time-outline" size={20} color="#475569" />
-            <Text style={styles.menuItemText}>Attendance</Text>
-          </TouchableOpacity>
 
           <TouchableOpacity style={styles.menuItem} onPress={() => handleNavigate(NSM_ROUTES.SETTINGS)}>
             <Ionicons name="settings-outline" size={20} color="#475569" />
