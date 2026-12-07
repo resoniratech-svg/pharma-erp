@@ -271,7 +271,32 @@ const updateEmployeeService = async (id, data) => {
   if (data.dob !== undefined) payload.dob = data.dob ? new Date(data.dob) : null;
   if (data.joiningDate !== undefined) payload.joiningDate = new Date(data.joiningDate);
 
-  return repo.updateEmployeeRepo(id, payload);
+  const updated = await repo.updateEmployeeRepo(id, payload);
+
+  if (existing.userId) {
+    try {
+      const userUpdate = {};
+      if (payload.name !== undefined) userUpdate.name = payload.name;
+      if (payload.mobile !== undefined) userUpdate.mobile = payload.mobile;
+      if (payload.status !== undefined) userUpdate.isActive = payload.status === "Active";
+      if (payload.email) {
+        const emailTaken = await prisma.user.findUnique({ where: { email: payload.email } });
+        if (!emailTaken || emailTaken.id === existing.userId) {
+          userUpdate.email = payload.email;
+        }
+      }
+      if (Object.keys(userUpdate).length > 0) {
+        await prisma.user.update({
+          where: { id: existing.userId },
+          data: userUpdate,
+        });
+      }
+    } catch (syncErr) {
+      console.warn("Could not sync user record on employee update:", syncErr.message);
+    }
+  }
+
+  return updated;
 };
 
 const deleteEmployeeService = async (id) => {

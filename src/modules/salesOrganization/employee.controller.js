@@ -104,7 +104,17 @@ const getMyTeam = async (req, res) => {
 
 const updateEmployee = async (req, res) => {
   try {
-    const result = await service.updateEmployeeService(Number(req.params.id), req.body);
+    const scope = await resolveUserScope(req);
+    const id = Number(req.params.id);
+    if (
+      scope.isDistributor ||
+      scope.isRetailer ||
+      scope.isMR ||
+      (scope.isHierarchyRole && !scope.allowedEmployeeIds.includes(id))
+    ) {
+      return res.status(403).json({ success: false, message: "Access denied" });
+    }
+    const result = await service.updateEmployeeService(id, req.body);
     res.status(200).json({
       success: true,
       data: result,

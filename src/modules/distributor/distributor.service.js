@@ -76,7 +76,57 @@ const syncDistributorStockist = async (distributor) => {
 };
 
 const getDistributorsService = async () => {
-  return repository.getDistributorsRepo();
+  const distributors = await repository.getDistributorsRepo();
+  try {
+    const codes = distributors.map((d) => d.code).filter(Boolean);
+    if (codes.length === 0) return distributors;
+
+    const stockists = await prisma.stockist.findMany({
+      where: { code: { in: codes } },
+      include: {
+        invoices: {
+          where: { status: { not: "CANCELLED" } },
+          orderBy: { invoiceDate: "desc" },
+        },
+        retailerOrders: {
+          orderBy: { orderDate: "desc" },
+          take: 5,
+        },
+      },
+    });
+    const stockistByCode = new Map(stockists.map((s) => [s.code, s]));
+
+    const now = new Date();
+    const fyStartYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+    const fyStart = new Date(`${fyStartYear}-04-01T00:00:00.000Z`);
+
+    return distributors.map((d) => {
+      const s = d.code ? stockistByCode.get(d.code) : null;
+      const invoices = s?.invoices || [];
+      const orders = s?.retailerOrders || [];
+      const outstanding = invoices.reduce((sum, inv) => sum + Number(inv.outstandingAmount || 0), 0);
+      const ytdSales = invoices
+        .filter((inv) => new Date(inv.invoiceDate) >= fyStart)
+        .reduce((sum, inv) => sum + Number(inv.totalAmount || 0), 0);
+      const lastOrderDate = orders[0]?.orderDate || invoices[0]?.invoiceDate || null;
+
+      return {
+        ...d,
+        outstanding,
+        ytdSales,
+        lastOrder: lastOrderDate ? new Date(lastOrderDate).toISOString().split("T")[0] : null,
+        recentOrders: orders.map((o) => ({
+          id: o.orderNumber || String(o.id),
+          date: o.orderDate ? new Date(o.orderDate).toISOString().split("T")[0] : "-",
+          amount: Number(o.totalAmount || 0),
+          status: o.status || "PENDING",
+        })),
+      };
+    });
+  } catch (err) {
+    console.warn("Could not aggregate distributor financials:", err.message);
+    return distributors;
+  }
 };
 
 const createDistributorService = async (data) => {

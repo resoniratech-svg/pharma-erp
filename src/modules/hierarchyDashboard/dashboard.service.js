@@ -404,6 +404,63 @@ const getRSMDashboardKPIs = async (userId, employeeId, financialYear = "2026-27"
     else if (allocatedTarget > 0) allocationStatus = "Partially Allocated";
   }
 
+  // Enrich reporting ASMs with real target allocation & subordinate MR counts/orders
+  const allActiveMrsForAsms = await employeeRepo.getEmployeesRepo({
+    designation: "Medical Representative",
+    status: "Active",
+  }).catch(() => []);
+  const mrUserIdsAll = allActiveMrsForAsms.map((m) => m.userId).filter(Boolean);
+  const mrRecordsAll = mrUserIdsAll.length > 0
+    ? await prisma.mR.findMany({ where: { userId: { in: mrUserIdsAll } }, select: { id: true, userId: true } }).catch(() => [])
+    : [];
+  const mrIdByUserId = new Map(mrRecordsAll.map((m) => [m.userId, m.id]));
+  const mrIdsForAsmMap = new Map();
+  reportingAsms.forEach((asm) => {
+    const subMrs = allActiveMrsForAsms.filter((m) => m.reportsToId === asm.id);
+    mrIdsForAsmMap.set(asm.id, {
+      teamStrength: subMrs.length,
+      mrIds: subMrs.map((m) => mrIdByUserId.get(m.userId)).filter(Boolean),
+    });
+  });
+  const allSubMrIds = Array.from(mrIdsForAsmMap.values()).flatMap((v) => v.mrIds);
+  const [subOrders, subDocVisits, subChemVisits] = allSubMrIds.length > 0
+    ? await Promise.all([
+        prisma.retailerOrder.groupBy({ by: ["mrId"], where: { mrId: { in: allSubMrIds } }, _count: { _all: true } }).catch(() => []),
+        prisma.doctorVisit.groupBy({ by: ["mrId"], where: { mrId: { in: allSubMrIds } }, _count: { _all: true } }).catch(() => []),
+        prisma.chemistVisit.groupBy({ by: ["mrId"], where: { mrId: { in: allSubMrIds } }, _count: { _all: true } }).catch(() => []),
+      ])
+    : [[], [], []];
+  const orderCountByMr = new Map(subOrders.map((o) => [o.mrId, o._count._all]));
+  const docCountByMr = new Map(subDocVisits.map((v) => [v.mrId, v._count._all]));
+  const chemCountByMr = new Map(subChemVisits.map((v) => [v.mrId, v._count._all]));
+
+  const enrichedReportingAsms = reportingAsms.map((a) => {
+    const asmAllocs = allYearAllocations.filter((al) => al.allocatedToEmployeeId === a.id);
+    const asmTarget = asmAllocs.reduce((sum, al) => sum + Number(al.targetAmount || 0), 0);
+    const asmAchieved = asmAllocs.reduce((sum, al) => sum + Number(al.achievedAmount || 0), 0);
+    const asmPct = asmTarget > 0 ? Math.round((asmAchieved / asmTarget) * 1000) / 10 : 0;
+    const mrInfo = mrIdsForAsmMap.get(a.id) || { teamStrength: 0, mrIds: [] };
+    const ordersCount = mrInfo.mrIds.reduce((sum, id) => sum + (orderCountByMr.get(id) || 0), 0);
+    const doctorVisits = mrInfo.mrIds.reduce((sum, id) => sum + (docCountByMr.get(id) || 0), 0);
+    const chemistVisits = mrInfo.mrIds.reduce((sum, id) => sum + (chemCountByMr.get(id) || 0), 0);
+    return {
+      id: a.employeeCode,
+      employeeId: a.id,
+      name: a.name,
+      headquarters: a.headquarters,
+      area: a.area,
+      states: a.states,
+      status: a.status,
+      allocatedTarget: asmTarget,
+      achievedTarget: asmAchieved,
+      achievementPercentage: asmPct,
+      teamStrength: mrInfo.teamStrength,
+      ordersCount,
+      doctorVisits,
+      chemistVisits,
+    };
+  });
+
   return {
     rsm: {
       id: rsmEmployee.id,
@@ -422,13 +479,7 @@ const getRSMDashboardKPIs = async (userId, employeeId, financialYear = "2026-27"
     allocationStatus,
     pendingApprovals: pendingActivities.length,
     pendingActivities,
-    reportingAsms: reportingAsms.map((a) => ({
-      id: a.employeeCode,
-      name: a.name,
-      headquarters: a.headquarters,
-      area: a.area,
-      status: a.status,
-    })),
+    reportingAsms: enrichedReportingAsms,
   };
 };
 
