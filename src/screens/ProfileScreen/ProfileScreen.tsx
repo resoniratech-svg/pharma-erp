@@ -688,34 +688,12 @@ const ProfileScreen = () => {
   // ── Logout (clear entire session) ──
   const performLogout = async () => {
     try {
-      await AsyncStorage.multiRemove([
-        '@token',
-        '@mrId',
-        '@user_name',
-        '@designation',
-        '@employee_id',
-        '@last_login_time',
-        '@user_mobile',
-        '@user_email',
-        '@user_address',
-        '@user_password',
-        // Clear all offline data caches to prevent data leakage between accounts
-        '@doctor_visits',
-        '@chemist_visits',
-        '@monthly_targets',
-        '@attendance_logs',
-        '@recent_orders',
-        '@user',
-        '@nsm_target_planning',
-        '@nsm_recent_target_plans',
-        '@nsm_rsm_list',
-        '@nsm_state_performance',
-        '@nsm_team_visits',
-      ]);
+      const { clearUserSessionStorage } = require('../../services/attendanceService');
+      await clearUserSessionStorage();
     } catch (e) {
       console.log('Logout clear error:', e);
     }
-    navigation.replace('Login');
+    navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
   };
 
   const handleLogout = () => {

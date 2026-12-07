@@ -279,19 +279,10 @@ const MeetingSchedulerScreen = () => {
         return;
       }
 
-      // Rule 2: Today's Meetings Check-In & Duty Validation via Live Backend
+      // Rule 2: Today's Meetings Check-In Validation via Live Backend
       if (meetingDate === todayLocalStr) {
         try {
-          const { isCheckedInToday, isCheckedOutToday } = await checkAttendanceStatus();
-
-          if (isCheckedOutToday) {
-            customAlert(
-              'Duty Completed 🔒',
-              'Your duty has already been completed for today. Same-day meeting creation is locked after check-out.'
-            );
-            setSubmitting(false);
-            return;
-          }
+          const { isCheckedInToday } = await checkAttendanceStatus();
 
           if (!isCheckedInToday) {
             customAlert(

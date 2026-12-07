@@ -9,7 +9,7 @@ import {
   TouchableOpacity,
   View
 } from 'react-native';
-import { getAttendanceLogs } from '../../services/attendanceService';
+import { getAttendanceLogs, loadLoggedInUserMeta } from '../../services/attendanceService';
 
 const safeJsonParse = (data: string | null, fallback: any) => {
   if (!data) return fallback;
@@ -166,10 +166,10 @@ const AttendanceScreen = () => {
       headerLeft: () => (
         <TouchableOpacity 
           onPress={() => {
-            if (hasCheckedOutToday) {
-              navigation.navigate('Dashboard');
-            } else {
+            if (navigation.canGoBack()) {
               navigation.goBack();
+            } else {
+              navigation.navigate('Dashboard');
             }
           }}
           style={{ paddingRight: 15, paddingVertical: 5 }}
@@ -178,18 +178,17 @@ const AttendanceScreen = () => {
         </TouchableOpacity>
       ),
     });
-  }, [navigation, hasCheckedOutToday]);
+  }, [navigation]);
 
   const restoreAttendanceStatus = async () => {
     try {
       setLoading(true);
 
-      const storedName = await AsyncStorage.getItem('@user_name');
-      const storedRole = await AsyncStorage.getItem('@designation');
-      if (storedName) setUserName(storedName);
-      if (storedRole) setDesignation(storedRole);
+      const { userName: metaName, roleLabel } = await loadLoggedInUserMeta('', 'Medical Representative');
+      setUserName(metaName);
+      setDesignation(roleLabel);
 
-      let serverLogs: any[] = [];
+      let serverLogs: any[] | null = null;
       try {
         serverLogs = await getAttendanceLogs();
       } catch (err) {
@@ -199,7 +198,7 @@ const AttendanceScreen = () => {
       let mappedLogs: any[] = [];
       const todayStr = new Date().toISOString().split('T')[0]; // "2026-07-13"
 
-      if (serverLogs && serverLogs.length > 0) {
+      if (Array.isArray(serverLogs)) {
         mappedLogs = serverLogs.map((log: any, idx: number) => {
           const checkInRaw = log.checkIn || log.checkInTime || 'N/A';
           
@@ -229,10 +228,13 @@ const AttendanceScreen = () => {
         });
         setLogs(mappedLogs);
         await AsyncStorage.setItem('@attendance_logs', JSON.stringify(mappedLogs));
-      } else {
+      } else if (serverLogs === null) {
         const storedLogs = await AsyncStorage.getItem('@attendance_logs');
         mappedLogs = safeJsonParse(storedLogs, []);
         setLogs(mappedLogs);
+      } else {
+        setLogs([]);
+        await AsyncStorage.setItem('@attendance_logs', JSON.stringify([]));
       }
 
       // Check if there is any attendance log for today
@@ -306,13 +308,17 @@ const AttendanceScreen = () => {
           {/* Status Card */}
           <View style={[
             styles.statusCard,
-            { backgroundColor: isCheckedIn ? '#e8f5e9' : hasCheckedOutToday ? '#e0f2f1' : '#ffebee' }
+            { backgroundColor: isCheckedIn ? '#e8f5e9' : hasCheckedOutToday ? '#fef3c7' : '#ffebee' }
           ]}>
             <Text style={[
               styles.statusText,
-              { color: isCheckedIn ? '#2e7d32' : hasCheckedOutToday ? '#00796b' : '#c62828' }
+              { color: isCheckedIn ? '#2e7d32' : hasCheckedOutToday ? '#b45309' : '#c62828' }
             ]}>
-              {isCheckedIn ? '🟢 Checked In / On Duty' : hasCheckedOutToday ? '🟢 Duty Completed / Checked Out' : '🔴 Checked Out / Off Duty'}
+              {isCheckedIn
+                ? '🟢 Checked In / On Duty'
+                : hasCheckedOutToday
+                ? '🟡 Checked Out • Tap Check In to Resume'
+                : '🔴 Not Checked In / Off Duty'}
             </Text>
 
             {isCheckedIn && (
@@ -329,19 +335,12 @@ const AttendanceScreen = () => {
           </View>
 
           {/* Action Buttons */}
-          {hasCheckedOutToday ? (
-            <TouchableOpacity 
-              style={[styles.checkInButton, { backgroundColor: '#B2DFDB' }]} 
-              disabled={true}
-            >
-              <Text style={[styles.buttonText, { color: '#004d40' }]}>DUTY COMPLETED FOR TODAY</Text>
-            </TouchableOpacity>
-          ) : !isCheckedIn ? (
+          {!isCheckedIn ? (
             <TouchableOpacity 
               style={styles.checkInButton} 
               onPress={() => navigation.navigate('CheckIn')}
             >
-              <Text style={styles.buttonText}>CHECK IN</Text>
+              <Text style={styles.buttonText}>{hasCheckedOutToday ? 'CHECK IN AGAIN' : 'CHECK IN'}</Text>
             </TouchableOpacity>
           ) : (
             <TouchableOpacity 

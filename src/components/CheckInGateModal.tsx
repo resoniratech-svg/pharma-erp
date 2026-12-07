@@ -34,25 +34,23 @@ const CheckInGateModal: React.FC<CheckInGateModalProps> = ({
           </View>
 
           <Text style={styles.title}>
-            {isCheckedOut ? 'Shift Completed' : 'Check-In Required'}
+            Check-In Required
           </Text>
 
           <Text style={styles.message}>
             {isCheckedOut
-              ? 'Your work shift for today has already ended (Checked-Out). Field operations are locked until your next shift.'
+              ? 'Your previous session today has been checked out. Please Check-In again to resume field operations or CRM activities.'
               : 'Before performing any operational activities or accessing CRM features, you must record your starting attendance for the day.'}
           </Text>
 
           <View style={styles.actions}>
-            {!isCheckedOut && (
-              <TouchableOpacity
-                style={styles.primaryBtn}
-                onPress={onGoToCheckIn}
-                activeOpacity={0.85}
-              >
-                <Text style={styles.primaryBtnText}>Go to Check-In Now</Text>
-              </TouchableOpacity>
-            )}
+            <TouchableOpacity
+              style={styles.primaryBtn}
+              onPress={onGoToCheckIn}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.primaryBtnText}>Go to Check-In Now</Text>
+            </TouchableOpacity>
 
             <TouchableOpacity
               style={styles.secondaryBtn}

@@ -15,6 +15,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { getMe } from '../services/authService';
+import { clearUserSessionStorage } from '../services/attendanceService';
 import { ASM_ROUTES } from './ASMDashboardScreen';
 
 const ASMSettingsScreen = () => {
@@ -96,10 +97,14 @@ const ASMSettingsScreen = () => {
   };
 
   const handleLogoutConfirm = () => {
+    const performLogout = async () => {
+      await clearUserSessionStorage();
+      navigation.reset({ index: 0, routes: [{ name: ASM_ROUTES.AUTH }] });
+    };
     if (Platform.OS === 'web') {
       const confirmLogout = window.confirm('Are you sure you want to log out of the ASM Portal?');
       if (confirmLogout) {
-        navigation.reset({ index: 0, routes: [{ name: ASM_ROUTES.AUTH }] });
+        performLogout();
       }
     } else {
       Alert.alert(
@@ -107,7 +112,7 @@ const ASMSettingsScreen = () => {
         'Are you sure you want to log out of the ASM Portal?',
         [
           { text: 'Cancel', style: 'cancel' },
-          { text: 'Logout', style: 'destructive', onPress: () => navigation.reset({ index: 0, routes: [{ name: ASM_ROUTES.AUTH }] }) },
+          { text: 'Logout', style: 'destructive', onPress: performLogout },
         ]
       );
     }

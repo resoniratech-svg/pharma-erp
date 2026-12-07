@@ -17,12 +17,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api } from '../services/api';
-import { checkAttendanceStatus, clearAttendanceSessionStorage } from '../services/attendanceService';
+import { checkAttendanceStatus, clearUserSessionStorage, loadLoggedInUserMeta } from '../services/attendanceService';
 import CheckInGateModal from '../components/CheckInGateModal';
 import { useCheckInGate } from '../hooks/useCheckInGate';
 
 const { width, height } = Dimensions.get('window');
-const DRAWER_WIDTH = width * 0.50; // Keep 50% width exactly like NSM/RSM
+const DRAWER_WIDTH = Math.min(width * 0.72, 280);
 
 export const ASM_ROUTES = {
   DASHBOARD: 'ASMDashboard',
@@ -39,16 +39,17 @@ export const ASM_ROUTES = {
 
 const ASMDashboardScreen = () => {
   const [unreadCount, setUnreadCount] = useState(0);
-  const [userName, setUserName] = useState('');
+  const [userName, setUserName] = useState('ASM User');
   const [designation, setDesignation] = useState('Area Sales Manager');
 
   // KPI States
-  const [activeMRs, setActiveMRs] = useState(12);
+  const [activeMRs, setActiveMRs] = useState(0);
   const [assignedTarget, setAssignedTarget] = useState('0.00');
   const [achievedTarget, setAchievedTarget] = useState('0.00');
   const [remainingTarget, setRemainingTarget] = useState('0.00');
   const [achievementPercent, setAchievementPercent] = useState('0');
-  const [pendingApprovals, setPendingApprovals] = useState(4); // from the length of activities
+  const [pendingApprovals, setPendingApprovals] = useState(0);
+  const [pendingActivities, setPendingActivities] = useState<any[]>([]);
 
   const [dynamicTargets, setDynamicTargets] = useState({ sales: 50000, docs: 30, chemists: 20 });
   const navigation = useNavigation<any>();
@@ -101,8 +102,7 @@ const ASMDashboardScreen = () => {
     
     if (routeKey === ASM_ROUTES.AUTH) {
       const performLogout = async () => {
-        await clearAttendanceSessionStorage(true);
-        await AsyncStorage.multiRemove(['@token', '@user', '@user_name', '@designation']);
+        await clearUserSessionStorage();
         navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
       };
       if (Platform.OS === 'web') {
@@ -138,27 +138,16 @@ const ASMDashboardScreen = () => {
 
       if (OPERATIONAL_ROUTES.includes(routeKey)) {
         try {
-          const { isCheckedInToday, isCheckedOutToday } = await checkAttendanceStatus();
+          const { isCheckedInToday } = await checkAttendanceStatus();
           if (!isCheckedInToday) {
-            if (isCheckedOutToday) {
-              Alert.alert(
-                'Shift Completed',
-                'You have already checked out for today. Field operations are closed until your next shift.',
-                [
-                  { text: 'View Attendance', onPress: () => navigation.navigate(ASM_ROUTES.ATTENDANCE) },
-                  { text: 'OK', style: 'cancel' }
-                ]
-              );
-            } else {
-              Alert.alert(
-                'Check-In Required',
-                'You must Check-In to start your day before performing operational activities.',
-                [
-                  { text: 'Go to Check-In', onPress: () => navigation.navigate(ASM_ROUTES.ATTENDANCE) },
-                  { text: 'Cancel', style: 'cancel' }
-                ]
-              );
-            }
+            Alert.alert(
+              'Check-In Required',
+              'You must Check-In to start your session before performing operational activities.',
+              [
+                { text: 'Go to Check-In', onPress: () => navigation.navigate(ASM_ROUTES.ATTENDANCE) },
+                { text: 'Cancel', style: 'cancel' }
+              ]
+            );
             return;
           }
         } catch (e) {
@@ -175,30 +164,13 @@ const ASMDashboardScreen = () => {
   };
 
   
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const res = await api.get('/dashboard/asm', { headers: { Authorization: `Bearer ${await AsyncStorage.getItem('@token')}` } });
-        if (res?.data?.data) {
-          const d = res.data.data;
-          setActiveMRs(d.activeMRCount || 0);
-          setAssignedTarget(((d.assignedTarget || 0) / 100000).toFixed(2)); // Display in Lakhs
-          setAchievedTarget(((d.targetAchievement || 0) / 100000).toFixed(2));
-          setRemainingTarget(((d.remainingTarget || 0) / 100000).toFixed(2));
-          if (d.assignedTarget > 0) {
-            setAchievementPercent(((d.targetAchievement / d.assignedTarget) * 100).toFixed(1));
-          }
-        }
-      } catch (e) {
-        console.error('Failed to fetch asm dashboard', e);
-      }
-    };
-    fetchData();
-  }, []);
-
   useFocusEffect(
     React.useCallback(() => {
-      const checkMenuState = async () => {
+      const loadAsmData = async () => {
+        const meta = await loadLoggedInUserMeta('ASM User', 'Area Sales Manager');
+        setUserName(meta.userName);
+        setDesignation(meta.roleLabel);
+
         const keepMenuOpen = await AsyncStorage.getItem('@asm_keep_menu_open');
         const salesOpsOpen = await AsyncStorage.getItem('@asm_sales_ops_open');
         
@@ -213,8 +185,27 @@ const ASMDashboardScreen = () => {
           setIsSalesOpsOpen(true);
           await AsyncStorage.removeItem('@asm_sales_ops_open');
         }
+
+        try {
+          const res = await api.get('/dashboard/asm', { headers: { Authorization: `Bearer ${await AsyncStorage.getItem('@token')}` } });
+          if (res?.data?.data) {
+            const d = res.data.data;
+            setActiveMRs(d.activeMRCount || 0);
+            setAssignedTarget(((d.assignedTarget || 0) / 100000).toFixed(2));
+            setAchievedTarget(((d.targetAchievement || 0) / 100000).toFixed(2));
+            setRemainingTarget(((d.remainingTarget || 0) / 100000).toFixed(2));
+            setAchievementPercent(
+              d.assignedTarget > 0 ? ((d.targetAchievement / d.assignedTarget) * 100).toFixed(1) : '0'
+            );
+            const activitiesList = Array.isArray(d.activities) ? d.activities : (Array.isArray(d.pendingActivities) ? d.pendingActivities : []);
+            setPendingActivities(activitiesList);
+            setPendingApprovals(d.pendingApprovals ?? activitiesList.length);
+          }
+        } catch (e) {
+          console.error('Failed to fetch asm dashboard', e);
+        }
       };
-      checkMenuState();
+      loadAsmData();
     }, [slideAnim, fadeAnim])
   );
 
@@ -303,41 +294,37 @@ const ASMDashboardScreen = () => {
 
         <Text style={styles.sectionTitle}>Recent Pending Approvals & Activities</Text>
         <View style={styles.listContainer}>
-          {[
-            { id: '1', source: 'Attendance', employee: 'Rahul Verma', activity: 'Late Check-in', date: 'Today', status: 'Pending', statusColor: { bg: '#FEF3C7', text: '#D97706' } },
-            { id: '2', source: 'Tour Planning', employee: 'Sneha Patel', activity: 'MTP Approval for May', date: 'Today', status: 'Pending Review', statusColor: { bg: '#FEF3C7', text: '#D97706' } },
-            { id: '3', source: 'Attendance', employee: 'Amit Kumar', activity: 'Leave Request (Sick)', date: 'Yesterday', status: 'Pending Approval', statusColor: { bg: '#FEF3C7', text: '#D97706' } },
-            { id: '4', source: 'Target Allocation', employee: 'Vikas Singh', activity: 'Target Acknowledgment', date: '2 Days Ago', status: 'Pending', statusColor: { bg: '#FEF3C7', text: '#D97706' } }
-          ].map(item => (
-            <View key={item.id} style={styles.listItem}>
+          {pendingActivities.length > 0 ? pendingActivities.map((item: any, idx: number) => (
+            <View key={item.id || idx} style={styles.listItem}>
               <View style={styles.listHeaderRow}>
-                <Text style={styles.listTitle}>{item.source}</Text>
-                <View style={[styles.statusBadge, { backgroundColor: item.statusColor.bg }]}>
-                  <Text style={[styles.statusText, { color: item.statusColor.text }]}>{item.status}</Text>
+                <Text style={styles.listTitle}>{item.source || item.src || 'Activity'}</Text>
+                <View style={[styles.statusBadge, { backgroundColor: item.statusColor?.bg || '#FEF3C7' }]}>
+                  <Text style={[styles.statusText, { color: item.statusColor?.text || '#D97706' }]}>{item.status || 'Pending'}</Text>
                 </View>
               </View>
               
-              <Text style={styles.listSubtitle}>{item.employee}</Text>
+              <Text style={styles.listSubtitle}>{item.employee || item.emp || 'Team Member'}</Text>
               
               <View style={styles.listDetailsRow}>
                 <View style={styles.listStat}>
                   <Text style={styles.listStatLabel}>ACTIVITY</Text>
-                  <Text style={styles.listStatValue}>{item.activity}</Text>
+                  <Text style={styles.listStatValue}>{item.activity || item.act || '-'}</Text>
                 </View>
                 <View style={styles.listStat}>
                   <Text style={styles.listStatLabel}>DATE</Text>
-                  <Text style={styles.listStatValue}>{item.date}</Text>
+                  <Text style={styles.listStatValue}>{item.date || 'Today'}</Text>
                 </View>
               </View>
               <View style={styles.actionRow}>
                 <TouchableOpacity 
                   style={styles.actionBtn}
                   onPress={() => {
-                    if (item.source === 'Attendance') {
+                    const src = item.source || item.src;
+                    if (src === 'Attendance') {
                       navigation.navigate(ASM_ROUTES.ATTENDANCE);
-                    } else if (item.source === 'Tour Planning') {
+                    } else if (src === 'Tour Planning') {
                       handleNavigate(ASM_ROUTES.TOUR_PLANNING);
-                    } else if (item.source === 'Target Allocation') {
+                    } else if (src === 'Target Allocation') {
                       handleNavigate(ASM_ROUTES.TARGET_ALLOCATION);
                     }
                   }}
@@ -347,7 +334,11 @@ const ASMDashboardScreen = () => {
                 </TouchableOpacity>
               </View>
             </View>
-          ))}
+          )) : (
+            <View style={{ backgroundColor: '#FFFFFF', borderRadius: 14, padding: 22, alignItems: 'center', borderWidth: 1, borderColor: '#E2E8F0' }}>
+              <Text style={{ color: '#94A3B8', fontSize: 13 }}>No pending approvals or activities.</Text>
+            </View>
+          )}
         </View>
         <View style={{ height: 40 }} />
       </ScrollView>
@@ -467,11 +458,11 @@ const ASMDashboardScreen = () => {
         {/* Sidebar Footer User Profile */}
         <View style={styles.webUserFooter}>
           <Ionicons name="person-circle-outline" size={36} color="#4F46E5" />
-          <View style={{ flex: 1, marginLeft: 8 }}>
-            <Text style={styles.footerUserName}>Suresh</Text>
-            <Text style={styles.footerUserRole}>Area Sales Manager</Text>
+          <View style={{ flex: 1, marginLeft: 8, marginRight: 8 }}>
+            <Text style={styles.footerUserName} numberOfLines={1}>{userName || 'ASM User'}</Text>
+            <Text style={styles.footerUserRole} numberOfLines={1}>{designation}</Text>
           </View>
-          <TouchableOpacity onPress={() => handleNavigate(ASM_ROUTES.AUTH)}>
+          <TouchableOpacity onPress={() => handleNavigate(ASM_ROUTES.AUTH)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
             <Ionicons name="log-out-outline" size={20} color="#DC2626" />
           </TouchableOpacity>
         </View>
@@ -700,6 +691,7 @@ const styles = StyleSheet.create({
   },
   webUserFooter: {
     padding: 16,
+    paddingBottom: 22,
     borderTopWidth: 1,
     borderTopColor: '#F1F5F9',
     flexDirection: 'row',

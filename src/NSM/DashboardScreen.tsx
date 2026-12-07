@@ -20,7 +20,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api } from '../services/api';
 import { getTargetPlanningData, getRSMList } from '../services/nsmStorageService';
 import { LineChart } from 'react-native-chart-kit';
-import { checkAttendanceStatus, clearAttendanceSessionStorage } from '../services/attendanceService';
+import { checkAttendanceStatus, clearUserSessionStorage, loadLoggedInUserMeta } from '../services/attendanceService';
 import CheckInGateModal from '../components/CheckInGateModal';
 import { useCheckInGate } from '../hooks/useCheckInGate';
 
@@ -77,55 +77,12 @@ const NSMDashboardScreen = () => {
     }
   }, [isMenuVisible, slideAnim, fadeAnim, screenWidth]);
 
-  // 11 Production KPI Cards
-  const kpiData = {
-    totalSales: '₹1,24,50,000',
-    salesTarget: '₹1,50,00,000',
-    achievementPercent: '83.0%',
-    totalRSMs: 8,
-    totalASMs: 32,
-    totalMRs: 140,
-    totalOrders: '12,450',
-    totalDoctorVisits: '36,200',
-    totalChemistVisits: '14,800',
-    activeStates: 28,
-    pendingApprovals: 9,
-    lastUpdated: '01 Aug 2026, 10:30 AM',
-  };
-
-  // Charts Data
-  const monthlyTrend = [
-    { month: 'Apr', sales: '₹1.10Cr', target: '₹1.25Cr', pct: 88 },
-    { month: 'May', sales: '₹1.25Cr', target: '₹1.25Cr', pct: 100 },
-    { month: 'Jun', sales: '₹1.15Cr', target: '₹1.25Cr', pct: 92 },
-    { month: 'Jul', sales: '₹1.30Cr', target: '₹1.25Cr', pct: 104 },
-    { month: 'Aug', sales: '₹1.24Cr', target: '₹1.50Cr', pct: 83 },
-  ];
-
-  const regionSales = [
-    { region: 'North', sales: '₹34.5Cr', pct: '92.0%', color: '#4F46E5' },
-    { region: 'South', sales: '₹42.0Cr', pct: '102.5%', color: '#059669' },
-    { region: 'East', sales: '₹21.0Cr', pct: '78.0%', color: '#D97706' },
-    { region: 'West', sales: '₹27.0Cr', pct: '88.5%', color: '#7E22CE' },
-  ];
-
-  // Top Performing States Table
-  const topStates = [
-    { state: 'Karnataka', target: '₹18.00 Cr', achieved: '₹19.50 Cr', percent: '108.3%' },
-    { state: 'Maharashtra', target: '₹15.00 Cr', achieved: '₹13.50 Cr', percent: '90.0%' },
-    { state: 'Gujarat', target: '₹12.00 Cr', achieved: '₹9.50 Cr', percent: '79.2%' },
-  ];
-
-  // Top Performing RSM Table
-  const topRSMs = [
-    { rsm: 'Priya Sharma', region: 'South Zone', target: '₹18.00 Cr', achieved: '₹19.50 Cr', grade: 'Star Performer' },
-    { rsm: 'Arun Kumar', region: 'West Zone', target: '₹15.00 Cr', achieved: '₹13.50 Cr', grade: 'Top Performer' },
-    { rsm: 'Rajesh Singh', region: 'North Zone', target: '₹12.00 Cr', achieved: '₹9.50 Cr', grade: 'On Track' },
-  ];
-
+  const [userName, setUserName] = useState('NSM User');
+  const [roleLabel, setRoleLabel] = useState('National Sales Head');
   const [nationalTarget, setNationalTarget] = useState('₹0');
   const [achievedTarget, setAchievedTarget] = useState('₹0');
   const [remainingTarget, setRemainingTarget] = useState('₹0');
+  const [achievementPercent, setAchievementPercent] = useState('0.0%');
   const [activeRSMsCount, setActiveRSMsCount] = useState(0);
   const [stateCoverage, setStateCoverage] = useState('0%');
   const [pendingApprovals, setPendingApprovals] = useState(0);
@@ -137,6 +94,9 @@ const NSMDashboardScreen = () => {
   useFocusEffect(
     useCallback(() => {
       const loadDashboardData = async () => {
+        const meta = await loadLoggedInUserMeta('NSM User', 'National Sales Head');
+        setUserName(meta.userName);
+        setRoleLabel(meta.roleLabel);
         // Fetch Unread Notifications
         try {
           const mrId = await AsyncStorage.getItem('@mrId');
@@ -174,31 +134,53 @@ const NSMDashboardScreen = () => {
           const liveData = response.data?.data;
           
           if (liveData) {
-            setNationalTarget(formatCurrency(liveData.nationalTarget || 0));
-            setAchievedTarget(formatCurrency(liveData.achievedTarget || 0));
+            const natTarget = Number(liveData.nationalTarget || 0);
+            const achTarget = Number(liveData.achievedTarget || 0);
+            setNationalTarget(formatCurrency(natTarget));
+            setAchievedTarget(formatCurrency(achTarget));
             setRemainingTarget(formatCurrency(liveData.remainingTarget || 0));
+            setAchievementPercent(
+              natTarget > 0 ? `${((achTarget / natTarget) * 100).toFixed(1)}%` : '0.0%'
+            );
             setActiveRSMsCount(liveData.activeRSMCount || 0);
             setStateCoverage(`${liveData.stateCoverage || 0}%`);
             setPendingApprovals(liveData.pendingApprovals || 0);
 
             // Mapping Monthly Trend
-            if (liveData.monthlyData && liveData.monthlyData.length > 0) {
-              setMonthlyTrendData(liveData.monthlyData);
-            }
+            setMonthlyTrendData(Array.isArray(liveData.monthlyData) ? liveData.monthlyData : []);
 
             // Mapping Top States
-            if (liveData.topStates && liveData.topStates.length > 0) {
+            if (Array.isArray(liveData.topStates) && liveData.topStates.length > 0) {
               const formattedStates = liveData.topStates.map((s: any) => ({
                 ...s,
                 target: formatCurrency(s.target),
                 achieved: formatCurrency(s.achieved)
               }));
               setTopStatesList(formattedStates);
+            } else {
+              setTopStatesList([]);
             }
 
             // Mapping Top Products
-            if (liveData.topProducts && liveData.topProducts.length > 0) {
+            if (Array.isArray(liveData.topProducts) && liveData.topProducts.length > 0) {
               setTopProductsList(liveData.topProducts.map((p: any) => p.name));
+            } else {
+              setTopProductsList([]);
+            }
+
+            // Mapping Top RSMs
+            if (Array.isArray(liveData.topRSMs) && liveData.topRSMs.length > 0) {
+              setDynamicRSMs(
+                liveData.topRSMs.map((r: any) => ({
+                  rsm: r.name || r.rsm || 'RSM',
+                  region: r.region || r.state || 'Region',
+                  target: typeof r.target === 'number' ? formatCurrency(r.target) : (r.target || '₹0'),
+                  achieved: typeof r.achieved === 'number' ? formatCurrency(r.achieved) : (r.achieved || '₹0'),
+                  grade: r.grade || 'Active',
+                }))
+              );
+            } else {
+              setDynamicRSMs([]);
             }
           }
         } catch (error) {
@@ -218,8 +200,7 @@ const NSMDashboardScreen = () => {
     setIsMenuVisible(false);
     if (routeKey === NSM_ROUTES.AUTH) {
       const performLogout = async () => {
-        await clearAttendanceSessionStorage(true);
-        await AsyncStorage.multiRemove(['@token', '@user', '@user_name', '@designation']);
+        await clearUserSessionStorage();
         navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
       };
       if (Platform.OS === 'web') {
@@ -256,27 +237,16 @@ const NSMDashboardScreen = () => {
 
       if (OPERATIONAL_ROUTES.includes(routeKey)) {
         try {
-          const { isCheckedInToday, isCheckedOutToday } = await checkAttendanceStatus();
+          const { isCheckedInToday } = await checkAttendanceStatus();
           if (!isCheckedInToday) {
-            if (isCheckedOutToday) {
-              Alert.alert(
-                'Shift Completed',
-                'You have already checked out for today. Field operations are closed until your next shift.',
-                [
-                  { text: 'View Attendance', onPress: () => navigation.navigate(NSM_ROUTES.ATTENDANCE) },
-                  { text: 'OK', style: 'cancel' }
-                ]
-              );
-            } else {
-              Alert.alert(
-                'Check-In Required',
-                'You must Check-In to start your day before performing operational activities.',
-                [
-                  { text: 'Go to Check-In', onPress: () => navigation.navigate(NSM_ROUTES.ATTENDANCE) },
-                  { text: 'Cancel', style: 'cancel' }
-                ]
-              );
-            }
+            Alert.alert(
+              'Check-In Required',
+              'You must Check-In to start your session before performing operational activities.',
+              [
+                { text: 'Go to Check-In', onPress: () => navigation.navigate(NSM_ROUTES.ATTENDANCE) },
+                { text: 'Cancel', style: 'cancel' }
+              ]
+            );
             return;
           }
         } catch (e) {
@@ -333,7 +303,7 @@ const NSMDashboardScreen = () => {
             <View style={styles.iconCircleGreen}><Ionicons name="trending-up-outline" size={20} color="#10B981" /></View>
             <Text style={styles.summaryLabel}>Achieved Target</Text>
             <Text style={styles.summaryValue}>{achievedTarget}</Text>
-            <Text style={styles.summarySubtext}>0.0% Achievement</Text>
+            <Text style={styles.summarySubtext}>{achievementPercent} Achievement</Text>
           </View>
 
           <View style={styles.summaryCard}>
@@ -368,70 +338,76 @@ const NSMDashboardScreen = () => {
         {/* 3. Charts Section */}
         <View style={styles.chartCard}>
           <Text style={styles.chartTitle}>Monthly Sales Trend</Text>
-          <LineChart
-            data={{
-              labels: monthlyTrendData.length > 0 ? monthlyTrendData.map(d => d.name) : ["Jan", "Feb", "Mar", "Apr", "May", "Jun"],
-              datasets: [
-                {
-                  data: monthlyTrendData.length > 0 ? monthlyTrendData.map(d => Number(d.target) / 10000000) : [1.5, 1.5, 1.5, 1.7, 1.7, 2.0], // Convert to Cr
-                  color: (opacity = 1) => `rgba(148, 163, 184, 1)`, // Gray (Target)
-                  strokeWidth: 2,
-                  strokeDashArray: [5, 5]
-                },
-                {
-                  data: monthlyTrendData.length > 0 ? monthlyTrendData.map(d => Number(d.sales) / 10000000) : [0, 0, 0, 0, 0, 0], // Convert to Cr
-                  color: (opacity = 1) => `rgba(30, 58, 138, 1)`, // Dark Blue (Actual)
-                  strokeWidth: 2,
-                }
-              ]
-            }}
-            width={Dimensions.get('window').width - 64} // padding adjustment
-            height={220}
-            bezier
-            withDots={false}
-            withShadow={false}
-            withInnerLines={false}
-            withOuterLines={false}
-            withVerticalLines={false}
-            withHorizontalLines={true}
-            yAxisLabel="₹"
-            yAxisSuffix="Cr"
-            chartConfig={{
-              backgroundColor: '#ffffff',
-              backgroundGradientFrom: '#ffffff',
-              backgroundGradientTo: '#ffffff',
-              decimalPlaces: 1,
-              color: (opacity = 1) => `rgba(15, 23, 42, ${opacity})`,
-              labelColor: (opacity = 1) => `rgba(100, 116, 139, 1)`,
-              style: {
-                borderRadius: 16
-              },
-              propsForDots: {
-                r: "4",
-                strokeWidth: "2",
-                stroke: "#ffffff"
-              }
-            }}
-            style={{
-              marginTop: 16,
-              borderRadius: 16,
-              marginLeft: -20, // Align closer to left edge
-            }}
-          />
-          
-          {/* Custom Web-Style Legend */}
-          <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: -10 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', marginRight: 20 }}>
-              <View style={{ width: 12, height: 2, backgroundColor: '#1E3A8A', marginRight: 4 }} />
-              <Ionicons name="ellipse" size={6} color="#1E3A8A" style={{ marginLeft: -8, marginRight: 6 }} />
-              <Text style={{ fontSize: 11, color: '#64748B', fontWeight: '500' }}>Actual Sales</Text>
+          {monthlyTrendData.length > 0 ? (
+            <>
+              <LineChart
+                data={{
+                  labels: monthlyTrendData.map(d => d.name),
+                  datasets: [
+                    {
+                      data: monthlyTrendData.map(d => Number(d.target || 0) / 10000000),
+                      color: () => `rgba(148, 163, 184, 1)`,
+                      strokeWidth: 2,
+                      strokeDashArray: [5, 5]
+                    },
+                    {
+                      data: monthlyTrendData.map(d => Number(d.sales || 0) / 10000000),
+                      color: () => `rgba(30, 58, 138, 1)`,
+                      strokeWidth: 2,
+                    }
+                  ]
+                }}
+                width={Dimensions.get('window').width - 64}
+                height={220}
+                bezier
+                withDots={false}
+                withShadow={false}
+                withInnerLines={false}
+                withOuterLines={false}
+                withVerticalLines={false}
+                withHorizontalLines={true}
+                yAxisLabel="₹"
+                yAxisSuffix="Cr"
+                chartConfig={{
+                  backgroundColor: '#ffffff',
+                  backgroundGradientFrom: '#ffffff',
+                  backgroundGradientTo: '#ffffff',
+                  decimalPlaces: 1,
+                  color: (opacity = 1) => `rgba(15, 23, 42, ${opacity})`,
+                  labelColor: () => `rgba(100, 116, 139, 1)`,
+                  style: {
+                    borderRadius: 16
+                  },
+                  propsForDots: {
+                    r: "4",
+                    strokeWidth: "2",
+                    stroke: "#ffffff"
+                  }
+                }}
+                style={{
+                  marginTop: 16,
+                  borderRadius: 16,
+                  marginLeft: -20,
+                }}
+              />
+              <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: -10 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginRight: 20 }}>
+                  <View style={{ width: 12, height: 2, backgroundColor: '#1E3A8A', marginRight: 4 }} />
+                  <Ionicons name="ellipse" size={6} color="#1E3A8A" style={{ marginLeft: -8, marginRight: 6 }} />
+                  <Text style={{ fontSize: 11, color: '#64748B', fontWeight: '500' }}>Actual Sales</Text>
+                </View>
+                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  <View style={{ width: 12, height: 2, backgroundColor: '#94A3B8', borderStyle: 'dashed', marginRight: 4 }} />
+                  <Ionicons name="ellipse-outline" size={6} color="#94A3B8" style={{ marginLeft: -8, marginRight: 6 }} />
+                  <Text style={{ fontSize: 11, color: '#64748B', fontWeight: '500' }}>Target</Text>
+                </View>
+              </View>
+            </>
+          ) : (
+            <View style={{ paddingVertical: 24, alignItems: 'center' }}>
+              <Text style={{ fontSize: 13, color: '#94A3B8' }}>No monthly sales trend data available yet.</Text>
             </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <View style={{ width: 12, height: 2, backgroundColor: '#94A3B8', borderStyle: 'dashed', marginRight: 4 }} />
-              <Ionicons name="ellipse-outline" size={6} color="#94A3B8" style={{ marginLeft: -8, marginRight: 6 }} />
-              <Text style={{ fontSize: 11, color: '#64748B', fontWeight: '500' }}>Target</Text>
-            </View>
-          </View>
+          )}
         </View>
 
         {/* Top Products */}
@@ -458,14 +434,18 @@ const NSMDashboardScreen = () => {
             <Text style={[styles.th, { flex: 0.9, textAlign: 'right' }]}>Achv %</Text>
           </View>
 
-          {topStatesList.map((s, idx) => (
+          {topStatesList.length > 0 ? topStatesList.map((s, idx) => (
             <View key={idx} style={styles.tableBodyRow}>
               <Text style={[styles.td, { flex: 1.2, fontWeight: 'bold' }]}>{s.state}</Text>
               <Text style={[styles.td, { flex: 1 }]}>{s.target}</Text>
               <Text style={[styles.td, { flex: 1, color: '#059669', fontWeight: 'bold' }]}>{s.achieved}</Text>
               <Text style={[styles.td, { flex: 0.9, textAlign: 'right', color: '#4F46E5', fontWeight: 'bold' }]}>{s.percent}</Text>
             </View>
-          ))}
+          )) : (
+            <View style={{ paddingVertical: 18, alignItems: 'center' }}>
+              <Text style={{ fontSize: 12, color: '#94A3B8' }}>No state performance data yet.</Text>
+            </View>
+          )}
         </View>
 
         {/* Table 2: Top Performing RSM */}
@@ -478,7 +458,7 @@ const NSMDashboardScreen = () => {
             <Text style={[styles.th, { flex: 1, textAlign: 'right' }]}>Grade</Text>
           </View>
 
-          {dynamicRSMs.map((r, idx) => (
+          {dynamicRSMs.length > 0 ? dynamicRSMs.map((r, idx) => (
             <View key={idx} style={styles.tableBodyRow}>
               <View style={{ flex: 1.2 }}>
                 <Text style={[styles.td, { fontWeight: 'bold' }]}>{r.rsm}</Text>
@@ -492,7 +472,11 @@ const NSMDashboardScreen = () => {
                 </View>
               </View>
             </View>
-          ))}
+          )) : (
+            <View style={{ paddingVertical: 18, alignItems: 'center' }}>
+              <Text style={{ fontSize: 12, color: '#94A3B8' }}>No RSM performance data yet.</Text>
+            </View>
+          )}
         </View>
       </ScrollView>
 
@@ -610,11 +594,11 @@ const NSMDashboardScreen = () => {
 
         <View style={styles.webUserFooter}>
           <Ionicons name="person-circle-outline" size={36} color="#4F46E5" />
-          <View style={{ flex: 1, marginLeft: 8 }}>
-            <Text style={styles.footerUserName}>Rajesh Sharma</Text>
-            <Text style={styles.footerUserRole}>National Sales Head</Text>
+          <View style={{ flex: 1, marginLeft: 8, marginRight: 8 }}>
+            <Text style={styles.footerUserName} numberOfLines={1}>{userName}</Text>
+            <Text style={styles.footerUserRole} numberOfLines={1}>{roleLabel}</Text>
           </View>
-          <TouchableOpacity onPress={() => handleNavigate(NSM_ROUTES.AUTH)}>
+          <TouchableOpacity onPress={() => handleNavigate(NSM_ROUTES.AUTH)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
             <Ionicons name="log-out-outline" size={20} color="#DC2626" />
           </TouchableOpacity>
         </View>
@@ -674,8 +658,8 @@ const styles = StyleSheet.create({
   gradeText: { fontSize: 9, fontWeight: 'bold', color: '#15803D' },
 
   modalOverlay: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.5)', justifyContent: 'center', alignItems: 'center' },
-  drawerContainer: { width: '50%', maxWidth: 260, height: '100%', backgroundColor: '#FFF', elevation: 10, alignSelf: 'flex-start' },
-  webDrawerHeader: { padding: 18, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
+  drawerContainer: { width: '72%', maxWidth: 280, height: '100%', backgroundColor: '#FFF', elevation: 10, alignSelf: 'flex-start' },
+  webDrawerHeader: { padding: 18, paddingTop: Platform.OS === 'ios' ? 48 : 28, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
   activePillMenuItem: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, paddingHorizontal: 12, backgroundColor: '#F3E8FF', borderRadius: 10, marginBottom: 4 },
   activePillMenuText: { fontSize: 14, fontWeight: 'bold', color: '#4F46E5' },
   menuItem: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 8 },
@@ -684,7 +668,7 @@ const styles = StyleSheet.create({
   menuItemHeaderText: { fontSize: 14, fontWeight: '600', color: '#475569' },
   subMenuItem: { paddingVertical: 8, paddingHorizontal: 10 },
   subMenuItemText: { fontSize: 13, fontWeight: '500', color: '#64748B' },
-  webUserFooter: { flexDirection: 'row', alignItems: 'center', padding: 14, borderTopWidth: 1, borderTopColor: '#F1F5F9', backgroundColor: '#FAFAFA' },
+  webUserFooter: { flexDirection: 'row', alignItems: 'center', padding: 14, paddingBottom: 22, borderTopWidth: 1, borderTopColor: '#F1F5F9', backgroundColor: '#FAFAFA' },
   footerUserName: { fontSize: 13, fontWeight: 'bold', color: '#1E293B' },
   footerUserRole: { fontSize: 10, color: '#64748B' },
 });

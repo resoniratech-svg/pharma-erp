@@ -194,6 +194,161 @@ export const clearAttendanceSessionStorage = async (clearMrId = true) => {
   }
 };
 
+export const clearUserSessionStorage = async () => {
+  await clearAttendanceSessionStorage(true);
+  try {
+    await AsyncStorage.multiRemove([
+      '@token',
+      '@user',
+      '@user_name',
+      '@designation',
+      '@employee_id',
+      '@last_login_time',
+      '@user_mobile',
+      '@user_email',
+      '@user_address',
+      '@user_password',
+      '@attendance_logs',
+      '@doctor_visits',
+      '@chemist_visits',
+      '@monthly_targets',
+      '@recent_orders',
+      '@orders',
+      '@leads',
+      '@sales_target',
+      '@nsm_keep_menu_open',
+      '@nsm_target_planning',
+      '@nsm_recent_target_plans',
+      '@nsm_rsm_list',
+      '@nsm_state_performance',
+      '@nsm_team_visits',
+      '@rsm_keep_menu_open',
+      '@rsm_sales_ops_open',
+      '@asm_keep_menu_open',
+      '@asm_sales_ops_open',
+    ]);
+  } catch (e) {
+    console.log('Failed clearing user session keys:', e);
+  }
+};
+
+export const formatRoleLabel = (role?: string | null, fallback = 'Medical Representative'): string => {
+  const raw = String(role || '').trim();
+  if (!raw) return fallback;
+  const upper = raw.toUpperCase();
+  if (upper === 'NATIONAL_SALES_HEAD' || upper === 'NSM') return 'National Sales Head';
+  if (upper === 'REGIONAL_SALES_MANAGER' || upper === 'RSM') return 'Regional Sales Manager';
+  if (upper === 'AREA_SALES_MANAGER' || upper === 'ASM') return 'Area Sales Manager';
+  if (upper === 'MEDICAL_REPRESENTATIVE' || upper === 'MR') return 'Medical Representative';
+  return raw
+    .split('_')
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+    .join(' ');
+};
+
+export const loadLoggedInUserMeta = async (
+  fallbackName = 'User',
+  fallbackRole = 'Medical Representative'
+): Promise<{ userName: string; roleLabel: string; rawRole: string }> => {
+  try {
+    const [storedUserJson, storedName, storedDesignation] = await Promise.all([
+      AsyncStorage.getItem('@user'),
+      AsyncStorage.getItem('@user_name'),
+      AsyncStorage.getItem('@designation'),
+    ]);
+    const parsedUser = storedUserJson ? JSON.parse(storedUserJson) : null;
+    const rawName =
+      parsedUser?.employee?.name ||
+      parsedUser?.fullName ||
+      parsedUser?.name ||
+      storedName ||
+      fallbackName;
+    const rawRole = parsedUser?.role || storedDesignation || '';
+    return {
+      userName: String(rawName || fallbackName).trim() || fallbackName,
+      roleLabel: formatRoleLabel(rawRole, fallbackRole),
+      rawRole,
+    };
+  } catch {
+    return { userName: fallbackName, roleLabel: fallbackRole, rawRole: '' };
+  }
+};
+
+const formatDurationMs = (diffMs: number, suffix = ''): string => {
+  if (diffMs <= 0) return '0h 0m';
+  const h = Math.floor(diffMs / 3600000);
+  const m = Math.floor((diffMs % 3600000) / 60000);
+  return `${h}h ${m}m${suffix}`;
+};
+
+export const summarizeSelfAttendanceLogs = (logs: any[]) => {
+  if (!Array.isArray(logs) || logs.length === 0) {
+    return {
+      formattedHistory: [] as any[],
+      todayHoursLabel: '0h 0m',
+      monthHoursLabel: '0 hrs',
+    };
+  }
+
+  const now = new Date();
+  const todayStr = getLocalDateStr(now);
+  const currentMonth = now.getMonth();
+  const currentYear = now.getFullYear();
+  let todayMs = 0;
+  let monthMs = 0;
+
+  const formattedHistory = logs.map((log: any, idx: number) => {
+    const dateObj = new Date(log.attendanceDate || log.date || log.checkInTime || log.createdAt);
+    const validDate = !isNaN(dateObj.getTime());
+    const dateStr = validDate
+      ? dateObj.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+      : 'Today';
+    const inTime = log.checkInTime
+      ? new Date(log.checkInTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : '--';
+    const outTime = log.checkOutTime
+      ? new Date(log.checkOutTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : log.checkInTime
+      ? 'In-Progress'
+      : '--';
+
+    let diffMs = 0;
+    let hours = '--';
+    if (log.checkInTime && log.checkOutTime) {
+      diffMs = Math.max(0, new Date(log.checkOutTime).getTime() - new Date(log.checkInTime).getTime());
+      hours = formatDurationMs(diffMs);
+    } else if (log.checkInTime) {
+      diffMs = Math.max(0, Date.now() - new Date(log.checkInTime).getTime());
+      hours = formatDurationMs(diffMs, ' (Active)');
+    }
+
+    if (validDate && getLocalDateStr(dateObj) === todayStr) {
+      todayMs += diffMs;
+    }
+    if (validDate && dateObj.getMonth() === currentMonth && dateObj.getFullYear() === currentYear) {
+      monthMs += diffMs;
+    }
+
+    const rowStatus = log.checkOutTime ? 'Completed' : log.checkInTime ? 'Checked-In' : 'Present';
+    return {
+      id: String(log.id || idx),
+      date: dateStr,
+      checkIn: inTime,
+      checkOut: outTime,
+      hours,
+      status: rowStatus,
+    };
+  });
+
+  const totalMonthHrs = Math.round((monthMs / 3600000) * 10) / 10;
+  return {
+    formattedHistory,
+    todayHoursLabel: formatDurationMs(todayMs),
+    monthHoursLabel: `${totalMonthHrs} hrs`,
+  };
+};
+
 export const syncAttendanceStorageFromResponse = async (
   attendanceResponse: any,
   isCheckout = false
@@ -278,21 +433,29 @@ export const checkAttendanceStatus = async (): Promise<{
   let foundTodayLog: any = null;
 
   if (logsList && logsList.length > 0) {
-    const todayLog = logsList.find((log: any) => {
+    const todayLogs = logsList.filter((log: any) => {
       const rawDate = log.date || log.checkIn || log.checkInTime || log.attendanceDate;
       if (!rawDate) return false;
       const logDateStr = getLocalDateStr(new Date(rawDate));
       return logDateStr === todayLocalStr;
     });
 
+    const activeTodayLog = todayLogs.find((log: any) => {
+      const checkOut = log.checkOut ?? log.checkOutTime;
+      return !checkOut || checkOut === 'null' || checkOut === 'NULL';
+    });
+
+    const todayLog = activeTodayLog || todayLogs[0];
+
     if (todayLog) {
       foundTodayLog = todayLog;
       const checkOut = todayLog.checkOut ?? todayLog.checkOutTime;
-      // If checkOut contains a timestamp/value, duty is completed today
+      // If no active log remains today, previous session has been checked out
       if (checkOut && checkOut !== 'null' && checkOut !== 'NULL') {
         isCheckedOutToday = true;
         isCheckedInToday = false;
         await AsyncStorage.setItem('@checked_in', 'false');
+        await AsyncStorage.removeItem('@attendanceId');
       } else {
         isCheckedInToday = true;
         isCheckedOutToday = false;

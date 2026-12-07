@@ -18,6 +18,7 @@ import {
   checkAttendanceStatus,
   getAttendanceLogs,
   getCurrentCoordsSafe,
+  summarizeSelfAttendanceLogs,
   syncAttendanceStorageFromResponse,
 } from '../services/attendanceService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -32,6 +33,8 @@ const RSMAttendanceScreen = () => {
   const [checkInTime, setCheckInTime] = useState<string | null>(null);
   const [checkOutTime, setCheckOutTime] = useState<string | null>(null);
   const [activeAttendanceId, setActiveAttendanceId] = useState<number | null>(null);
+  const [todayHours, setTodayHours] = useState('0h 0m');
+  const [monthHours, setMonthHours] = useState('0 hrs');
 
   // Self Attendance History
   const [attendanceHistory, setAttendanceHistory] = useState<any[]>([]);
@@ -55,42 +58,10 @@ const RSMAttendanceScreen = () => {
       }
 
       const logs = await getAttendanceLogs();
-      if (Array.isArray(logs) && logs.length > 0) {
-        const formatted = logs.map((log: any, idx: number) => {
-          const dateObj = new Date(log.attendanceDate || log.date || log.createdAt);
-          const dateStr = !isNaN(dateObj.getTime())
-            ? dateObj.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
-            : 'Today';
-          const inTime = log.checkInTime ? new Date(log.checkInTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '--';
-          const outTime = log.checkOutTime ? new Date(log.checkOutTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : (log.checkInTime ? 'In-Progress' : '--');
-          let hours = '--';
-          if (log.checkInTime && log.checkOutTime) {
-            const diffMs = new Date(log.checkOutTime).getTime() - new Date(log.checkInTime).getTime();
-            if (diffMs > 0) {
-              const h = Math.floor(diffMs / 3600000);
-              const m = Math.floor((diffMs % 3600000) / 60000);
-              hours = `${h}h ${m}m`;
-            }
-          } else if (log.checkInTime) {
-            const diffMs = Date.now() - new Date(log.checkInTime).getTime();
-            if (diffMs > 0) {
-              const h = Math.floor(diffMs / 3600000);
-              const m = Math.floor((diffMs % 3600000) / 60000);
-              hours = `${h}h ${m}m (Active)`;
-            }
-          }
-          const rowStatus = log.checkOutTime ? 'Completed' : (log.checkInTime ? 'Checked-In' : 'Present');
-          return {
-            id: String(log.id || idx),
-            date: dateStr,
-            checkIn: inTime,
-            checkOut: outTime,
-            hours,
-            status: rowStatus
-          };
-        });
-        setAttendanceHistory(formatted);
-      }
+      const summary = summarizeSelfAttendanceLogs(Array.isArray(logs) ? logs : []);
+      setAttendanceHistory(summary.formattedHistory);
+      setTodayHours(summary.todayHoursLabel);
+      setMonthHours(summary.monthHoursLabel);
     } catch (e) {
       console.log('Failed to check RSM self attendance status:', e);
     }
@@ -219,10 +190,10 @@ const RSMAttendanceScreen = () => {
             <View style={styles.punchCard}>
               <View style={{ alignItems: 'center', marginBottom: 14 }}>
                 <Text style={styles.punchStatusTitle}>
-                  {isCheckedIn ? '🟢 Currently Checked-In' : hasCheckedOut ? '🔴 Shift Completed Today' : '⚪ Not Checked-In Today'}
+                  {isCheckedIn ? '🟢 Currently Checked-In' : hasCheckedOut ? '🟡 Checked Out • Ready to Check-In' : '⚪ Not Checked-In Today'}
                 </Text>
                 <Text style={styles.punchStatusSub}>
-                  {isCheckedIn ? `In since ${checkInTime}` : hasCheckedOut ? `Checked out at ${checkOutTime || '--'}` : 'Tap Check-In button to record today’s attendance'}
+                  {isCheckedIn ? `In since ${checkInTime}` : hasCheckedOut ? `Last checked out at ${checkOutTime || '--'}` : 'Tap Check-In button to record today’s attendance'}
                 </Text>
                 <View style={styles.gpsPill}>
                   <Ionicons name="location-outline" size={13} color="#4F46E5" />
@@ -232,8 +203,8 @@ const RSMAttendanceScreen = () => {
 
               <View style={styles.punchBtnRow}>
                 <TouchableOpacity
-                  style={[styles.punchBtn, (isCheckedIn || hasCheckedOut) ? styles.disabledBtn : styles.checkInBtn]}
-                  disabled={isCheckedIn || hasCheckedOut}
+                  style={[styles.punchBtn, isCheckedIn ? styles.disabledBtn : styles.checkInBtn]}
+                  disabled={isCheckedIn}
                   onPress={handleCheckIn}
                 >
                   <Ionicons name="location-outline" size={20} color="#FFF" />
@@ -255,13 +226,13 @@ const RSMAttendanceScreen = () => {
             <View style={styles.hoursGrid}>
               <View style={styles.hoursBox}>
                 <Ionicons name="time-outline" size={20} color="#4F46E5" />
-                <Text style={styles.hoursVal}>{isCheckedIn ? '4h 15m' : '8h 45m'}</Text>
+                <Text style={styles.hoursVal}>{todayHours}</Text>
                 <Text style={styles.hoursLbl}>Working Hours Today</Text>
               </View>
 
               <View style={styles.hoursBox}>
                 <Ionicons name="calendar-outline" size={20} color="#059669" />
-                <Text style={[styles.hoursVal, { color: '#059669' }]}>184 hrs</Text>
+                <Text style={[styles.hoursVal, { color: '#059669' }]}>{monthHours}</Text>
                 <Text style={styles.hoursLbl}>Total Hours This Month</Text>
               </View>
             </View>

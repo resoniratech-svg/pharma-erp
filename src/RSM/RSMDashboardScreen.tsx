@@ -18,12 +18,12 @@ import {
   ActivityIndicator
 } from 'react-native';
 import { getRSMDashboard } from '../services/dashboardService';
-import { checkAttendanceStatus, clearAttendanceSessionStorage } from '../services/attendanceService';
+import { checkAttendanceStatus, clearUserSessionStorage, loadLoggedInUserMeta } from '../services/attendanceService';
 import CheckInGateModal from '../components/CheckInGateModal';
 import { useCheckInGate } from '../hooks/useCheckInGate';
 
 const { width, height } = Dimensions.get('window');
-const DRAWER_WIDTH = width * 0.50; // Keep 50% width exactly like NSM
+const DRAWER_WIDTH = Math.min(width * 0.72, 280);
 
 export const RSM_ROUTES = {
   DASHBOARD: 'RSMDashboard',
@@ -52,6 +52,8 @@ const RSMDashboardScreen = () => {
   const [isSalesOpsOpen, setIsSalesOpsOpen] = useState(false);
   const [isCRMOpen, setIsCRMOpen] = useState(false);
   const [isMenuVisible, setIsMenuVisible] = useState(false);
+  const [userName, setUserName] = useState('RSM User');
+  const [roleLabel, setRoleLabel] = useState('Regional Sales Manager');
   const [dashboardData, setDashboardData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   
@@ -60,6 +62,10 @@ const RSMDashboardScreen = () => {
 
   useFocusEffect(
     useCallback(() => {
+      loadLoggedInUserMeta('RSM User', 'Regional Sales Manager').then((meta) => {
+        setUserName(meta.userName);
+        setRoleLabel(meta.roleLabel);
+      });
       fetchDashboard();
     }, [])
   );
@@ -135,9 +141,8 @@ const RSMDashboardScreen = () => {
     setIsMenuVisible(false);
     if (routeKey === 'Login') {
       const performLogout = async () => {
-        await clearAttendanceSessionStorage(true);
-        await AsyncStorage.multiRemove(['@token', '@user', '@user_name', '@designation']);
-        navigation.replace('Login');
+        await clearUserSessionStorage();
+        navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
       };
       if (Platform.OS === 'web') {
         const confirmLogout = window.confirm('Are you sure you want to log out?');
@@ -169,27 +174,16 @@ const RSMDashboardScreen = () => {
 
       if (OPERATIONAL_ROUTES.includes(routeKey)) {
         try {
-          const { isCheckedInToday, isCheckedOutToday } = await checkAttendanceStatus();
+          const { isCheckedInToday } = await checkAttendanceStatus();
           if (!isCheckedInToday) {
-            if (isCheckedOutToday) {
-              Alert.alert(
-                'Shift Completed',
-                'You have already checked out for today. Field operations are closed until your next shift.',
-                [
-                  { text: 'View Attendance', onPress: () => navigation.navigate(RSM_ROUTES.ATTENDANCE) },
-                  { text: 'OK', style: 'cancel' }
-                ]
-              );
-            } else {
-              Alert.alert(
-                'Check-In Required',
-                'You must Check-In to start your day before performing operational activities.',
-                [
-                  { text: 'Go to Check-In', onPress: () => navigation.navigate(RSM_ROUTES.ATTENDANCE) },
-                  { text: 'Cancel', style: 'cancel' }
-                ]
-              );
-            }
+            Alert.alert(
+              'Check-In Required',
+              'You must Check-In to start your session before performing operational activities.',
+              [
+                { text: 'Go to Check-In', onPress: () => navigation.navigate(RSM_ROUTES.ATTENDANCE) },
+                { text: 'Cancel', style: 'cancel' }
+              ]
+            );
             return;
           }
         } catch (e) {
@@ -458,11 +452,11 @@ const RSMDashboardScreen = () => {
         {/* Sidebar Footer User Profile */}
         <View style={styles.webUserFooter}>
           <Ionicons name="person-circle-outline" size={36} color="#4F46E5" />
-          <View style={{ flex: 1, marginLeft: 8 }}>
-            <Text style={styles.footerUserName}>Amitabh Verma</Text>
-            <Text style={styles.footerUserRole}>Regional Sales Manager</Text>
+          <View style={{ flex: 1, marginLeft: 8, marginRight: 8 }}>
+            <Text style={styles.footerUserName} numberOfLines={1}>{userName}</Text>
+            <Text style={styles.footerUserRole} numberOfLines={1}>{roleLabel}</Text>
           </View>
-          <TouchableOpacity onPress={() => handleNavigate(RSM_ROUTES.AUTH)}>
+          <TouchableOpacity onPress={() => handleNavigate(RSM_ROUTES.AUTH)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
             <Ionicons name="log-out-outline" size={20} color="#DC2626" />
           </TouchableOpacity>
         </View>
@@ -620,6 +614,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     padding: 16,
+    paddingBottom: 22,
     borderTopWidth: 1,
     borderTopColor: '#F1F5F9',
     backgroundColor: '#FAFAFA',

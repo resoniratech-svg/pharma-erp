@@ -1,8 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused, useNavigation } from '@react-navigation/native';
 import React, { useEffect, useState } from 'react';
-import { Alert, Image, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { getAttendanceLogs, checkAttendanceStatus } from '../../services/attendanceService';
+import { Alert, Image, Modal, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { getAttendanceLogs, checkAttendanceStatus, clearUserSessionStorage, loadLoggedInUserMeta } from '../../services/attendanceService';
 import CheckInGateModal from '../../components/CheckInGateModal';
 import { useCheckInGate } from '../../hooks/useCheckInGate';
 import { getChemistVisitsByMr } from '../../services/chemistService';
@@ -479,8 +480,9 @@ const DashboardScreen = () => {
       setIsCheckedIn(isTodayCheckedIn);
       setHasCheckedOut(isTodayCheckedOut);
       setCheckInTime(checkInTimeStr);
-      setUserName((await AsyncStorage.getItem('@user_name')) || '');
-      setDesignation((await AsyncStorage.getItem('@designation')) || 'Medical Representative');
+      const userMeta = await loadLoggedInUserMeta('MR User', 'Medical Representative');
+      setUserName(userMeta.userName);
+      setDesignation(userMeta.roleLabel);
     } catch (e) { console.log(e); }
     try {
       const meetingsData = await getMeetingsByMr();
@@ -726,27 +728,16 @@ const DashboardScreen = () => {
     ];
     if (OPERATIONAL_ROUTES.includes(route)) {
       try {
-        const { isCheckedInToday, isCheckedOutToday } = await checkAttendanceStatus();
+        const { isCheckedInToday } = await checkAttendanceStatus();
         if (!isCheckedInToday) {
-          if (isCheckedOutToday) {
-            Alert.alert(
-              'Shift Completed',
-              'You have already checked out for today. Field operations are closed until your next shift.',
-              [
-                { text: 'View Attendance', onPress: () => navigation.navigate('Attendance') },
-                { text: 'OK', style: 'cancel' }
-              ]
-            );
-          } else {
-            Alert.alert(
-              'Check-In Required',
-              'You must Check-In to start your day before performing operational activities.',
-              [
-                { text: 'Go to Check-In', onPress: () => navigation.navigate('Attendance') },
-                { text: 'Cancel', style: 'cancel' }
-              ]
-            );
-          }
+          Alert.alert(
+            'Check-In Required',
+            'You must Check-In to start your session before performing operational activities.',
+            [
+              { text: 'Go to Check-In', onPress: () => navigation.navigate('Attendance') },
+              { text: 'Cancel', style: 'cancel' }
+            ]
+          );
           return;
         }
       } catch (e) {
@@ -754,6 +745,28 @@ const DashboardScreen = () => {
       }
     }
     navigation.navigate(route);
+  };
+
+  const handleDrawerLogout = async () => {
+    setIsMenuOpen(false);
+    const performLogout = async () => {
+      await clearUserSessionStorage();
+      navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
+    };
+    if (Platform.OS === 'web') {
+      if (window.confirm('Are you sure you want to log out?')) {
+        await performLogout();
+      }
+    } else {
+      Alert.alert(
+        '🚪 Logout',
+        'Are you sure you want to log out?',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Logout', onPress: performLogout, style: 'destructive' }
+        ]
+      );
+    }
   };
 
   return (
@@ -1163,12 +1176,17 @@ const DashboardScreen = () => {
 
             <View style={styles.drawerFooter}>
               <View style={styles.avatarCircleSmall}>
-                <Text style={styles.avatarTextSmall}>{userName.split(' ').map(n => n[0]).join('').toUpperCase()}</Text>
+                <Text style={styles.avatarTextSmall}>
+                  {(userName || 'MR').split(' ').filter(Boolean).map(n => n[0]).join('').toUpperCase() || 'MR'}
+                </Text>
               </View>
-              <View style={{ marginLeft: 10 }}>
-                <Text style={styles.footerUserName}>{userName}</Text>
-                <Text style={styles.footerUserRole}>{designation}</Text>
+              <View style={{ flex: 1, marginLeft: 10, marginRight: 8 }}>
+                <Text style={styles.footerUserName} numberOfLines={1}>{userName || 'MR User'}</Text>
+                <Text style={styles.footerUserRole} numberOfLines={1}>{designation}</Text>
               </View>
+              <TouchableOpacity onPress={handleDrawerLogout} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                <Ionicons name="log-out-outline" size={20} color="#DC2626" />
+              </TouchableOpacity>
             </View>
           </TouchableOpacity>
         </TouchableOpacity>
@@ -1276,7 +1294,7 @@ const styles = StyleSheet.create({
   gpsValue: { fontSize: 16, fontWeight: 'bold', color: '#0F172A', marginTop: 2 },
   
   drawerBackdrop: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.4)' },
-  drawerContainer: { width: '78%', height: '100%', backgroundColor: '#FFFFFF', shadowColor: '#000', shadowOffset: { width: 4, height: 0 }, shadowOpacity: 0.1, shadowRadius: 15, elevation: 16, paddingTop: 50, paddingBottom: 20, display: 'flex' },
+  drawerContainer: { width: '78%', height: '100%', backgroundColor: '#FFFFFF', shadowColor: '#000', shadowOffset: { width: 4, height: 0 }, shadowOpacity: 0.1, shadowRadius: 15, elevation: 16, paddingTop: 50, paddingBottom: 24, display: 'flex' },
   drawerHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingBottom: 20, borderBottomWidth: 1, borderBottomColor: '#F1F5F9' },
   logoRow: { flexDirection: 'row', alignItems: 'center' },
   drawerLogo: { width: 125, height: 125, marginTop: -35, marginBottom: -35, marginLeft: -22, marginRight: 0 },

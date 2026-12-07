@@ -15,6 +15,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { getMe } from '../services/authService';
+import { clearUserSessionStorage } from '../services/attendanceService';
 
 const RSMSettingsScreen = () => {
   const navigation = useNavigation<any>();
@@ -95,10 +96,14 @@ const RSMSettingsScreen = () => {
   };
 
   const handleLogoutConfirm = () => {
+    const performLogout = async () => {
+      await clearUserSessionStorage();
+      navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
+    };
     if (Platform.OS === 'web') {
       const confirmLogout = window.confirm('Are you sure you want to log out of the RSM Portal?');
       if (confirmLogout) {
-        navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
+        performLogout();
       }
     } else {
       Alert.alert(
@@ -106,7 +111,7 @@ const RSMSettingsScreen = () => {
         'Are you sure you want to log out of the RSM Portal?',
         [
           { text: 'Cancel', style: 'cancel' },
-          { text: 'Logout', style: 'destructive', onPress: () => navigation.reset({ index: 0, routes: [{ name: 'Login' }] }) },
+          { text: 'Logout', style: 'destructive', onPress: performLogout },
         ]
       );
     }

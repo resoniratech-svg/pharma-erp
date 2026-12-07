@@ -1,9 +1,22 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, SafeAreaView, TextInput, ActivityIndicator, Alert, Platform } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  SafeAreaView,
+  TextInput,
+  ActivityIndicator,
+  Alert,
+  Platform,
+  KeyboardAvoidingView,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { leadService } from '../../services/leadService';
 import { locationService } from '../../services/locationService';
+import { loadLoggedInUserMeta } from '../../services/attendanceService';
 import RNDateTimePicker from '@react-native-community/datetimepicker';
 import { Picker } from '@react-native-picker/picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -13,15 +26,21 @@ const LeadCreationScreen = () => {
   
   const [loading, setLoading] = useState(false);
 
-  // Dynamic Location Options
+  // Dynamic Location Options & Logged-In User
   const [locations, setLocations] = useState<any[]>([]);
   const [customState, setCustomState] = useState('');
   const [customDistrict, setCustomDistrict] = useState('');
   const [customCity, setCustomCity] = useState('');
   const [customTerritory, setCustomTerritory] = useState('');
+  const [selfLabel, setSelfLabel] = useState('Self');
 
   useEffect(() => {
     fetchLocations();
+    loadLoggedInUserMeta('Self', '').then((meta) => {
+      if (meta.userName && meta.userName !== 'Self') {
+        setSelfLabel(`Self (${meta.userName})`);
+      }
+    });
   }, []);
 
   const fetchLocations = async () => {
@@ -68,7 +87,7 @@ const LeadCreationScreen = () => {
   const [status, setStatus] = useState('New');
   
   const [leadSource, setLeadSource] = useState('Direct Visit');
-  const [assignedTo, setAssignedTo] = useState('');
+  const [assignedTo, setAssignedTo] = useState('Self');
   const [priority, setPriority] = useState('Medium');
   
   const [followUpDate, setFollowUpDate] = useState<Date | null>(null);
@@ -141,7 +160,16 @@ const LeadCreationScreen = () => {
         <View style={{ width: 28 }} />
       </View>
 
-      <ScrollView style={styles.content} keyboardShouldPersistTaps="handled">
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+      <ScrollView
+        style={styles.content}
+        contentContainerStyle={styles.scrollContentContainer}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
         {/* Section 1: Basic Information */}
         <Text style={styles.sectionTitle}>1. BASIC INFORMATION</Text>
         <View style={styles.divider} />
@@ -155,173 +183,224 @@ const LeadCreationScreen = () => {
           <View style={styles.fieldContainer}>
             <Text style={styles.label}>Lead Date *</Text>
             <TouchableOpacity style={styles.dateInput} onPress={() => setShowLeadDatePicker(true)}>
-              <Text>{formatDate(leadDate)}</Text>
-              <Ionicons name="calendar-outline" size={16} color="#64748B" />
+              <Text style={styles.dateInputText}>{formatDate(leadDate)}</Text>
+              <Ionicons name="calendar-outline" size={18} color="#64748B" />
             </TouchableOpacity>
           </View>
         </View>
 
-        <View style={styles.row}>
-          <View style={styles.fieldContainer}>
-            <Text style={styles.label}>Lead Name *</Text>
-            <TextInput 
-              style={styles.input} 
-              placeholder="e.g. Dr. Ramesh Sharma" 
-              value={leadName}
-              onChangeText={setLeadName}
+        <View style={styles.fieldGroup}>
+          <Text style={styles.label}>Lead Name *</Text>
+          <TextInput 
+            style={styles.input} 
+            placeholder="e.g. Dr. Ramesh Sharma" 
+            placeholderTextColor="#94A3B8"
+            value={leadName}
+            onChangeText={setLeadName}
+          />
+        </View>
+        
+        <View style={styles.fieldGroup}>
+          <Text style={styles.label}>Lead Type *</Text>
+          <View style={styles.pickerContainer}>
+            <Picker
+              selectedValue={leadType}
+              onValueChange={setLeadType}
+              style={styles.picker}
+              dropdownIconColor="#475569"
+            >
+              <Picker.Item label="Distributor" value="Distributor" color="#0F172A" />
+              <Picker.Item label="Retailer" value="Retailer" color="#0F172A" />
+              <Picker.Item label="Hospital" value="Hospital" color="#0F172A" />
+              <Picker.Item label="Doctor" value="Doctor" color="#0F172A" />
+            </Picker>
+          </View>
+        </View>
+
+        <View style={styles.fieldGroup}>
+          <Text style={styles.label}>Contact Person *</Text>
+          <TextInput 
+            style={styles.input} 
+            placeholder="Enter contact person name" 
+            placeholderTextColor="#94A3B8"
+            value={contactPerson}
+            onChangeText={setContactPerson}
+          />
+        </View>
+        
+        <View style={styles.fieldGroup}>
+          <Text style={styles.label}>Mobile Number *</Text>
+          <TextInput 
+            style={styles.input} 
+            placeholder="e.g. 9876543210" 
+            placeholderTextColor="#94A3B8"
+            keyboardType="numeric"
+            maxLength={10}
+            value={mobileNumber}
+            onChangeText={setMobileNumber}
+          />
+        </View>
+
+        <View style={styles.fieldGroup}>
+          <Text style={styles.label}>State</Text>
+          <View style={styles.pickerContainer}>
+            <Picker 
+              selectedValue={state} 
+              onValueChange={(val) => {
+                setState(val);
+                setDistrict('');
+                setCity('');
+                setTerritory('');
+              }} 
+              style={styles.picker}
+              dropdownIconColor="#475569"
+            >
+              <Picker.Item label="Select State" value="" color="#64748B" />
+              {getStates().map((s) => (
+                <Picker.Item key={s} label={s} value={s} color="#0F172A" />
+              ))}
+              <Picker.Item label="+ Add Custom State" value="ADD_CUSTOM" color="#1E40AF" />
+            </Picker>
+          </View>
+          {state === 'ADD_CUSTOM' && (
+            <TextInput
+              style={[styles.input, { marginTop: 8 }]}
+              placeholder="Enter new state"
+              placeholderTextColor="#94A3B8"
+              value={customState}
+              onChangeText={setCustomState}
             />
-          </View>
-          
-          <View style={styles.fieldContainer}>
-            <Text style={styles.label}>Lead Type *</Text>
-            <View style={styles.pickerContainer}>
-              <Picker selectedValue={leadType} onValueChange={setLeadType} style={styles.picker}>
-                <Picker.Item label="Distributor" value="Distributor" />
-                <Picker.Item label="Retailer" value="Retailer" />
-                <Picker.Item label="Hospital" value="Hospital" />
-                <Picker.Item label="Doctor" value="Doctor" />
-              </Picker>
-            </View>
-          </View>
+          )}
         </View>
-
-        <View style={styles.row}>
-          <View style={styles.fieldContainer}>
-            <Text style={styles.label}>Contact Person *</Text>
-            <TextInput 
-              style={styles.input} 
-              placeholder="Enter name" 
-              value={contactPerson}
-              onChangeText={setContactPerson}
+        
+        <View style={styles.fieldGroup}>
+          <Text style={styles.label}>District</Text>
+          <View style={styles.pickerContainer}>
+            <Picker
+              selectedValue={district}
+              onValueChange={(val) => { setDistrict(val); setCity(''); setTerritory(''); }}
+              style={styles.picker}
+              dropdownIconColor="#475569"
+            >
+              <Picker.Item label="Select District" value="" color="#64748B" />
+              {getDistricts(state === 'ADD_CUSTOM' ? customState : state).map((d) => (
+                <Picker.Item key={d} label={d} value={d} color="#0F172A" />
+              ))}
+              <Picker.Item label="+ Add Custom District" value="ADD_CUSTOM" color="#1E40AF" />
+            </Picker>
+          </View>
+          {district === 'ADD_CUSTOM' && (
+            <TextInput
+              style={[styles.input, { marginTop: 8 }]}
+              placeholder="Enter new district"
+              placeholderTextColor="#94A3B8"
+              value={customDistrict}
+              onChangeText={setCustomDistrict}
             />
+          )}
+        </View>
+
+        <View style={styles.fieldGroup}>
+          <Text style={styles.label}>City</Text>
+          <View style={styles.pickerContainer}>
+            <Picker
+              selectedValue={city}
+              onValueChange={(val) => { setCity(val); setTerritory(''); }}
+              style={styles.picker}
+              dropdownIconColor="#475569"
+            >
+              <Picker.Item label="Select City" value="" color="#64748B" />
+              {getCities(district === 'ADD_CUSTOM' ? customDistrict : district).map((c) => (
+                <Picker.Item key={c} label={c} value={c} color="#0F172A" />
+              ))}
+              <Picker.Item label="+ Add Custom City" value="ADD_CUSTOM" color="#1E40AF" />
+            </Picker>
           </View>
-          
-          <View style={styles.fieldContainer}>
-            <Text style={styles.label}>Mobile Number *</Text>
-            <TextInput 
-              style={styles.input} 
-              placeholder="e.g. 9876543210" 
-              keyboardType="numeric"
-              maxLength={10}
-              value={mobileNumber}
-              onChangeText={setMobileNumber}
+          {city === 'ADD_CUSTOM' && (
+            <TextInput
+              style={[styles.input, { marginTop: 8 }]}
+              placeholder="Enter new city"
+              placeholderTextColor="#94A3B8"
+              value={customCity}
+              onChangeText={setCustomCity}
             />
+          )}
+        </View>
+        
+        <View style={styles.fieldGroup}>
+          <Text style={styles.label}>Territory</Text>
+          <View style={styles.pickerContainer}>
+            <Picker
+              selectedValue={territory}
+              onValueChange={setTerritory}
+              style={styles.picker}
+              dropdownIconColor="#475569"
+            >
+              <Picker.Item label="Select Territory" value="" color="#64748B" />
+              {getTerritories(city === 'ADD_CUSTOM' ? customCity : city).map((t) => (
+                <Picker.Item key={t} label={t} value={t} color="#0F172A" />
+              ))}
+              <Picker.Item label="+ Add Custom Territory" value="ADD_CUSTOM" color="#1E40AF" />
+            </Picker>
           </View>
+          {territory === 'ADD_CUSTOM' && (
+            <TextInput
+              style={[styles.input, { marginTop: 8 }]}
+              placeholder="Enter new territory"
+              placeholderTextColor="#94A3B8"
+              value={customTerritory}
+              onChangeText={setCustomTerritory}
+            />
+          )}
         </View>
 
-        <View style={styles.row}>
-            <View style={styles.fieldContainer}>
-              <Text style={styles.label}>State</Text>
-              <View style={styles.pickerContainer}>
-                <Picker 
-                  selectedValue={state} 
-                  onValueChange={(val) => {
-                    setState(val);
-                    setDistrict('');
-                    setCity('');
-                    setTerritory('');
-                  }} 
-                  style={styles.picker}
-                >
-                  <Picker.Item label="Select State" value="" />
-                  {getStates().map((s) => (
-                    <Picker.Item key={s} label={s} value={s} />
-                  ))}
-                  <Picker.Item label="+ Add Custom State" value="ADD_CUSTOM" />
-                </Picker>
-              </View>
-              {state === 'ADD_CUSTOM' && (
-                <TextInput style={[styles.input, { marginTop: 8 }]} placeholder="Enter new state" value={customState} onChangeText={setCustomState} />
-              )}
-            </View>
-            
-            <View style={styles.fieldContainer}>
-              <Text style={styles.label}>District</Text>
-              <View style={styles.pickerContainer}>
-                <Picker selectedValue={district} onValueChange={(val) => { setDistrict(val); setCity(''); setTerritory(''); }} style={styles.picker}>
-                  <Picker.Item label="Select District" value="" />
-                  {getDistricts(state === 'ADD_CUSTOM' ? customState : state).map((d) => (
-                    <Picker.Item key={d} label={d} value={d} />
-                  ))}
-                  <Picker.Item label="+ Add Custom District" value="ADD_CUSTOM" />
-                </Picker>
-              </View>
-              {district === 'ADD_CUSTOM' && (
-                <TextInput style={[styles.input, { marginTop: 8 }]} placeholder="Enter new district" value={customDistrict} onChangeText={setCustomDistrict} />
-              )}
-            </View>
-        </View>
-
-        <View style={styles.row}>
-          <View style={styles.fieldContainer}>
-            <Text style={styles.label}>City</Text>
-            <View style={styles.pickerContainer}>
-              <Picker selectedValue={city} onValueChange={(val) => { setCity(val); setTerritory(''); }} style={styles.picker}>
-                <Picker.Item label="Select City" value="" />
-                {getCities(district === 'ADD_CUSTOM' ? customDistrict : district).map((c) => (
-                  <Picker.Item key={c} label={c} value={c} />
-                ))}
-                <Picker.Item label="+ Add Custom City" value="ADD_CUSTOM" />
-              </Picker>
-            </View>
-            {city === 'ADD_CUSTOM' && (
-              <TextInput style={[styles.input, { marginTop: 8 }]} placeholder="Enter new city" value={customCity} onChangeText={setCustomCity} />
-            )}
-          </View>
-          
-          <View style={styles.fieldContainer}>
-            <Text style={styles.label}>Territory</Text>
-            <View style={styles.pickerContainer}>
-              <Picker selectedValue={territory} onValueChange={setTerritory} style={styles.picker}>
-                <Picker.Item label="Select Territory" value="" />
-                {getTerritories(city === 'ADD_CUSTOM' ? customCity : city).map((t) => (
-                  <Picker.Item key={t} label={t} value={t} />
-                ))}
-                <Picker.Item label="+ Add Custom Territory" value="ADD_CUSTOM" />
-              </Picker>
-            </View>
-            {territory === 'ADD_CUSTOM' && (
-              <TextInput style={[styles.input, { marginTop: 8 }]} placeholder="Enter new territory" value={customTerritory} onChangeText={setCustomTerritory} />
-            )}
-          </View>
-        </View>
-
-        <View style={styles.row}>
-          <View style={styles.fieldContainer}>
-            <Text style={styles.label}>Status *</Text>
-            <View style={styles.pickerContainer}>
-              <Picker selectedValue={status} onValueChange={setStatus} style={styles.picker}>
-                <Picker.Item label="New" value="New" />
-                <Picker.Item label="Contacted" value="Contacted" />
-                <Picker.Item label="Qualified" value="Qualified" />
-              </Picker>
-            </View>
+        <View style={styles.fieldGroup}>
+          <Text style={styles.label}>Status *</Text>
+          <View style={styles.pickerContainer}>
+            <Picker
+              selectedValue={status}
+              onValueChange={setStatus}
+              style={styles.picker}
+              dropdownIconColor="#475569"
+            >
+              <Picker.Item label="New" value="New" color="#0F172A" />
+              <Picker.Item label="Contacted" value="Contacted" color="#0F172A" />
+              <Picker.Item label="Qualified" value="Qualified" color="#0F172A" />
+            </Picker>
           </View>
         </View>
 
         {/* Section 2: Sales Information */}
-        <Text style={[styles.sectionTitle, { marginTop: 20 }]}>2. SALES INFORMATION</Text>
+        <Text style={[styles.sectionTitle, { marginTop: 16 }]}>2. SALES INFORMATION</Text>
         <View style={styles.divider} />
         
-        <View style={styles.row}>
-          <View style={styles.fieldContainer}>
-            <Text style={styles.label}>Lead Source *</Text>
-            <View style={styles.pickerContainer}>
-              <Picker selectedValue={leadSource} onValueChange={setLeadSource} style={styles.picker}>
-                <Picker.Item label="Direct Visit" value="Direct Visit" />
-                <Picker.Item label="Referral" value="Referral" />
-                <Picker.Item label="Camp" value="Camp" />
-              </Picker>
-            </View>
+        <View style={styles.fieldGroup}>
+          <Text style={styles.label}>Lead Source *</Text>
+          <View style={styles.pickerContainer}>
+            <Picker
+              selectedValue={leadSource}
+              onValueChange={setLeadSource}
+              style={styles.picker}
+              dropdownIconColor="#475569"
+            >
+              <Picker.Item label="Direct Visit" value="Direct Visit" color="#0F172A" />
+              <Picker.Item label="Referral" value="Referral" color="#0F172A" />
+              <Picker.Item label="Camp" value="Camp" color="#0F172A" />
+            </Picker>
           </View>
-          
-          <View style={styles.fieldContainer}>
-            <Text style={styles.label}>Assigned To</Text>
-            <View style={styles.pickerContainer}>
-              <Picker selectedValue={assignedTo} onValueChange={setAssignedTo} style={styles.picker}>
-                <Picker.Item label="Self" value="Self" />
-              </Picker>
-            </View>
+        </View>
+        
+        <View style={styles.fieldGroup}>
+          <Text style={styles.label}>Assigned To</Text>
+          <View style={styles.pickerContainer}>
+            <Picker
+              selectedValue={assignedTo}
+              onValueChange={setAssignedTo}
+              style={styles.picker}
+              dropdownIconColor="#475569"
+            >
+              <Picker.Item label={selfLabel} value="Self" color="#0F172A" />
+            </Picker>
           </View>
         </View>
 
@@ -329,10 +408,15 @@ const LeadCreationScreen = () => {
           <View style={styles.fieldContainer}>
             <Text style={styles.label}>Priority *</Text>
             <View style={styles.pickerContainer}>
-              <Picker selectedValue={priority} onValueChange={setPriority} style={styles.picker}>
-                <Picker.Item label="High" value="High" />
-                <Picker.Item label="Medium" value="Medium" />
-                <Picker.Item label="Low" value="Low" />
+              <Picker
+                selectedValue={priority}
+                onValueChange={setPriority}
+                style={styles.picker}
+                dropdownIconColor="#475569"
+              >
+                <Picker.Item label="High" value="High" color="#0F172A" />
+                <Picker.Item label="Medium" value="Medium" color="#0F172A" />
+                <Picker.Item label="Low" value="Low" color="#0F172A" />
               </Picker>
             </View>
           </View>
@@ -340,10 +424,10 @@ const LeadCreationScreen = () => {
           <View style={styles.fieldContainer}>
             <Text style={styles.label}>Follow-Up Date</Text>
             <TouchableOpacity style={styles.dateInput} onPress={() => setShowFollowUpDatePicker(true)}>
-              <Text style={{ color: followUpDate ? '#000' : '#94A3B8' }}>
+              <Text style={[styles.dateInputText, !followUpDate && { color: '#94A3B8' }]}>
                 {followUpDate ? formatDate(followUpDate) : 'mm/dd/yyyy'}
               </Text>
-              <Ionicons name="calendar-outline" size={16} color="#64748B" />
+              <Ionicons name="calendar-outline" size={18} color="#64748B" />
             </TouchableOpacity>
           </View>
         </View>
@@ -358,6 +442,7 @@ const LeadCreationScreen = () => {
         </View>
 
       </ScrollView>
+      </KeyboardAvoidingView>
 
       {/* Modals for Date Picker */}
       {showLeadDatePicker && (
@@ -410,7 +495,12 @@ const styles = StyleSheet.create({
     color: '#0F172A',
   },
   content: {
-    padding: 20,
+    flex: 1,
+    paddingHorizontal: 20,
+    paddingTop: 16,
+  },
+  scrollContentContainer: {
+    paddingBottom: 48,
   },
   sectionTitle: {
     fontSize: 13,
@@ -427,23 +517,27 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     marginBottom: 16,
-    gap: 16,
+    gap: 14,
   },
   fieldContainer: {
     flex: 1,
   },
+  fieldGroup: {
+    marginBottom: 16,
+  },
   label: {
-    fontSize: 12,
-    fontWeight: '500',
+    fontSize: 13,
+    fontWeight: '600',
     color: '#0F172A',
     marginBottom: 6,
   },
   input: {
-    height: 44,
+    minHeight: 48,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 8,
-    paddingHorizontal: 12,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     fontSize: 14,
     color: '#0F172A',
     backgroundColor: '#FFFFFF',
@@ -453,27 +547,33 @@ const styles = StyleSheet.create({
     color: '#64748B',
   },
   dateInput: {
-    height: 44,
+    minHeight: 52,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 8,
-    paddingHorizontal: 12,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    paddingHorizontal: 14,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+  },
+  dateInputText: {
+    fontSize: 14,
+    color: '#0F172A',
   },
   pickerContainer: {
-    height: 44,
+    minHeight: 52,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 8,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
     justifyContent: 'center',
     backgroundColor: '#FFFFFF',
-    overflow: 'hidden',
+    paddingHorizontal: Platform.OS === 'android' ? 4 : 8,
   },
   picker: {
-    height: 44,
+    minHeight: 52,
     width: '100%',
+    color: '#0F172A',
   },
   actionButtons: {
     flexDirection: 'row',

@@ -3,7 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import {
   checkAttendanceStatus,
-  clearAttendanceSessionStorage,
+  clearUserSessionStorage,
   getRoleAttendanceRoute,
   isFieldAttendanceRole,
 } from '../services/attendanceService';
@@ -59,8 +59,7 @@ export const useCheckInGate = (fallbackRole?: string) => {
 
   const handleGateLogout = useCallback(async () => {
     setShowCheckInModal(false);
-    await clearAttendanceSessionStorage(true);
-    await AsyncStorage.multiRemove(['@token', '@user', '@user_name', '@designation']);
+    await clearUserSessionStorage();
     navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
   }, [navigation]);
 

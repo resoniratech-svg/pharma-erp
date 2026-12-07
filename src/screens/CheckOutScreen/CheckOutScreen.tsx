@@ -1,4 +1,4 @@
-import { checkOutAttendance } from '../../services/attendanceService';
+import { checkAttendanceStatus, checkOutAttendance } from '../../services/attendanceService';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useNavigation } from '@react-navigation/native';
@@ -221,7 +221,17 @@ const CheckOutScreen = () => {
       setLoading(true);
       const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-      const attendanceId = await AsyncStorage.getItem('@attendanceId');
+      let attendanceId = await AsyncStorage.getItem('@attendanceId');
+      if (!attendanceId) {
+        try {
+          const status = await checkAttendanceStatus();
+          if (status?.activeRecord?.id) {
+            attendanceId = String(status.activeRecord.id);
+          }
+        } catch (err) {
+          console.log('Fallback attendance status lookup error:', err);
+        }
+      }
       console.log('Attendance ID:', attendanceId);
 
       if (!attendanceId) {

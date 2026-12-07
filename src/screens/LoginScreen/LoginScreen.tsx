@@ -15,7 +15,7 @@ import {
   View,
 } from 'react-native';
 import { loginUser } from '../../services/authService';
-import { clearAttendanceSessionStorage } from '../../services/attendanceService';
+import { clearUserSessionStorage } from '../../services/attendanceService';
 
 const LoginScreen = () => {
   const navigation = useNavigation<any>();
@@ -42,7 +42,7 @@ const LoginScreen = () => {
 
       console.log('Login Response:', response);
 
-      await clearAttendanceSessionStorage(true);
+      await clearUserSessionStorage();
 
       await AsyncStorage.setItem(
         '@token',

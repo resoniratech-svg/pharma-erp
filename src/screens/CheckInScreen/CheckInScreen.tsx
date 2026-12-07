@@ -48,15 +48,6 @@ const CheckInScreen = () => {
             { text: 'OK', onPress: () => navigateAfterCheckIn() }
           ]);
         }
-      } else if (status.isCheckedOutToday) {
-        if (Platform.OS === 'web') {
-          window.alert('Shift Completed\n\nYou have already checked out for today.');
-          navigateAfterCheckIn();
-        } else {
-          Alert.alert('Shift Completed', 'You have already checked out for today.', [
-            { text: 'OK', onPress: () => navigateAfterCheckIn() }
-          ]);
-        }
       }
     } catch (e) {
       console.log('Error checking check-in status:', e);
