@@ -353,42 +353,6 @@ export class AuthService {
 
       return userRecord;
     } catch (err: any) {
-      // Fallback: check local users if backend call fails
-      try {
-        const localRes = await this.localLogin(email, password);
-        if (localRes?.user) {
-          const u = localRes.user;
-          const userMetaMap: Record<string, any> = {};
-          try {
-            const storedMeta = localStorage.getItem('pharma_users_extended_meta');
-            if (storedMeta) Object.assign(userMetaMap, JSON.parse(storedMeta));
-          } catch (_) {}
-          const userMeta = userMetaMap[u.email?.toLowerCase()] || userMetaMap[String(u.id)] || {};
-
-          const fallbackRecord: UserRecord = {
-            id: String(u.id),
-            fullName: u.name || u.fullName,
-            email: u.email,
-            roleId: localRes.mappedRoleId || u.role,
-            mobile: u.mobile || userMeta.mobile || '',
-            employeeCode: userMeta.empId || u.employeeCode || u.empId || String(u.id),
-            linkedDistributorCode: u.linkedDistributorCode || '',
-            department: u.department || 'Management',
-            password: password,
-            gstNumber: userMeta.gstNumber || u.gstNumber || '',
-            address: userMeta.address || u.address || '',
-            licenseNumber: userMeta.licenseNumber || u.licenseNumber || '',
-            upiId: userMeta.upiId || u.upiId || '',
-            upiQrScanner: userMeta.upiQrScanner || u.upiQrScanner || ''
-          };
-
-          localStorage.setItem('authToken', 'local_token_' + Date.now());
-          localStorage.setItem('authUser', JSON.stringify(fallbackRecord));
-          localStorage.setItem('activeRole', fallbackRecord.roleId);
-          localStorage.setItem('userId', String(fallbackRecord.id));
-          return fallbackRecord;
-        }
-      } catch (_) {}
       throw err;
     }
   }

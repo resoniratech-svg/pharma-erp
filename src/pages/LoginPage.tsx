@@ -181,8 +181,14 @@ export default function LoginPage() {
     try {
       const userRecord = await authService.login(email, password);
 
-      // Verify role match if card role is specified (allowing fallback if navigating directly)
-      if (role.id && role.id !== 'SUPER_ADMIN' && userRecord.roleId !== role.id) {
+      // Verify role match for the selected portal (including Super Admin)
+      if (role.id && userRecord.roleId !== role.id) {
+        authService.clearSessionScopedStorage?.();
+        localStorage.removeItem('authToken');
+        localStorage.removeItem('authUser');
+        localStorage.removeItem('activeRole');
+        localStorage.removeItem('userId');
+        localStorage.removeItem('workspaceRole');
         setTimeout(() => {
           setLoading(false);
           setEmailErr(`Invalid credentials for ${role.title} workspace.`);
