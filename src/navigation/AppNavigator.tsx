@@ -4,7 +4,9 @@ import React from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   checkAttendanceStatus,
+  clearUserSessionStorage,
   getRoleDashboardRoute,
+  isAllowedMobileRole,
   isFieldAttendanceRole,
 } from '../services/attendanceService';
 import NSMAttendanceMonitoringScreen from '../NSM/AttendanceMonitoringScreen';
@@ -122,10 +124,21 @@ const AppNavigator = () => {
       screenListeners={({ navigation, route }) => ({
         focus: async () => {
           try {
-            if (EXEMPT_MOBILE_ROUTES.has(route.name)) return;
             const userJson = await AsyncStorage.getItem('@user');
             const parsedUser = userJson ? JSON.parse(userJson) : null;
             const role = parsedUser?.role || (await AsyncStorage.getItem('@designation'));
+
+            if (parsedUser && !isAllowedMobileRole(role)) {
+              await clearUserSessionStorage();
+              const rootNav = navigation.getParent() || navigation;
+              rootNav.reset({
+                index: 0,
+                routes: [{ name: 'Login' }],
+              });
+              return;
+            }
+
+            if (EXEMPT_MOBILE_ROUTES.has(route.name)) return;
             if (!isFieldAttendanceRole(role)) return;
 
             const status = await checkAttendanceStatus();

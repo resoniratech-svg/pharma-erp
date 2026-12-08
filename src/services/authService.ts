@@ -68,6 +68,25 @@ export const getMe = async () => {
   return response.data;
 };
 
+export const updateProfile = async (payload: {
+  name?: string;
+  email?: string;
+  mobile?: string;
+  address?: string;
+  profileImage?: string | null;
+  currentPassword?: string;
+  newPassword?: string;
+  gstNumber?: string;
+  licenseNumber?: string;
+  upiId?: string;
+}) => {
+  const token = await AsyncStorage.getItem('@token');
+  const response = await api.put('/auth/profile', payload, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return response.data;
+};
+
 export const forgotPassword = async (email: string) => {
   const response = await api.post('/auth/forgot-password', { email });
   return response.data;

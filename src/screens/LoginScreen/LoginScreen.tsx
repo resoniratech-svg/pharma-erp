@@ -15,7 +15,12 @@ import {
   View,
 } from 'react-native';
 import { loginUser } from '../../services/authService';
-import { clearUserSessionStorage } from '../../services/attendanceService';
+import {
+  checkAttendanceStatus,
+  clearUserSessionStorage,
+  getRoleDashboardRoute,
+  isAllowedMobileRole,
+} from '../../services/attendanceService';
 
 const LoginScreen = () => {
   const navigation = useNavigation<any>();
@@ -41,6 +46,16 @@ const LoginScreen = () => {
       );
 
       console.log('Login Response:', response);
+
+      const role = response.data?.user?.role;
+      if (!isAllowedMobileRole(role)) {
+        await clearUserSessionStorage();
+        setIsSubmitting(false);
+        alert(
+          'Access Restricted: This mobile app is only available for MR, ASM, RSM, and NSM accounts. Please use the web portal.'
+        );
+        return;
+      }
 
       await clearUserSessionStorage();
 
@@ -79,23 +94,18 @@ const LoginScreen = () => {
 
       // Hydrate live check-in state from backend so Web check-in is immediately recognized
       try {
-        const { checkAttendanceStatus } = require('../../services/attendanceService');
         await checkAttendanceStatus();
       } catch (attErr) {
         console.log('Post-login attendance sync skipped:', attErr);
       }
 
       setIsSubmitting(false);
-      
-      const role = response.data.user?.role;
-      if (role === 'Area Sales Manager' || role === 'ASM' || role === 'AREA_SALES_MANAGER') {
-        navigation.replace('App', { screen: 'ASMDashboard' });
-      } else if (role === 'Regional Sales Manager' || role === 'RSM' || role === 'REGIONAL_SALES_MANAGER') {
-        navigation.replace('App', { screen: 'RSMDashboard' });
-      } else if (role === 'National Sales Manager' || role === 'NSM' || role === 'NATIONAL_SALES_HEAD') {
-        navigation.replace('App', { screen: 'NSMDashboard' });
-      } else {
+
+      const dashboardRoute = getRoleDashboardRoute(role);
+      if (dashboardRoute === 'Dashboard') {
         navigation.replace('App');
+      } else {
+        navigation.replace('App', { screen: dashboardRoute });
       }
 
     } catch (error: any) {
@@ -129,7 +139,7 @@ const LoginScreen = () => {
             </View>
 
             <Text style={styles.welcomeText}>MJ Happy Healthcare</Text>
-            <Text style={styles.subtitle}>Medical Representative Portal</Text>
+            <Text style={styles.subtitle}>Field Sales Portal (MR • ASM • RSM • NSM)</Text>
 
             {/* Email input field */}
             <View style={styles.inputContainer}>

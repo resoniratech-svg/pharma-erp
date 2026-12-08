@@ -142,6 +142,11 @@ const FIELD_ROLE_NAMES = new Set([
   'MR',
 ]);
 
+export const isAllowedMobileRole = (role?: string | null): boolean => {
+  if (!role) return false;
+  return FIELD_ROLE_NAMES.has(String(role).trim().toUpperCase());
+};
+
 export const isFieldAttendanceRole = (role?: string | null): boolean => {
   if (!role) return true; // Mobile app portals default to field roles
   return FIELD_ROLE_NAMES.has(String(role).trim().toUpperCase());

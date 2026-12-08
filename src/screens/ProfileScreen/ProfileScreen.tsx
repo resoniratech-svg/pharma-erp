@@ -19,7 +19,7 @@ import {
 
 // ── API Services ──
 import { getAttendanceLogs } from '../../services/attendanceService';
-import { changePassword, updateMrProfile } from '../../services/authService';
+import { changePassword, getMe, updateMrProfile } from '../../services/authService';
 import { getChemistVisitsByMr } from '../../services/chemistService';
 import { getMrDashboardAnalytics } from '../../services/dashboardService';
 import { getDoctorVisitsByMr } from '../../services/doctorService';
@@ -173,6 +173,10 @@ const ProfileScreen = () => {
   const [mobile, setMobile] = useState('Not Available');
   const [email, setEmail] = useState('Not Available');
   const [address, setAddress] = useState('Not Available');
+  const [department, setDepartment] = useState('Field Sales');
+  const [gstNumber, setGstNumber] = useState('');
+  const [licenseNumber, setLicenseNumber] = useState('');
+  const [upiId, setUpiId] = useState('');
 
   // Attendance Summary
   const [presentDays, setPresentDays] = useState(0);
@@ -215,10 +219,59 @@ const ProfileScreen = () => {
       const storedTerritories = safeJsonParse(await AsyncStorage.getItem('@assigned_territories'), []);
       setAssignedTerritory(storedTerritories.length > 0 ? storedTerritories[0].area : 'Not Assigned');
 
-      // ── 3. Contact Info ──
+      // ── 3. Contact Info & Live /auth/me Hydration ──
       setMobile((await AsyncStorage.getItem('@user_mobile')) || 'Not Available');
       setEmail((await AsyncStorage.getItem('@user_email')) || 'Not Available');
       setAddress((await AsyncStorage.getItem('@user_address')) || 'Not Available');
+
+      try {
+        const [meRes, userRaw, metaRaw] = await Promise.all([
+          getMe().catch(() => null),
+          AsyncStorage.getItem('@user'),
+          AsyncStorage.getItem('@profile_extended_meta'),
+        ]);
+        const storedUser = safeJsonParse(userRaw, {});
+        const extMeta = safeJsonParse(metaRaw, {});
+        const me = meRes?.data || storedUser || {};
+        const emp = me.employee || {};
+        const mr = me.mr || {};
+
+        if (me.name || me.fullName || mr.name) setUserName(me.name || me.fullName || mr.name);
+        if (emp.employeeCode || me.employeeCode || mr.employeeCode) {
+          setEmployeeId(emp.employeeCode || me.employeeCode || mr.employeeCode);
+        }
+        if (emp.designation || me.role) setDesignation(emp.designation || me.role);
+        if (emp.headquarters || mr.headquarters) setHq(emp.headquarters || mr.headquarters);
+        if ((Array.isArray(emp.states) && emp.states.length > 0) || emp.zone || mr.territory) {
+          setRegion(
+            (Array.isArray(emp.states) && emp.states.length > 0 ? emp.states.join(', ') : '') ||
+              mr.territory ||
+              emp.zone
+          );
+        }
+        if (emp.zone) setZone(emp.zone);
+        if (emp.joiningDate) {
+          const jd = new Date(emp.joiningDate);
+          setJoiningDate(
+            Number.isNaN(jd.getTime())
+              ? String(emp.joiningDate)
+              : jd.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+          );
+        }
+        if (me.mobile || emp.contactNumber || mr.mobile) {
+          setMobile(me.mobile || emp.contactNumber || mr.mobile);
+        }
+        if (me.email || mr.email) setEmail(me.email || mr.email);
+        if (me.address || emp.address || mr.address || extMeta.address) {
+          setAddress(me.address || emp.address || mr.address || extMeta.address);
+        }
+        setDepartment(emp.department || me.department || 'Sales & Field Operations');
+        setGstNumber(me.gstNumber || extMeta.gstNumber || '');
+        setLicenseNumber(me.licenseNumber || extMeta.licenseNumber || '');
+        setUpiId(me.upiId || extMeta.upiId || '');
+      } catch (meErr) {
+        console.log('MR Profile getMe hydration skipped:', meErr);
+      }
 
       // ── 4. Monthly Targets ──
       const targetData = safeJsonParse(await AsyncStorage.getItem('@monthly_targets'), {
@@ -778,6 +831,8 @@ const ProfileScreen = () => {
       {/* ── Employee Details ── */}
       <View style={styles.card}>
         <Text style={styles.cardTitle}>🧑‍💼 Employee Details</Text>
+        <InfoRow label="✅ Status"       value="Active" />
+        <InfoRow label="🏢 Department"   value={department} />
         <InfoRow label="🏢 HQ"           value={hq} />
         <InfoRow label="🗺️ Region"        value={region} />
         <InfoRow label="📍 Zone"          value={zone} />
@@ -786,10 +841,10 @@ const ProfileScreen = () => {
         <InfoRow label="📅 Joining Date"  value={joiningDate} />
       </View>
 
-      {/* ── Contact Information ── */}
+      {/* ── Contact & Compliance Information ── */}
       <View style={styles.card}>
         <View style={styles.cardHeaderRow}>
-          <Text style={styles.cardTitle}>📞 Contact Information</Text>
+          <Text style={styles.cardTitle}>📞 Contact & Compliance</Text>
           <TouchableOpacity onPress={handleOpenEditModal} disabled={loading}>
             <Text style={styles.editLinkText}>✏️ Edit Profile</Text>
           </TouchableOpacity>
@@ -797,6 +852,9 @@ const ProfileScreen = () => {
         <InfoRow label="📱 Mobile"     value={mobile} />
         <InfoRow label="📧 Email"      value={email} />
         <InfoRow label="🏠 Address"    value={address} />
+        <InfoRow label="🧾 GSTIN"      value={gstNumber || 'Not Set'} />
+        <InfoRow label="📄 License No" value={licenseNumber || 'Not Set'} />
+        <InfoRow label="💳 UPI ID"     value={upiId || 'Not Set'} />
         <InfoRow label="🕒 Last Login" value={lastLoginTime} />
       </View>
 
