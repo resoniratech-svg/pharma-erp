@@ -311,6 +311,10 @@ const getAttendanceStatus = async (req, res) => {
   try {
     const scope = await resolveUserScope(req);
     let mrId = scope.mr ? scope.mr.id : null;
+    if (!mrId && req.user && FIELD_ATTENDANCE_ROLES.has(req.user.role)) {
+      const resolvedMr = await resolveAttendanceMr(req.user, req.query.mrId);
+      if (resolvedMr) mrId = resolvedMr.id;
+    }
     if (!mrId && req.query.mrId) {
       const requestedMrId = Number(req.query.mrId);
       if (scope.isAdmin || scope.allowedMrIds.includes(requestedMrId)) {
@@ -331,17 +335,25 @@ const getAttendanceStatus = async (req, res) => {
       });
     }
 
-    const now = new Date();
-    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const endOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+    // Use client-supplied YYYY-MM-DD or default to IST (+05:30) today so UTC servers match local day
+    let dateStr = typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
+      ? req.query.date
+      : null;
+    if (!dateStr) {
+      const istNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+      dateStr = istNow.toISOString().slice(0, 10);
+    }
+
+    const startOfDay = new Date(`${dateStr}T00:00:00.000+05:30`);
+    const endOfDay = new Date(`${dateStr}T23:59:59.999+05:30`);
 
     const records = await prisma.attendance.findMany({
       where: {
         mrId: mrId,
-        attendanceDate: {
-          gte: startOfDay,
-          lte: endOfDay
-        }
+        OR: [
+          { attendanceDate: { gte: startOfDay, lte: endOfDay } },
+          { checkInTime: { gte: startOfDay, lte: endOfDay } },
+        ],
       },
       include: {
         mr: true
