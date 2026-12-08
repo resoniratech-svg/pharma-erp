@@ -87,22 +87,9 @@ const MeetingRemindersScreen = () => {
   }, [isFocused]);
   const checkAttendanceStatus = async () => {
     try {
-      const storedCheckedIn = await AsyncStorage.getItem('@checked_in');
-      const attendanceDate = await AsyncStorage.getItem('@attendance_date');
-      const todayStr = new Date().toISOString().split('T')[0];
-      let isCheckInValid = false;
-      if (storedCheckedIn === 'true' && attendanceDate) {
-        const storedDateStr = attendanceDate.split('T')[0];
-        if (storedDateStr === todayStr) {
-          isCheckInValid = true;
-        } else {
-          // Forgot to checkout: auto-checkout from previous day
-          await AsyncStorage.removeItem('@checked_in');
-          await AsyncStorage.removeItem('@check_in_time');
-          await AsyncStorage.removeItem('@attendance_date');
-        }
-      }
-      if (!isCheckInValid) {
+      const { checkAttendanceStatus: checkServerAttendanceStatus } = require('../../services/attendanceService');
+      const status = await checkServerAttendanceStatus();
+      if (!status.isCheckedInToday) {
         customAlert(
           'Check-In Required',
           'Please check-in first so that attendance is recorded correctly.'

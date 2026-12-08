@@ -21,9 +21,14 @@ import {
   createDoctorVisit,
   getDoctors,
   getDoctorVisitsByMr,
-  updateDoctorVisit
+  updateDoctorVisit,
+  bulkImportDoctorVisits
 } from '../../services/doctorService';
 import { createFollowUp } from '../../services/followUpService';
+import { checkAttendanceStatus as checkServerAttendanceStatus } from '../../services/attendanceService';
+import VisitExcelImportModal from '../../components/VisitExcelImportModal';
+import ProductMultiSelectModal from '../../components/ProductMultiSelectModal';
+import { exportVisitsToExcel } from '../../utils/visitExcelUtils';
 
 // ✅ Unified interface — matches React Web DoctorVisits.tsx exactly
 interface DoctorVisit {
@@ -216,6 +221,8 @@ const DoctorVisitScreen = () => {
   const [visits, setVisits] = useState<DoctorVisit[]>([]);
   const [loading, setLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isImportOpen, setIsImportOpen] = useState(false);
+  const [isProductsModalOpen, setIsProductsModalOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -226,27 +233,8 @@ const DoctorVisitScreen = () => {
 
   const checkAttendanceStatus = async () => {
     try {
-      const storedCheckedIn = await AsyncStorage.getItem('@checked_in');
-      const attendanceDate = await AsyncStorage.getItem('@attendance_date');
-      const todayStr = new Date().toISOString().split('T')[0];
-
-      let isCheckInValid = false;
-      if (storedCheckedIn === 'true' && attendanceDate) {
-        const storedDateStr = attendanceDate.split('T')[0];
-        if (storedDateStr === todayStr) {
-          isCheckInValid = true;
-        } else {
-          // Forgot to checkout: auto-checkout from previous day
-          await AsyncStorage.removeItem('@checked_in');
-          await AsyncStorage.removeItem('@check_in_time');
-          await AsyncStorage.removeItem('@check_in_lat');
-          await AsyncStorage.removeItem('@check_in_lng');
-          await AsyncStorage.removeItem('@check_in_address');
-          await AsyncStorage.removeItem('@attendance_date');
-        }
-      }
-
-      if (!isCheckInValid) {
+      const status = await checkServerAttendanceStatus();
+      if (!status.isCheckedInToday) {
         customAlert(
           'Check-In Required',
           'Please check-in first so that attendance is recorded correctly.'
@@ -780,7 +768,26 @@ const DoctorVisitScreen = () => {
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView ref={scrollViewRef} style={styles.container} contentContainerStyle={{ paddingBottom: 100 }} keyboardShouldPersistTaps="handled">
 
-        <Text style={styles.title}>🩺 Doctor Visit</Text>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+          <Text style={[styles.title, { marginBottom: 0, textAlign: 'left' }]}>🩺 Doctor Visit</Text>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <TouchableOpacity
+              style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8, backgroundColor: '#FFF', borderWidth: 1, borderColor: '#CBD5E1' }}
+              onPress={() => {
+                if (visits.length === 0) return customAlert('No Data', 'No doctor visits to export.');
+                exportVisitsToExcel('doctor', visits, `doctor_visits_${new Date().toISOString().split('T')[0]}.xlsx`, false);
+              }}
+            >
+              <Text style={{ fontSize: 12, fontWeight: '600', color: '#0F172A' }}>Export</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={{ paddingHorizontal: 12, paddingVertical: 7, borderRadius: 8, backgroundColor: '#1E3A8A' }}
+              onPress={() => setIsImportOpen(true)}
+            >
+              <Text style={{ fontSize: 12, fontWeight: '700', color: '#FFF' }}>Excel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
 
         <View style={styles.form}>
           {editingVisitId === null && (
@@ -924,8 +931,14 @@ const DoctorVisitScreen = () => {
           />
 
           <Text style={styles.label}>Products Discussed</Text>
-          <TextInput style={styles.input} placeholder="e.g. Atorvastatin 40mg"
-            value={productsDiscussed} onChangeText={setProductsDiscussed} />
+          <TouchableOpacity
+            style={[styles.input, { justifyContent: 'center' }]}
+            onPress={() => setIsProductsModalOpen(true)}
+          >
+            <Text style={{ fontSize: 14, color: productsDiscussed ? '#334155' : '#94A3B8' }}>
+              {productsDiscussed || 'Tap to select products...'}
+            </Text>
+          </TouchableOpacity>
 
           <Text style={styles.label}>Samples Given</Text>
           <TextInput style={styles.input} placeholder="e.g. 10 strips Atorvastatin"
@@ -1069,6 +1082,26 @@ const DoctorVisitScreen = () => {
           </>
         )}
       </ScrollView>
+
+      <VisitExcelImportModal
+        visible={isImportOpen}
+        onClose={() => setIsImportOpen(false)}
+        type="doctor"
+        includeMrColumn={false}
+        onImport={async (rows) => {
+          await bulkImportDoctorVisits(rows);
+          customAlert('Success', `Imported ${rows.length} doctor visit(s).`);
+          const serverVisits = await getDoctorVisitsByMr();
+          if (Array.isArray(serverVisits)) setRawVisits(serverVisits);
+        }}
+      />
+
+      <ProductMultiSelectModal
+        visible={isProductsModalOpen}
+        selectedValue={productsDiscussed}
+        onClose={() => setIsProductsModalOpen(false)}
+        onConfirm={setProductsDiscussed}
+      />
     </KeyboardAvoidingView>
   );
 };

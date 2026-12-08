@@ -23,11 +23,15 @@ import {
   getChemists,
   getChemistVisitsByMr,
   updateChemist,
-  updateChemistVisit
+  updateChemistVisit,
+  bulkImportChemistVisits
 } from '../../services/chemistService';
 import { createFollowUp } from '../../services/followUpService';
 import { createRetailerOrder } from '../../services/orderService';
 import { getProducts } from '../../services/productService';
+import { checkAttendanceStatus as checkServerAttendanceStatus } from '../../services/attendanceService';
+import VisitExcelImportModal from '../../components/VisitExcelImportModal';
+import { exportVisitsToExcel } from '../../utils/visitExcelUtils';
 
 const safeJsonParse = (data: string | null, fallback: any) => {
   if (!data) return fallback;
@@ -243,6 +247,7 @@ const ChemistVisitScreen = () => {
 
   const [chemistName, setChemistName] = useState('');
   const [shopName, setShopName] = useState('');
+  const [isImportOpen, setIsImportOpen] = useState(false);
 
   useEffect(() => {
     if (isFocused) {
@@ -252,27 +257,8 @@ const ChemistVisitScreen = () => {
 
   const checkAttendanceStatus = async () => {
     try {
-      const storedCheckedIn = await AsyncStorage.getItem('@checked_in');
-      const attendanceDate = await AsyncStorage.getItem('@attendance_date');
-      const todayStr = new Date().toISOString().split('T')[0];
-
-      let isCheckInValid = false;
-      if (storedCheckedIn === 'true' && attendanceDate) {
-        const storedDateStr = attendanceDate.split('T')[0];
-        if (storedDateStr === todayStr) {
-          isCheckInValid = true;
-        } else {
-          // Forgot to checkout: auto-checkout from previous day
-          await AsyncStorage.removeItem('@checked_in');
-          await AsyncStorage.removeItem('@check_in_time');
-          await AsyncStorage.removeItem('@check_in_lat');
-          await AsyncStorage.removeItem('@check_in_lng');
-          await AsyncStorage.removeItem('@check_in_address');
-          await AsyncStorage.removeItem('@attendance_date');
-        }
-      }
-
-      if (!isCheckInValid) {
+      const status = await checkServerAttendanceStatus();
+      if (!status.isCheckedInToday) {
         customAlert(
           'Check-In Required',
           'Please check-in first so that attendance is recorded correctly.'
@@ -905,7 +891,26 @@ const ChemistVisitScreen = () => {
         contentContainerStyle={{ paddingBottom: 280 }}
         keyboardShouldPersistTaps="handled"
       >
-        <Text style={styles.title}>💊 Chemist Visit</Text>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+          <Text style={[styles.title, { marginBottom: 0, textAlign: 'left' }]}>💊 Chemist Visit</Text>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <TouchableOpacity
+              style={{ paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8, backgroundColor: '#FFF', borderWidth: 1, borderColor: '#CBD5E1' }}
+              onPress={() => {
+                if (visits.length === 0) return customAlert('No Data', 'No chemist visits to export.');
+                exportVisitsToExcel('chemist', visits, `chemist_visits_${new Date().toISOString().split('T')[0]}.xlsx`, false);
+              }}
+            >
+              <Text style={{ fontSize: 12, fontWeight: '600', color: '#0F172A' }}>Export</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={{ paddingHorizontal: 12, paddingVertical: 7, borderRadius: 8, backgroundColor: '#1E3A8A' }}
+              onPress={() => setIsImportOpen(true)}
+            >
+              <Text style={{ fontSize: 12, fontWeight: '700', color: '#FFF' }}>Excel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
 
         <View style={styles.form}>
           {editingVisitId === null && (
@@ -1204,6 +1209,39 @@ const ChemistVisitScreen = () => {
           </>
         )}
       </ScrollView>
+
+      <VisitExcelImportModal
+        visible={isImportOpen}
+        onClose={() => setIsImportOpen(false)}
+        type="chemist"
+        includeMrColumn={false}
+        onImport={async (rows) => {
+          const normalized = rows.map((r) => ({ ...r, partyType: 'CHEMIST' }));
+          await bulkImportChemistVisits(normalized);
+          customAlert('Success', `Imported ${rows.length} chemist visit(s).`);
+          const serverVisits = await getChemistVisitsByMr();
+          if (Array.isArray(serverVisits)) {
+            setVisits(
+              serverVisits
+                .filter((v: any) => String(v.partyType || 'CHEMIST').toUpperCase() !== 'STOCKIST')
+                .map((v: any) => ({
+                  id: String(v.id),
+                  chemistName: v.chemist?.name || v.chemistName || 'Chemist',
+                  shopName: v.chemist?.name || v.shopName || 'Chemist',
+                  location: v.chemist?.address || v.location || '',
+                  visitDate: v.visitDate ? String(v.visitDate).split('T')[0] : '',
+                  visitTime: v.visitTime || '10:00',
+                  stockCheck: v.stockCheck || 'Pending',
+                  pobAmount: Number(v.orderValue || 0),
+                  medicine: v.productsDiscussed || '',
+                  nextFollowUp: v.nextFollowUp || '',
+                  remarks: v.remarks || '',
+                  status: v.status || 'Completed',
+                }))
+            );
+          }
+        }}
+      />
     </KeyboardAvoidingView>
   );
 };

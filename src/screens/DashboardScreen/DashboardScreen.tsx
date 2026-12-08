@@ -3,7 +3,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused, useNavigation } from '@react-navigation/native';
 import React, { useEffect, useState } from 'react';
 import { Alert, Image, Modal, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { getAttendanceLogs, checkAttendanceStatus, clearUserSessionStorage, loadLoggedInUserMeta } from '../../services/attendanceService';
+import { getAttendanceLogs, checkAttendanceStatus, clearUserSessionStorage, loadLoggedInUserMeta, getLocalDateStr } from '../../services/attendanceService';
 import CheckInGateModal from '../../components/CheckInGateModal';
 import { useCheckInGate } from '../../hooks/useCheckInGate';
 import { getChemistVisitsByMr } from '../../services/chemistService';
@@ -299,14 +299,12 @@ const DashboardScreen = () => {
       setDynamicTargets(targets);
 
       try {
-        const todayStr = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
-        const storedCheckInDate = await AsyncStorage.getItem('@check_in_date');
-        const rawCheckedIn = await AsyncStorage.getItem('@checked_in');
-        // Only treat as checked-in if the stored date matches today
-        const checkedInToday = rawCheckedIn === 'true' && storedCheckInDate === todayStr;
-        if (checkedInToday) {
+        const serverAtt = await checkAttendanceStatus();
+        if (serverAtt.isCheckedInToday) {
           determinedCheckedIn = true;
-          determinedCheckInTime = ((await AsyncStorage.getItem('@check_in_time')) || '');
+          determinedCheckInTime = serverAtt.activeRecord?.checkInTime
+            ? formatTimeForDisplay(serverAtt.activeRecord.checkInTime)
+            : ((await AsyncStorage.getItem('@check_in_time')) || '');
         }
       } catch (e) { console.log(e); }
     }
@@ -456,7 +454,7 @@ const DashboardScreen = () => {
       }
 
       // Synchronize back to AsyncStorage so Checkout/Dashboard stay in sync!
-      const todayStr = new Date().toISOString().slice(0, 10);
+      const todayStr = getLocalDateStr();
       if (isTodayCheckedIn) {
         let resolvedAttId = '';
         if (todayLogRecord && todayLogRecord.id) {
@@ -1078,10 +1076,12 @@ const DashboardScreen = () => {
                   {[
                     { label: 'My Leads', route: 'MyLeads' },
                     { label: 'Lead Creation', route: 'LeadCreation' },
+                    { label: 'Lead Assignment', route: 'LeadAssignment' },
                     { label: 'Lead Pipeline Tracking', route: 'LeadPipelineTracking' },
                     { label: 'Follow-Up Management', route: 'FollowUps' },
                     { label: 'Meeting Scheduling', route: 'MeetingScheduler' },
                     { label: 'Activity Tracking', route: 'ActivityTracking' },
+                    { label: 'Lead Conversion', route: 'LeadConversionTracking' },
                   ].map((item, index) => (
                     <TouchableOpacity key={index} style={styles.drawerSubItem} onPress={() => handleDrawerNavigate(item.route)}>
                       <Text style={styles.drawerSubItemText}>{item.label}</Text>
@@ -1097,8 +1097,10 @@ const DashboardScreen = () => {
               {showMROps && (
                 <View style={styles.groupChildren}>
                   {[
+                    { label: '🎯 My Targets', route: 'MyTargets' },
                     { label: '🩺 Doctor Visit Entry', route: 'DoctorVisit' },
                     { label: '💊 Chemist Visit Entry', route: 'ChemistVisit' },
+                    { label: '🏢 Stockist Visit Entry', route: 'StockistVisit' },
                     { label: '📦 Order Booking', route: 'BookOrder' },
                     { label: '📄 Daily Reporting', route: 'DailyReport' },
                     { label: '📈 Target Tracking', route: 'TargetTracking' },
@@ -1143,6 +1145,8 @@ const DashboardScreen = () => {
                   {[
                     { label: '🤝 Meeting Reminders', route: 'MeetingReminders' },
                     { label: '🎯 Follow-Up Reminders', route: 'FollowUpReminders' },
+                    { label: '⏳ Expiry Alerts', route: 'ExpiryAlerts' },
+                    { label: '🔄 Auto Reorder Alerts', route: 'AutoReorderAlerts' },
                     { label: '📲 Activity Notifications', route: 'ActivityNotifications' },
                     { label: '📥 Notification Center', route: 'Notifications' },
                   ].map((item, index) => (

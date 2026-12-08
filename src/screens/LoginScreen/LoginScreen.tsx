@@ -77,6 +77,14 @@ const LoginScreen = () => {
         response.data.user?.role || 'Medical Representative'
       );
 
+      // Hydrate live check-in state from backend so Web check-in is immediately recognized
+      try {
+        const { checkAttendanceStatus } = require('../../services/attendanceService');
+        await checkAttendanceStatus();
+      } catch (attErr) {
+        console.log('Post-login attendance sync skipped:', attErr);
+      }
+
       setIsSubmitting(false);
       
       const role = response.data.user?.role;

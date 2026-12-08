@@ -5,9 +5,11 @@ import { useNavigation } from '@react-navigation/native';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { getASMDailyReports } from '../services/dailyReportService';
+import TeamVisitManager from '../components/TeamVisitManager';
 
 const ASMDailyActivitiesScreen = () => {
   const navigation = useNavigation<any>();
+  const [sectionTab, setSectionTab] = useState<'visits' | 'dcr'>('visits');
 
   const [activities, setActivities] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -186,6 +188,34 @@ const ASMDailyActivitiesScreen = () => {
         <Text style={styles.title}>Daily Activities</Text>
       </View>
 
+      {/* Section Switcher: Team Visits vs DCR Reports */}
+      <View style={{ flexDirection: 'row', backgroundColor: '#E2E8F0', margin: 16, marginBottom: 4, borderRadius: 10, padding: 4 }}>
+        <TouchableOpacity
+          style={{ flex: 1, paddingVertical: 8, alignItems: 'center', borderRadius: 8, backgroundColor: sectionTab === 'visits' ? '#FFF' : 'transparent' }}
+          onPress={() => setSectionTab('visits')}
+        >
+          <Text style={{ fontSize: 13, fontWeight: '700', color: sectionTab === 'visits' ? '#0F172A' : '#64748B' }}>
+            Team Visits & Excel
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={{ flex: 1, paddingVertical: 8, alignItems: 'center', borderRadius: 8, backgroundColor: sectionTab === 'dcr' ? '#FFF' : 'transparent' }}
+          onPress={() => setSectionTab('dcr')}
+        >
+          <Text style={{ fontSize: 13, fontWeight: '700', color: sectionTab === 'dcr' ? '#0F172A' : '#64748B' }}>
+            DCR Reports
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {sectionTab === 'visits' ? (
+        <TeamVisitManager
+          title="Team Field Visits (ASM)"
+          subtitle="Doctor, Chemist & Stockist visits for your MR team with Excel bulk upload & export."
+          roleLabel="ASM"
+          showBackButton={false}
+        />
+      ) : (
       <ScrollView 
         showsVerticalScrollIndicator={false} 
         style={{ flex: 1, padding: 16 }}
@@ -386,6 +416,7 @@ const ASMDailyActivitiesScreen = () => {
         </ScrollView>
         <View style={{ height: 40 }} />
       </ScrollView>
+      )}
 
 
 

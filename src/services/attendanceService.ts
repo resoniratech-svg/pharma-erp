@@ -381,21 +381,37 @@ export const checkAttendanceStatus = async (): Promise<{
   isCheckedOutToday: boolean;
   activeRecord?: any;
 }> => {
+  const todayLocalStr = getLocalDateStr();
   try {
     const token = await AsyncStorage.getItem('@token');
     if (token) {
-      const statusRes = await api.get('/attendance/status', {
+      const statusRes = await api.get(`/attendance/status?date=${encodeURIComponent(todayLocalStr)}`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (statusRes.data && statusRes.data.success && statusRes.data.data) {
         const d = statusRes.data.data;
         if (d.isCheckedIn) {
           await AsyncStorage.setItem('@checked_in', 'true');
+          await AsyncStorage.setItem('@check_in_date', todayLocalStr);
+          await AsyncStorage.setItem(
+            '@attendance_date',
+            d.activeRecord?.checkInTime || new Date().toISOString()
+          );
+          if (d.activeRecord?.checkInTime) {
+            await AsyncStorage.setItem(
+              '@check_in_time',
+              new Date(d.activeRecord.checkInTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            );
+          }
           if (d.activeRecord?.id) {
             await AsyncStorage.setItem('@attendanceId', String(d.activeRecord.id));
           }
+          if (d.activeRecord?.mrId) {
+            await AsyncStorage.setItem('@mrId', String(d.activeRecord.mrId));
+          }
         } else {
           await AsyncStorage.setItem('@checked_in', 'false');
+          await AsyncStorage.setItem('@check_in_date', todayLocalStr);
           if (d.isCheckedOut) {
             await AsyncStorage.removeItem('@attendanceId');
           }
@@ -410,8 +426,6 @@ export const checkAttendanceStatus = async (): Promise<{
   } catch (e) {
     console.log('Error checking /attendance/status in mobile, falling back to logs:', e);
   }
-
-  const todayLocalStr = getLocalDateStr();
   
   // Call live backend API fallback scoped to logged-in user
   const userJson = await AsyncStorage.getItem('@user');

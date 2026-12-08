@@ -80,6 +80,8 @@ import NotificationsScreen from '../screens/NotificationsScreen/NotificationsScr
 import ProductCatalogScreen from '../screens/ProductCatalogScreen/ProductCatalogScreen';
 import ProfileScreen from '../screens/ProfileScreen/ProfileScreen';
 import RouteHistoryScreen from '../screens/RouteHistoryScreen/RouteHistoryScreen';
+import StockistVisitScreen from '../screens/StockistVisitScreen/StockistVisitScreen';
+import MyTargetsScreen from '../screens/MyTargetsScreen/MyTargetsScreen';
 import TargetTrackingScreen from '../screens/TargetTrackingScreen/TargetTrackingScreen';
 import TerritoryMapScreen from '../screens/TerritoryMapScreen/TerritoryMapScreen';
 import TerritoryTrackingScreen from '../screens/TerritoryTrackingScreen/TerritoryTrackingScreen';
@@ -214,6 +216,16 @@ const AppNavigator = () => {
       <Stack.Screen
         name="FollowUps"
         component={FollowUpsScreen}
+      />
+      <Stack.Screen
+        name="StockistVisit"
+        component={StockistVisitScreen}
+        options={{ title: 'Stockist Visit Entry' }}
+      />
+      <Stack.Screen
+        name="MyTargets"
+        component={MyTargetsScreen}
+        options={{ title: 'My Targets' }}
       />
       <Stack.Screen
         name="ProductCatalog"
