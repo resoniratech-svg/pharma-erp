@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import ErrorBoundary from '../components/ErrorBoundary';
 import { createBrowserRouter, Navigate } from 'react-router';
 import { MainLayout } from '../layouts/MainLayout';
@@ -196,6 +197,32 @@ import { ProtectedRoute } from '../../components/auth/ProtectedRoute';
 import ResetPassword from '../../pages/ResetPassword';
 
 import BrandManagement from '../../modules/products/BrandManagement';
+
+const NoIndexRedirect = () => {
+  useEffect(() => {
+    let meta = document.querySelector('meta[name="robots"]') as HTMLMetaElement | null;
+    const created = !meta;
+    const previousContent = meta?.getAttribute('content') ?? null;
+
+    if (!meta) {
+      meta = document.createElement('meta');
+      meta.name = 'robots';
+      document.head.appendChild(meta);
+    }
+    meta.content = 'noindex, nofollow';
+
+    return () => {
+      if (!meta) return;
+      if (created) {
+        meta.remove();
+      } else if (previousContent !== null) {
+        meta.content = previousContent;
+      }
+    };
+  }, []);
+
+  return <Navigate to="/" replace />;
+};
 
 export const router = createBrowserRouter([
   {
@@ -669,5 +696,13 @@ export const router = createBrowserRouter([
       }
     ],
   },
+  // Legacy marketing routes redirected to canonical root so Google drops old URLs
+  { path: '/products', element: <NoIndexRedirect /> },
+  { path: '/products/*', element: <NoIndexRedirect /> },
+  { path: '/about', element: <NoIndexRedirect /> },
+  { path: '/about/*', element: <NoIndexRedirect /> },
+  { path: '/pharmaceutical-solutions', element: <NoIndexRedirect /> },
+  { path: '/pharmaceutical-solutions/*', element: <NoIndexRedirect /> },
+  { path: '*', element: <NoIndexRedirect /> },
 ]);
 

@@ -1,0 +1,15 @@
+User-agent: Googlebot
+Allow: /$
+Allow: /favicon.png
+Allow: /favicon-192.png
+Allow: /apple-touch-icon.png
+Allow: /assets/
+Disallow: /workspace/
+
+User-agent: *
+Allow: /$
+Allow: /favicon.png
+Allow: /favicon-192.png
+Allow: /apple-touch-icon.png
+Allow: /assets/
+Disallow: /workspace/
